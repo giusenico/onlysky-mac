@@ -23,7 +23,7 @@
 <p align="center">
   <a href="https://github.com/giusenico/onlysky-mac/releases/download/v0.2.0/OnlySky-film-en.mp4"><img src="assets/film-en.webp" alt="OnlySky in motion: asked to turn on Bluetooth and connect the headphones, it looks at the window, moves its pointer to the switch and to Connect, clicks both and says it is done." width="820"></a><br>
   <b><a href="https://github.com/giusenico/onlysky-mac/releases/download/v0.2.0/OnlySky-film-en.mp4">Watch the film</a></b><br>
-  <sub>69 seconds, with sound. An animation: the interface is redrawn from the app and waiting times are shortened.</sub>
+  <sub>A 25 MB download: 69 seconds, with sound. An animation: the interface is redrawn from the app and waiting times are shortened.</sub>
 </p>
 
 Talk to your Mac and it does what you ask. OnlySky is a menu-bar app for macOS, written in Swift. It listens to you, works out what you want and

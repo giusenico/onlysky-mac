@@ -23,7 +23,7 @@
 <p align="center">
   <a href="https://github.com/giusenico/onlysky-mac/releases/download/v0.2.0/OnlySky-film-it.mp4"><img src="assets/film-it.webp" alt="OnlySky in azione: gli si chiede di accendere il Bluetooth e collegare le cuffie; guarda la finestra, porta il puntatore sull’interruttore e su Collega, li clicca e dice che è fatto." width="820"></a><br>
   <b><a href="https://github.com/giusenico/onlysky-mac/releases/download/v0.2.0/OnlySky-film-it.mp4">Guarda il film</a></b><br>
-  <sub>69 secondi, con l’audio. È un’animazione: l’interfaccia è ridisegnata dall’app e le attese sono accorciate.</sub>
+  <sub>Si scarica (25 MB): 69 secondi, con l’audio. È un’animazione: l’interfaccia è ridisegnata dall’app e le attese sono accorciate.</sub>
 </p>
 
 Parla al Mac e lui fa quello che chiedi. OnlySky è un'app per la barra dei menu di macOS, scritta in Swift. Ti ascolta, capisce cosa vuoi e poi **ti mostra
