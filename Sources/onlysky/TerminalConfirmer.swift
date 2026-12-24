@@ -1,4 +1,4 @@
-// Confirmations in the CLI: a `Confermi? [s/N]` prompt read from stdin. If stdin is not a terminal the
+// Confirmations in the CLI: a `Confermi? [s/N]` prompt (`Go ahead? [y/N]` in English) read from stdin. If stdin is not a terminal the
 // answer is no. (The menu-bar app uses its own approval panel, where only a click on its button approves.)
 import Darwin
 import Foundation
@@ -9,7 +9,8 @@ import OnlySkyKit
 struct TerminalConfirmer: ConfirmationAsking {
     func confirm(_ request: ConfirmationRequest) async -> Bool {
         guard isatty(STDIN_FILENO) == 1 else {
-            CLI.printError("conferma richiesta, ma l'ingresso non è un terminale: rispondo no")
+            CLI.printError(tr("conferma richiesta, ma l'ingresso non è un terminale: rispondo no",
+                "approval needed, but the input isn’t a terminal: I’m answering no"))
             return false
         }
         // Labels and app names come from the screen: cleaned of escapes and control/format characters.

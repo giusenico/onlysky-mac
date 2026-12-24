@@ -28,16 +28,16 @@ public enum TalkKeyChoice: Int, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .rightOption: return "⌥ Opzione destro"
-        case .rightControl: return "⌃ Controllo destro"
+        case .rightOption: return tr("⌥ Opzione destro", "⌥ Right Option")
+        case .rightControl: return tr("⌃ Controllo destro", "⌃ Right Control")
         }
     }
 
     /// For hints: «⌥ destro».
     public var shortName: String {
         switch self {
-        case .rightOption: return "⌥ destro"
-        case .rightControl: return "⌃ destro"
+        case .rightOption: return tr("⌥ destro", "right ⌥")
+        case .rightControl: return tr("⌃ destro", "right ⌃")
         }
     }
 }
@@ -103,11 +103,23 @@ public final class SettingsModel: ObservableObject {
     public static let secondsRange = SharedSettings.secondsRange
     /// The monthly API spend cap, in dollars (default: Kit's `MonthlySpend.defaultCapUSD`).
     public static let monthlyCapRange = SharedSettings.monthlyCapRange
-    public static let monthlyCapLabel = "Tetto mensile ($)"
-    public static let monthlyCapHint = "Da 1 a 1000 $: avviso all'80%, al tetto funzionano solo i comandi locali."
+    public static var monthlyCapLabel: String { tr("Tetto mensile ($)", "Monthly limit ($)") }
+    public static var monthlyCapHint: String {
+        tr(
+            "Da 1 a 1000 $: avviso all'80%, al tetto funzionano solo i comandi locali.",
+            "From $1 to $1,000. You get a warning at 80%; at the limit, only on-device commands work."
+        )
+    }
     /// The field's tooltip.
-    public static let monthlyCapRaiseNote = "Alzarlo durante un compito in background vale al termine del compito."
-    public static let monthlyCapRejectedText = "Valore non valido: scegli un tetto da 1 a 1000 $"
+    public static var monthlyCapRaiseNote: String {
+        tr(
+            "Alzarlo durante un compito in background vale al termine del compito.",
+            "If you raise it while a background task is running, the new limit applies when the task ends."
+        )
+    }
+    public static var monthlyCapRejectedText: String {
+        tr("Valore non valido: scegli un tetto da 1 a 1000 $", "That amount isn’t valid: choose a limit from $1 to $1,000")
+    }
 
     /// Password managers missing from Core's list (Kit's list, so the CLI excludes them too). A wrong id is
     /// harmless: it just never matches.

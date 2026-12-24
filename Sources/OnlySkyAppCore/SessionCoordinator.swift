@@ -53,13 +53,28 @@ public protocol SessionDriving: ContinuousListeningDriving, OwnerVoiceDriving, B
     func keepBoard(_ board: BoardStatus)
 }
 
+/// What the bar says when a new session takes over. Which one it is, not its words: they follow the interface's language.
+private enum Notice {
+    case backgroundInterrupted, turnAndBackgroundInterrupted, turnInterrupted, actActivated
+
+    @MainActor
+    var text: String {
+        switch self {
+        case .backgroundInterrupted: SessionCoordinator.backgroundInterruptedNotice
+        case .turnAndBackgroundInterrupted: SessionCoordinator.turnAndBackgroundInterruptedNotice
+        case .turnInterrupted: Session.settingsChangedLine
+        case .actActivated: SessionCoordinator.actActivatedNotice
+        }
+    }
+}
+
 /// One session's events on their way to the host. Only the oldest feed delivers.
 @MainActor
 private final class EventFeed {
     let events: AsyncStream<SessionEvent>
     let configuration: SessionConfiguration
     /// Said once this session is shown.
-    var notice: String?
+    var notice: Notice?
     /// Another session has taken this one's place: only the end of its turn is still to be shown.
     var isRetired = false
     /// The cut turn's line has reached the host.
@@ -69,7 +84,7 @@ private final class EventFeed {
     var pump: Task<Void, Never>?
     var limit: ScheduledWork?
 
-    init(events: AsyncStream<SessionEvent>, configuration: SessionConfiguration, notice: String?) {
+    init(events: AsyncStream<SessionEvent>, configuration: SessionConfiguration, notice: Notice?) {
         self.events = events
         self.configuration = configuration
         self.notice = notice
@@ -92,19 +107,26 @@ public final class SessionCoordinator {
     public static let rebuildDelay: TimeInterval = 0.3
     /// The longest a replaced session may go on showing the end of its turn, and the new one be held back.
     public static let farewellLimit: TimeInterval = 2
-    public static let backgroundInterruptedNotice = "Compito in background interrotto dal cambio di impostazioni"
+    public static var backgroundInterruptedNotice: String {
+        tr("Compito in background interrotto dal cambio di impostazioni", "Background task stopped by the change of settings")
+    }
     /// The same change cut a turn too: this notice takes the place of the turn's line, so it repeats it.
-    public static let turnAndBackgroundInterruptedNotice = Session.settingsChangedLine + " Interrotto anche il compito in background."
-    public static let rebuildDeferredNotice = "Nuove impostazioni attive al termine del compito in background"
+    public static var turnAndBackgroundInterruptedNotice: String {
+        Session.settingsChangedLine + tr(" Interrotto anche il compito in background.", " The background task stopped too.")
+    }
+    public static var rebuildDeferredNotice: String {
+        tr("Nuove impostazioni attive al termine del compito in background", "The new settings take effect when the background task ends")
+    }
     /// A switch to «agisci» that waited for a background task took effect (the user may have asked long ago).
-    public static let actActivatedNotice = "Modalità Azione attiva"
+    public static var actActivatedNotice: String { tr("Modalità Azione attiva", "Act is on") }
 
     public private(set) var session: SessionDriving?
     public private(set) var configuration: SessionConfiguration?
     /// The input monitor (talk key, double Escape, user activity) is running.
     public private(set) var isListening = false
-    /// Why the input monitor could not start (Italian), if it failed.
-    public private(set) var startError: String?
+    /// Why the input monitor could not start, if it failed.
+    public var startError: String? { startFailure.map { ($0 as? LocalizedError)?.errorDescription ?? ($0 as NSError).localizedDescription } }
+    private var startFailure: Error?
     /// How many sessions were built.
     public private(set) var buildCount = 0
     /// The current session has a background task (Kit's `hasBackgroundTask`).
@@ -133,7 +155,7 @@ public final class SessionCoordinator {
     public var onSessionEnding: ((SessionDriving) -> Void)?
     /// Called after every (re)build and every change of `isListening`.
     public var onStatusChange: (() -> Void)?
-    /// A one-line message for the bar (Italian).
+    /// A one-line message for the bar.
     public var onNotice: ((String) -> Void)?
 
     private let settings: SettingsModel
@@ -191,7 +213,7 @@ public final class SessionCoordinator {
         pendingRebuild?.cancel()
         pendingRebuild = nil
         isWaitingForBackgroundTask = false
-        build(notice: isBackgroundTaskRunning ? Self.backgroundInterruptedNotice : nil)
+        build(notice: isBackgroundTaskRunning ? .backgroundInterrupted : nil)
     }
 
     /// A typed command: runs like a spoken one, without microphone and transcription.
@@ -265,7 +287,7 @@ public final class SessionCoordinator {
         guard !feed.isRetired, isWaitingForBackgroundTask, case .state(.idle) = event, !isBackgroundTaskRunning else { return }
         isWaitingForBackgroundTask = false
         let activatesAct = configuration?.mode != .act && settings.configuration.mode == .act
-        build(notice: activatesAct ? Self.actActivatedNotice : nil)
+        build(notice: activatesAct ? .actActivated : nil)
     }
 
     private func updateModeStatus() {
@@ -275,7 +297,7 @@ public final class SessionCoordinator {
     }
 
     /// `notice`: said once the new session is shown (never over the old one's last words).
-    private func build(notice: String? = nil) {
+    private func build(notice: Notice? = nil) {
         let board = session?.openBoard
         retireSession()
         let configuration = settings.configuration
@@ -317,7 +339,7 @@ public final class SessionCoordinator {
     private func deliver(_ feed: EventFeed) {
         if feed.isRetired { limitFarewell(of: feed) }
         onSessionShown?(feed.configuration)
-        if let notice = feed.notice { onNotice?(notice) }
+        if let notice = feed.notice { onNotice?(notice.text) }
         let events = feed.events
         feed.pump = Task { @MainActor [weak self] in
             for await event in events {
@@ -335,7 +357,7 @@ public final class SessionCoordinator {
                 // Its microphone closing is not the owner's choice: the new session gets that (and its own voice), and who
                 // may command (read before it was replaced).
                 return
-            case .spoke(Session.settingsChangedLine):
+            case .spoke(let line) where Self.isSettingsChangedLine(line):
                 feed.saidWhy = true
             default:
                 break
@@ -343,6 +365,11 @@ public final class SessionCoordinator {
         }
         onEvent?(event)
         observe(event, from: feed)
+    }
+
+    /// Kit's line, in whichever language it was said: the interface's may have changed since.
+    private static func isSettingsChangedLine(_ line: String) -> Bool {
+        AppLanguage.allCases.contains { language in AppLanguage.$forced.withValue(language) { Session.settingsChangedLine } == line }
     }
 
     private func limitFarewell(of feed: EventFeed) {
@@ -359,10 +386,10 @@ public final class SessionCoordinator {
         guard let next = feeds.first else { return }
         if feed.saidWhy || gaveUp {
             // A turn was cut: a notice replaces what the bar shows, so it must not cost the owner the line.
-            if next.notice == Self.backgroundInterruptedNotice {
-                next.notice = Self.turnAndBackgroundInterruptedNotice
+            if next.notice == .backgroundInterrupted {
+                next.notice = .turnAndBackgroundInterrupted
             } else {
-                next.notice = feed.saidWhy ? nil : Session.settingsChangedLine
+                next.notice = feed.saidWhy ? nil : .turnInterrupted
             }
         }
         deliver(next)
@@ -372,10 +399,10 @@ public final class SessionCoordinator {
         guard let session, permissions.status().accessibility.isGranted else { return }
         do {
             try session.start(preparingVoice: voice.isReady)
-            startError = nil
+            startFailure = nil
             setListening(true)
         } catch {
-            startError = (error as? LocalizedError)?.errorDescription ?? (error as NSError).localizedDescription
+            startFailure = error
             setListening(false)
         }
     }
@@ -387,7 +414,7 @@ public final class SessionCoordinator {
         do {
             try session.start(preparingVoice: true)
         } catch {
-            startError = (error as? LocalizedError)?.errorDescription ?? (error as NSError).localizedDescription
+            startFailure = error
             setListening(false)
         }
     }

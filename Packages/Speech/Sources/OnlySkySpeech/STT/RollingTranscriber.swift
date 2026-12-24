@@ -110,7 +110,7 @@ public final class RollingTranscriber: Sendable {
                     let transcript = checked.transcript
                     return CheckedTranscript(
                         transcript: Transcript(text: transcript.text, language: transcript.language, isFinal: true),
-                        originalText: checked.originalText, scriptMismatch: checked.scriptMismatch)
+                        originalText: checked.originalText, scriptMismatch: checked.scriptMismatch, confidence: checked.confidence)
                 }
                 let result = try await transcriber.transcribe(samples: samples)
                 return CheckedTranscript(
@@ -139,7 +139,11 @@ public final class RollingTranscriber: Sendable {
             // before `partialDecoded` can clear it.
             let decode = Task { [transcriber] in
                 do {
-                    self.partialDecoded(try await transcriber.transcribe(samples: samples))
+                    if let yielding = transcriber as? any PartialTranscribing {
+                        self.partialDecoded(try await yielding.transcribePartial(samples: samples).checked.transcript)
+                    } else {
+                        self.partialDecoded(try await transcriber.transcribe(samples: samples))
+                    }
                 } catch {
                     self.partialFailed(error)
                 }
@@ -154,6 +158,8 @@ public final class RollingTranscriber: Sendable {
     private func partialFailed(_ error: Error) {
         let first = state.withLock { state -> Bool in
             state.inFlight = nil
+            // A final of somebody else's went before it: nothing is wrong.
+            if error is CancellationError { return false }
             defer { state.partialErrorLogged = true }
             return !state.partialErrorLogged
         }

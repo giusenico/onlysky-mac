@@ -14,6 +14,7 @@ enum QuitRequest {
         let front = realNames(context)
         let said = TextNormalizer.words(context.utterance)
         guard !context.hasLaterWords, !front.isEmpty, said.allSatisfy({ !doubts.contains($0) }),
+              !said.indices.contains(where: { OpenMicFilter.starts(said[$0...], withAnyOf: laterPhrases) }),
               !context.utterance.contains(where: EverydayTables.quotes.contains),
               // "Chiudi Chrome, Note è aperta": as a normalised word "è" would be the "e" of a list.
               !context.utterance.contains(#/(^|[^\p{L}])([èÈ]|[eE]['’](?=\s))(?!\p{L})/#) else { return false }
@@ -38,10 +39,13 @@ enum QuitRequest {
     // MARK: - The order
 
     /// Close or quit, as an order; `infinitive` only after "puoi", "vorrei" and the like.
-    private static let orders = OpenMicTables.longestFirst(["chiudi", "chiudimi", "termina", "quit", "close", "exit"] + leaving("esci"))
+    private static let orders = OpenMicTables.longestFirst(["chiudi", "chiudimi", "termina", "quit", "close", "exit", "terminate"] + leaving("esci")
+        + ["exit out of", "exit from", "quit out of", "close out of"])
     private static let infinitives = OpenMicTables.longestFirst(["chiudere"] + leaving("uscire"))
     private static func leaving(_ verb: String) -> [String] { ["da", "dal", "dalla", "dallo", "dall"].map { "\(verb) \($0)" } }
-    private static let wishes = OpenMicTables.longestFirst(["vorrei", "voglio", "devi", "dovresti", "i want to", "i would like to", "i d like to"])
+    private static let wishes = OpenMicTables.longestFirst([
+        "vorrei", "voglio", "devi", "dovresti", "i want to", "i would like to", "i d like to", "you should", "you must", "you have to", "you need to",
+    ])
     private static let polite = OpenMicTables.longestFirst(["per favore", "per piacere", "please"])
 
     /// Anywhere in what was said, these leave a doubt: not, unless, when, rather, "he said", "write", at five.
@@ -54,7 +58,21 @@ enum QuitRequest {
         "fa", "risposto", "ripete", "dico", "dicevo",
         "scrivi", "scrivere", "scrivimi", "digita", "digitare", "detta", "manda", "mandagli", "mandale", "rispondi", "digli", "dille", "type", "write", "reply", "send", "tell",
         "alle", "ore", "minuti", "minuto", "mezzogiorno", "mezzanotte", "entro", "volta", "finito", "finita", "soon", "minutes", "hours", "at",
+        // "T" is what is left of "can't", "won't", "isn't".
+        "t", "dont", "cant", "wont", "cannot", "neither", "nor", "none", "nobody", "nothing", "till", "til", "because", "since", "provided",
+        "meant", "wanted", "hold", "leave", "enough", "forget", "nevermind", "scratch", "undo",
+        "say", "saying", "asked", "asks", "wrote", "written", "replied", "answered", "repeats", "quote",
+        "typing", "writing", "dictate", "answer", "respond", "text",
+        "hour", "minute", "noon", "midnight", "by", "finished", "done",
     ]).union(OpenMicTables.timeWords)
+    /// "Tra un attimo", said after the order: "in" alone is also a place.
+    private static let laterPhrases = OpenMicTables.longestFirst(["in a", "in an", "in one", "in half", "in about", "in two", "in five", "in ten"])
+
+    /// `EverydayTables.fillers` with the English twins of "subito", "un attimo", "mi".
+    private static let fillers = OpenMicTables.longestFirst(EverydayTables.fillers.map { $0.joined(separator: " ") } + [
+        "right now", "right away", "immediately", "for me", "for now", "for a moment", "for a second", "for a sec",
+    ])
+    fileprivate static let appNouns = EverydayTables.appNouns.union(["application"])
 
     /// What the clause orders to close, if that is all it starts with; `asked`: as a favour ("puoi", "mi"); `endsWithArticle`:
     /// "esci dalla…".
@@ -79,7 +97,7 @@ enum QuitRequest {
     /// «Nel senso chiudi subito Spotify».
     private static func withoutLead(_ clause: [String]) -> OpenMicFilter.Stripped {
         var stripped = OpenMicFilter.stripRequestPrefixes(clause[...], OpenMicTables.easedPrefixes)
-        while let lead = [["si"], ["so"], ["nel", "senso"]].first(where: { stripped.rest.starts(with: $0) }) {
+        while let lead = [["si"], ["so"], ["nel", "senso"], ["yes"], ["yeah"], ["yep"]].first(where: { stripped.rest.starts(with: $0) }) {
             stripped = OpenMicFilter.stripRequestPrefixes(stripped.rest.dropFirst(lead.count), OpenMicTables.easedPrefixes)
         }
         return stripped
@@ -108,15 +126,15 @@ enum QuitRequest {
     /// "L'app", "questa app", "this app" and nothing else: the one in front.
     private static func isFrontApp(_ object: ArraySlice<String>, afterArticle: Bool) -> Bool {
         let words = withoutFillers(object)
-        if afterArticle, words.count == 1, let noun = words.first { return EverydayTables.appNouns.contains(noun) }
+        if afterArticle, words.count == 1, let noun = words.first { return appNouns.contains(noun) }
         guard words.count == 2, let first = words.first, let noun = words.last else { return false }
-        return ["l", "questa", "quest", "the", "this"].contains(first) && EverydayTables.appNouns.contains(noun)
+        return ["l", "questa", "quest", "the", "this"].contains(first) && appNouns.contains(noun)
     }
 
     private static func withoutFillers(_ object: ArraySlice<String>) -> ArraySlice<String> {
         var words = object
-        while let filler = EverydayTables.fillers.first(where: { words.starts(with: $0) }) { words = words.dropFirst(filler.count) }
-        while let filler = EverydayTables.fillers.first(where: { words.count >= $0.count && words.suffix($0.count).elementsEqual($0) }) { words = words.dropLast(filler.count) }
+        while let filler = fillers.first(where: { words.starts(with: $0) }) { words = words.dropFirst(filler.count) }
+        while let filler = fillers.first(where: { words.count >= $0.count && words.suffix($0.count).elementsEqual($0) }) { words = words.dropLast(filler.count) }
         return words
     }
 
@@ -126,7 +144,7 @@ enum QuitRequest {
         private var article = ""
         /// "L'app …", "the … app".
         private(set) var isCalledApp = false
-        /// "Le app di …".
+        /// "Le app di …", "the … apps".
         private(set) var isKind = false
 
         /// The whole object must be a name, with an article, "app" and words that carry nothing: whatever else is said is about
@@ -140,15 +158,21 @@ enum QuitRequest {
                 name = plural.dropFirst(2).joined(separator: " ")
                 return
             }
+            let apps = words.drop { ["all", "the", "various"].contains($0) }
+            if apps.startIndex > words.startIndex, apps.count > 1, let noun = apps.last, noun == "apps" || noun == "applications" {
+                isKind = true
+                name = apps.dropLast().joined(separator: " ")
+                return
+            }
             if let first = words.first, ["il", "lo", "la", "l", "i", "gli", "le", "the"].contains(first) {
                 hasArticle = true
                 article = first
                 words = words.dropFirst()
             }
-            if let first = words.first, words.count > 1, EverydayTables.appNouns.contains(first) {
+            if let first = words.first, words.count > 1, QuitRequest.appNouns.contains(first) {
                 isCalledApp = true
                 words = words.dropFirst()
-            } else if hasArticle, words.count > 1, words.last == "app" {
+            } else if hasArticle, words.count > 1, let last = words.last, last == "app" || last == "application" {
                 isCalledApp = true
                 words = words.dropLast()
             }
@@ -168,6 +192,7 @@ enum QuitRequest {
         /// themselves, so nothing is lost by closing them (no second question). "La foto" is one.
         private var isWholeLibrary: Bool { Self.libraries[name].map { $0 == article } ?? false }
         private static let libraries = ["foto": "le", "note": "le", "mappe": "le", "musica": "la", "promemoria": "i", "contatti": "i", "podcast": "i", "libri": "i"]
+            .merging(["photos", "notes", "maps", "music", "reminders", "contacts", "podcasts", "books"].map { ($0, "the") }) { own, _ in own }
 
         /// Core's tables have it as an app: not a website, not any word ("tutto", "la scheda"), nor what an app shows ("la foto").
         var isKnownApp: Bool {
@@ -178,11 +203,11 @@ enum QuitRequest {
         /// Kinds that the policy's own lists tell. For the others only the app's name counts ("le app di musica" is Music).
         private static let kinds: [String: @Sendable (SafetyPolicy) -> Set<String>] = [
             "messaggistica": { $0.messagingBundleIDs }, "chat": { $0.messagingBundleIDs },
-            "posta": { $0.mailBundleIDs }, "mail": { $0.mailBundleIDs }, "email": { $0.mailBundleIDs },
+            "messaging": { $0.messagingBundleIDs }, "posta": { $0.mailBundleIDs }, "mail": { $0.mailBundleIDs }, "email": { $0.mailBundleIDs },
         ]
         /// Names of apps that, after an article, are also what those apps show.
         private static let contentNames: Set<String> = [
-            "note", "notes", "foto", "photos", "musica", "music", "mail", "messaggi", "messages", "contatti", "contacts", "promemoria", "reminders", "libri", "podcast",
+            "note", "notes", "foto", "photos", "musica", "music", "mail", "messaggi", "messages", "contatti", "contacts", "promemoria", "reminders", "libri", "books", "podcast",
             "podcasts", "anteprima", "preview", "mappe", "maps", "pages", "numbers", "word", "impostazioni", "settings",
         ]
     }

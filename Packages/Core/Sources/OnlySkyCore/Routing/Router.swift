@@ -70,13 +70,19 @@ public struct Router: Sendable {
     private static let backgroundMarkers = "(in background|in sottofondo|con calma|in the background)"
     private static let prefixPattern = #"^\s*"# + backgroundMarkers + #"(?=$|[\s,:;.\-–—])[\s,:;.\-–—]*"#
 
+    /// "Take your time and…", "no rush, but…": "take your time with it" is not one.
+    private static let noRushPattern = #"^\s*((ok|okay|please|hey)\W+)?(take your time|(there[’']?s )?no (rush|hurry))(\s*[,:;.\-–—]+\s*(and|but|just|so)?|\s+(and|but))\s+(?=\S)"#
+    private static let tellingPattern = #"^(there|it|that|this|you can (hear|see)|i (can )?(hear|see)|we (can )?(hear|see))\b(?![’']?s? go\b)"#
+
     /// "in background riordina i download", "con calma …", "in the background …" → the task text, as
     /// spoken, without trailing sentence punctuation. Only a leading marker counts: "metti musica in
     /// sottofondo" or "scorri giù con calma" are ordinary requests. Nil if nothing follows the marker.
     static func backgroundTask(_ utterance: String) -> String? {
         let options: String.CompareOptions = [.regularExpression, .caseInsensitive]
-        guard let marker = utterance.range(of: prefixPattern, options: options) else { return nil }
+        guard let marker = utterance.range(of: prefixPattern, options: options) ?? utterance.range(of: noRushPattern, options: options) else { return nil }
         var text = String(utterance[marker.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        // "In the background there is a dog": it tells, it asks for nothing.
+        guard text.range(of: tellingPattern, options: options) == nil else { return nil }
         while let last = text.last, ".!?…".contains(last) {
             text.removeLast()
             text = text.trimmingCharacters(in: .whitespacesAndNewlines)

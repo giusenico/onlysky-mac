@@ -176,7 +176,7 @@ extension TurnRun {
                 session.emit(.willPerform(action, frame: Self.frame(for: action, target: target)))
                 session.emit(.skipped(Messages.dryRunConfirmation(reason)))
                 noteConfirmation(code: judgement.code, reason: reason, waitMs: 0, result: .dryRun)
-                recorder.append(action, outcome: "dryRun: richiederebbe conferma — \(reason)", target: target)
+                recorder.append(action, outcome: tr("dryRun: richiederebbe conferma — \(reason)", "dryRun: would ask for approval — \(reason)"), target: target)
                 markOnce(.executed)
                 return .proceed
             }
@@ -338,7 +338,7 @@ extension TurnRun {
             noteReason(.actorStale, platformRefusal)
         } else if SecureInputProbe.isRefusal(outcome) {
             noteReason(.secureInput, Messages.secureInputOn)
-        } else if case .open(let app) = action, outcome == .failed(Messages.openedAppNotFrontmost(app)) {
+        } else if case .open(let app) = action, case .failed(let message) = outcome, Messages.says(message, Messages.openedAppNotFrontmost(app)) {
             noteReason(.notFrontmost, Messages.openedAppNotFrontmost(app))
         }
         recentActions.append("\(ActionParser.render(action)) → \(Self.describe(outcome))")
@@ -431,7 +431,7 @@ extension TurnRun {
     func speak(_ text: String, voiced: Bool = true) {
         lastReply = text
         // «Guardo lo schermo.» says what OnlySky does, it answers nothing.
-        if text != Messages.plannerStarting { noteFirstWords() }
+        if !Messages.says(text, Messages.plannerStarting) { noteFirstWords() }
         session.emit(.spoke(text))
         if voiced, told.last != text { session.say(text) }
     }
@@ -497,7 +497,7 @@ extension TurnRun {
         return judgement(of: await gate.decide(action, target: target, dropTarget: drop, context: context))
     }
 
-    /// The gate's decision as Kit shows it: the pointer gestures' reason codes get Kit's own short Italian
+    /// The gate's decision as Kit shows it: the pointer gestures' reason codes get Kit's own short
     /// text (`Messages.gestureReason`, naming the drop target when known); the re-check after an approval
     /// still compares Core's verdict.
     private func judgement(of decision: GateDecision) -> GateJudgement {

@@ -2,6 +2,7 @@
 // the official client, headless, in a fresh folder, with a minimal environment. OnlySky never reads,
 // extracts or forwards the subscription credentials: Claude Code uses its own login.
 import Foundation
+import OnlySkyContract
 
 public final class ClaudeCodeRunner: Sendable {
     public static var defaultTasksRoot: URL {
@@ -162,14 +163,20 @@ public final class ClaudeCodeRunner: Sendable {
 }
 
 enum RunnerMessages {
-    static let notInstalled = "Claude Code non è installato o non lo trovo: installalo ed esegui il login, poi riprova."
-    static let folderFailed = "Non riesco a creare la cartella dell'attività."
-    static let launchFailed = "Non riesco ad avviare Claude Code."
-    static let cancelled = "Attività annullata."
-    static let timeLimit = "Tempo massimo di 30 minuti superato: ho fermato l'attività."
+    static var notInstalled: String {
+        tr("Claude Code non è installato o non lo trovo: installalo ed esegui il login, poi riprova.",
+           "Claude Code isn’t installed, or I can’t find it: install it and log in, then try again.")
+    }
+    static var folderFailed: String { tr("Non riesco a creare la cartella dell'attività.", "I can’t create the task’s folder.") }
+    static var launchFailed: String { tr("Non riesco ad avviare Claude Code.", "I can’t start Claude Code.") }
+    static var cancelled: String { tr("Attività annullata.", "Task canceled.") }
+    static var timeLimit: String {
+        tr("Tempo massimo di 30 minuti superato: ho fermato l'attività.",
+           "The 30-minute limit has passed: I stopped the task.")
+    }
 
     static func exitedWithoutResult(_ status: Int32) -> String {
-        "Claude Code è terminato senza un risultato (codice \(status))."
+        tr("Claude Code è terminato senza un risultato (codice \(status)).", "Claude Code ended without a result (code \(status)).")
     }
 }
 

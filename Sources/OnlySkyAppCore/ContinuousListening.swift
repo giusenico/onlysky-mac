@@ -24,6 +24,7 @@
 //   is only waiting for its session: a rebuilt session never brings it back.
 import Combine
 import Foundation
+import OnlySkyContract
 import OnlySkyKit
 
 /// Kit's `ContinuousListeningStatus`, as the app needs it.
@@ -94,39 +95,66 @@ public final class ContinuousListeningModel: ObservableObject {
 
     // MARK: Texts
 
-    public nonisolated static let sheetTitle = "Attivare l'ascolto continuo?"
-    public nonisolated static let updateTitle = "Ascolto continuo: cosa è cambiato"
-    public nonisolated static let understoodTitle = "Ho capito"
-    public nonisolated static let switchOffTitle = "Spegni l'ascolto continuo"
-    public nonisolated static let activateTitle = "Attiva"
-    public nonisolated static let downloadAndActivateTitle = "Scarica e attiva"
-    public nonisolated static let retryTitle = "Riprova"
-    public nonisolated static let cancelTitle = "Annulla"
-    public static let downloadingText = "Scarico il modello di ascolto…"
-    public static let downloadFailedPrefix = "Download non riuscito: "
-    public static let noSessionText = "Sessione non pronta: riprova tra un attimo"
+    public nonisolated static var sheetTitle: String { tr("Attivare l'ascolto continuo?", "Turn on continuous listening?") }
+    public nonisolated static var windowTitle: String { tr("OnlySky — ascolto continuo", "OnlySky — Continuous Listening") }
+    public nonisolated static var updateTitle: String { tr("Ascolto continuo: cosa è cambiato", "Continuous listening: what’s changed") }
+    public nonisolated static var understoodTitle: String { tr("Ho capito", "Got It") }
+    public nonisolated static var switchOffTitle: String { tr("Spegni l'ascolto continuo", "Turn Off Continuous Listening") }
+    public nonisolated static var activateTitle: String { tr("Attiva", "Turn On") }
+    public nonisolated static var downloadAndActivateTitle: String { tr("Scarica e attiva", "Download and Turn On") }
+    public nonisolated static var retryTitle: String { tr("Riprova", "Try Again") }
+    public nonisolated static var cancelTitle: String { tr("Annulla", "Cancel") }
+    public static var downloadingText: String { tr("Scarico il modello di ascolto…", "Downloading the listening model…") }
+    public static var downloadFailedPrefix: String { tr("Download non riuscito: ", "Download failed: ") }
+    public static var noSessionText: String { tr("Sessione non pronta: riprova tra un attimo", "OnlySky isn’t ready yet: try again in a moment") }
     /// An automatic switch-on that could not wait for the voice any longer.
-    public static let notStartedPrefix = "Ascolto continuo non avviato: "
-    public static let voiceNotReadyText = notStartedPrefix + "la voce non è pronta"
+    public static var notStartedPrefix: String { tr("Ascolto continuo non avviato: ", "Continuous listening didn’t start: ") }
+    public static var voiceNotReadyText: String { notStartedPrefix + tr("la voce non è pronta", "voice isn’t ready") }
     /// The longest an automatic switch-on waits for the session's voice.
     public static let voiceWaitLimit: TimeInterval = 60
-    public static let relaunchTitle = "Riattiva l'ascolto continuo all'avvio"
-    public static let settingsSectionTitle = "Ascolto continuo"
+    public static var relaunchTitle: String { tr("Riattiva l'ascolto continuo all'avvio", "Turn continuous listening back on at launch") }
+    public static var settingsSectionTitle: String { tr("Ascolto continuo", "Continuous listening") }
     /// The line under «Riattiva l'ascolto continuo all'avvio» (how to toggle it is in the menu).
-    public static let settingsCaption = "All'avvio OnlySky torna subito in ascolto. Le azioni importanti aspettano sempre il tuo clic."
+    public static var settingsCaption: String {
+        tr(
+            "All'avvio OnlySky torna subito in ascolto. Le azioni importanti aspettano sempre il tuo clic.",
+            "OnlySky starts listening as soon as it opens. Important actions always wait for your click."
+        )
+    }
 
     /// The sheet's lines; `talkKey` is the talk key's name («⌥ Opzione destro»). When what leaves the Mac changes
     /// here, use a new `continuousListeningExplainedNow` key, so that every owner reads it once.
     public static func explanation(talkKey: String) -> [String] {
         [
-            "Il microfono resta aperto: il pallino arancione di macOS resta acceso.",
-            "Puoi chiedere un'azione o fare due chiacchiere, e cambiare idea mentre lavora: «lascia stare, apri Spotify».",
-            "L'audio non lascia il Mac: la voce viene trascritta qui.",
-            "Quando parli con OnlySky, il testo della frase va a Claude se serve per risponderti o agire.",
-            "Se una frase potrebbe essere per OnlySky, il testo va a Claude per capirlo, con gli ultimi scambi: al massimo 20 al minuto. Tutte le altre restano sul Mac.",
-            "OnlySky può sbagliarsi: anche video, chiamate e altre persone possono sembrare una richiesta.",
-            "Le azioni rischiose aspettano sempre il tuo clic: la voce non approva mai.",
-            "Per spegnerlo: il menu di OnlySky, un tocco su \(talkKey), «smetti di ascoltare» o Esc due volte.",
+            tr(
+                "Il microfono resta aperto: il pallino arancione di macOS resta acceso.",
+                "The microphone stays on, and so does the orange dot that macOS shows in the menu bar."
+            ),
+            tr(
+                "Puoi chiedere un'azione o fare due chiacchiere, e cambiare idea mentre lavora: «lascia stare, apri Spotify».",
+                "You can ask for something to be done or just chat, and change your mind while it works: “never mind, open Spotify”."
+            ),
+            tr("L'audio non lascia il Mac: la voce viene trascritta qui.", "Audio never leaves your Mac: your voice is turned into text here."),
+            tr(
+                "Quando parli con OnlySky, il testo della frase va a Claude se serve per risponderti o agire.",
+                "When you talk to OnlySky, the text of what you said goes to Claude if that’s needed to answer you or to act."
+            ),
+            tr(
+                "Se una frase potrebbe essere per OnlySky, il testo va a Claude per capirlo, con gli ultimi scambi: al massimo 20 al minuto. Tutte le altre restano sul Mac.",
+                "When something you say might be meant for OnlySky, its text goes to Claude to find out, along with your last few exchanges: at most 20 times a minute. Everything else stays on your Mac."
+            ),
+            tr(
+                "OnlySky può sbagliarsi: anche video, chiamate e altre persone possono sembrare una richiesta.",
+                "OnlySky can get it wrong: videos, calls, and other people can sound like a request too."
+            ),
+            tr(
+                "Le azioni rischiose aspettano sempre il tuo clic: la voce non approva mai.",
+                "Risky actions always wait for your click: your voice never approves them."
+            ),
+            tr(
+                "Per spegnerlo: il menu di OnlySky, un tocco su \(talkKey), «smetti di ascoltare» o Esc due volte.",
+                "To turn it off, use the OnlySky menu, tap \(talkKey), say “stop listening”, or press Esc twice."
+            ),
         ]
     }
 
@@ -262,6 +290,11 @@ public final class ContinuousListeningModel: ObservableObject {
     }
 
     // MARK: Host events
+
+    /// The sheet's one stored text, Kit's, is asked for again.
+    public func languageChanged() {
+        if sheet?.downloadDescription != nil { sheet?.downloadDescription = preparer.downloadDescription }
+    }
 
     /// After the first session was built at launch: on its way, once the session's voice is ready.
     public func launch() {

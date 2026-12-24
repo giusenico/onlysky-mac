@@ -77,9 +77,9 @@ cat <<'NEXT'
 Next:
   1. open build/OnlySky.app        a small cloud appears in the menu bar
   2. in the window that opens, grant the permissions and download the speech model (about 480 MB)
-  3. menu › Impostazioni… › Chiave API: paste your own Anthropic API key
-     (none yet? instant commands such as «scorri giù» work without)
-  4. menu › Impostazioni… › Limiti: choose a monthly spending cap you are comfortable with
+  3. menu › Settings… › API Key: paste your own Anthropic API key
+     (none yet? instant commands such as "scroll down" work without)
+  4. menu › Settings… › Limits: choose a monthly spending cap you are comfortable with
 
-It starts in «Guida»: it shows, and touches nothing.
+It starts in Guide mode: it shows, and touches nothing.
 NEXT

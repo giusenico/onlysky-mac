@@ -197,6 +197,30 @@ struct AddresseeJudgeTests {
         #expect(text.hasSuffix("Answer yes, talk or no."))
     }
 
+    @Test("the prompt serves both languages: neither is called the usual one, and each kind of answer has examples in both")
+    func bothLanguages() throws {
+        let system = HaikuAddresseeJudge.systemPrompt
+        #expect(system.contains("The speech is Italian or English"))
+        #expect(!system.contains("usually Italian"))
+        func part(from start: String, to end: String) throws -> Substring {
+            let first = try #require(system.range(of: start)), last = try #require(system.range(of: end))
+            return system[first.upperBound..<last.lowerBound]
+        }
+        let yes = try part(from: "Answer yes when the speech is a request", to: "Answer talk when")
+        let talk = try part(from: "Answer talk when", to: "Answer no when")
+        let no = try part(from: "Answer no when", to: "Sometimes the message says")
+        let room = try part(from: "Sometimes the message says", to: "When it is unclear")
+        for (kind, italian, english) in [
+            (yes, "\"apri Safari\"", "\"close this tab\""), (talk, "\"raccontami una barzelletta\"", "\"let's talk for a bit\""), (no, "\"Marco, come stai?\"", "\"pass me the salt\""),
+            (room, "\"davvero?\"", "\"and how much is it?\""),
+        ] {
+            #expect(kind.contains(italian), "\(italian)")
+            #expect(kind.contains(english), "\(english)")
+        }
+        // Still one short text: every doubtful sentence pays for it.
+        #expect(system.count < 6000, "\(system.count)")
+    }
+
     @Test("people talking in the room: one fixed line before the transcript, outside the tags; nothing without it, and the cached prompt never changes")
     func peopleTalking() async throws {
         let line = HaikuAddresseeJudge.peopleTalkingLine

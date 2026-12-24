@@ -55,7 +55,7 @@ struct ApproveButtonTests {
         let asking = Task { await model.request(Sample.request) }
         #expect(await eventually { model.prompt != nil })
         let prompt = try #require(model.prompt)
-        let host = NSHostingView(rootView: ApprovalView(prompt: prompt, identity: ApprovalAppIdentity(), location: "", textBoxHeight: 0, model: model))
+        let host = NSHostingView(rootView: ApprovalView(prompt: prompt, identity: ApprovalAppIdentity(), isLocated: false, textBoxHeight: 0, model: model))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: [.borderless], backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         window.contentView = host

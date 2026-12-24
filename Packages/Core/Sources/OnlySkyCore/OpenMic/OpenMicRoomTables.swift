@@ -14,6 +14,8 @@ extension OpenMicTables {
         "direi che", "facciamo che",
         // The answer to a «come va?»: «tutto bene, mi apri Keynote».
         "tutto bene", "tutto ok", "tutto okay", "tutto a posto", "sto bene", "bene grazie", "all good", "i m fine",
+        "alright", "all right", "great", "perfect", "fine", "very good", "but", "well", "actually", "instead", "sorry", "i m good", "i m okay", "everything s fine",
+        "good thanks", "go ahead and",
     ].map { (words: words($0), kind: PrefixKind.soft) }).sorted { $0.words.count > $1.words.count }
 
     /// A sentence that ends on one of these goes on.
@@ -28,7 +30,7 @@ extension OpenMicTables {
     /// Stems of the verbs whose object is a text or a thing to describe: it may go on after any pause.
     static let openEndedVerbs = [
         "scriv", "rispond", "mand", "invi", "dett", "aggiung", "annot", "segn", "ricord", "cre", "fai", "fam", "fa", "prepar", "disegn", "gener", "traduc", "di", "spieg", "racconta",
-        "write", "reply", "send", "add", "create", "make", "draw", "tell",
+        "write", "reply", "send", "add", "create", "make", "draw", "tell", "respond", "answer", "translat", "explain", "compose", "prepare", "generat", "remind",
     ]
     static let hereWords: Set<String> = ["qui", "qua", "li", "la", "un", "attimo", "pure", "subito", "here"]
 
@@ -61,10 +63,11 @@ extension OpenMicTables {
     static let onlyMacThings: Set<String> = [
         "tab", "tabs", "scheda", "schede", "link", "pagina", "pagine", "page", "file", "files", "pdf", "cartella", "cartelle", "folder", "folders", "sito", "website", "site",
         "mail", "email", "emails", "schermo", "schermata", "screen", "screenshot", "desktop", "browser", "app", "applicazione", "applicazioni", "internet", "web", "online",
+        "links", "pages", "sites", "websites", "apps", "application", "applications", "screenshots", "pdfs", "inbox", "webpage", "homepage",
     ]
     static let onlyMacPhrases: [[String]] = (["speed test"] + (Array(GrammarTables.appAliases.keys) + EverydayTables.spokenNames.keys).filter { $0.contains(" ") }).map(words)
-    static let computers: Set<String> = ["mac", "computer", "pc"]
-    static let computerParts: Set<String> = ["volume", "luminosita", "brightness", "audio"]
+    static let computers: Set<String> = ["mac", "computer", "pc", "laptop"]
+    static let computerParts: Set<String> = ["volume", "luminosita", "brightness", "audio", "sound"]
     /// Orders that only a screen can take.
     static let onlyMacVerbs: [[String]] = [
         "clicca", "cliccalo", "cliccala", "cliccaci", "fai clic", "fai doppio clic", "doppio clic", "clic su", "digita", "digitalo", "scorri", "scrolla", "fai scorrere",
@@ -75,8 +78,11 @@ extension OpenMicTables {
         [verb] + clitics.map { verb + $0 }
     }).union(["compra", "comprami", "compralo", "compramelo", "prenota", "prenotami", "prenotalo", "paga", "pagalo", "chiama", "chiamami", "chiamalo", "send", "reply", "delete", "remove", "submit", "print", "share", "forward", "buy", "order", "call"])
     /// OnlySky's own work, alone or with one of `ownWorkTails`.
-    static let ownWorkVerbs: [[String]] = longestFirst(["continua", "prosegui", "riprova", "ferma", "fermati", "continue", "retry", "try again", "go on", "keep going"])
-    static let ownWorkTails: [[String]] = ["da dove", "da li", "da qui", "e piu", "ma piu", "piu", "from where", "from here", "from there"].map(words)
+    static let ownWorkVerbs: [[String]] = longestFirst(["continua", "prosegui", "riprova", "ferma", "fermati", "continue", "retry", "try again", "go on", "keep going", "carry on"])
+    static let ownWorkTails: [[String]] = [
+        "da dove", "da li", "da qui", "e piu", "ma piu", "piu", "from where", "from here", "from there",
+        "but faster", "but slower", "faster", "slower", "a bit faster", "a bit slower", "where you left off",
+    ].map(words)
     static let searchVerbs: Set<String> = ["cerca", "cercami", "cercalo", "cercala", "search", "find"]
     static let clauseOpeners: Set<String> = ["e", "ed", "poi", "ma", "o", "che", "perche", "cosi", "mentre", "quando", "se", "and", "then", "but", "or", "because", "while", "when", "if"]
 
@@ -95,7 +101,9 @@ extension OpenMicTables {
     ].map(words)
     /// Things of a house, a body, a day with other people. After a verb that moves, opens or switches things, they say that
     /// the sentence is for someone with hands.
-    static let houseWords: Set<String> = [
+    static let houseWords = italianHouseWords.union(OpenMicEnglish.houseWords)
+    /// With the few English words an Italian sentence was always heard with. An English one is read with `OpenMicEnglish.houseWords` too.
+    static let italianHouseWords: Set<String> = [
         "porta", "porte", "portone", "cancello", "garage", "luce", "luci", "lampada", "lampadario", "forno", "gas", "fuoco", "fornello", "fornelli", "candela",
         "frigo", "frigorifero", "freezer", "lavatrice", "lavastoviglie", "aspirapolvere", "tv", "tele", "televisione", "televisore", "termosifone", "termosifoni",
         "riscaldamento", "caldaia", "condizionatore", "ventilatore", "telefono", "citofono", "campanello", "macchina", "auto", "moto", "motore", "bici",
@@ -136,6 +144,12 @@ extension OpenMicTables {
         "giorgia", "federica", "alessia", "silvia", "paola", "roberta", "simona", "monica", "barbara", "cristina", "daniela", "patrizia", "antonella", "angela",
         "teresa", "lucia", "carla", "claudia", "ilaria", "eleonora", "camilla", "beatrice", "aurora", "sofia", "emma", "greta", "noemi", "veronica", "michela",
         "manuela", "sabrina", "stefania", "serena", "marta", "irene", "caterina", "elisa", "arianna", "rita", "giovanna",
+        "mark", "john", "james", "robert", "michael", "david", "william", "richard", "thomas", "charles", "daniel", "matthew", "anthony", "steven", "stephen", "paul", "andrew",
+        "joshua", "kevin", "brian", "george", "edward", "jason", "jeffrey", "ryan", "jacob", "nicholas", "eric", "jonathan", "justin", "scott", "brandon", "benjamin", "samuel",
+        "gregory", "patrick", "peter", "henry", "adam", "nathan", "zachary", "kyle", "ethan", "jeremy", "sean", "luke", "harry", "oliver", "charlie", "steve", "mike", "tom", "tim",
+        "ben", "sam", "joe", "dave", "chris", "matt", "greg", "jeff", "simon", "mary", "patricia", "jennifer", "linda", "elizabeth", "susan", "jessica", "sarah", "karen", "lisa",
+        "nancy", "sandra", "ashley", "emily", "michelle", "amanda", "melissa", "deborah", "stephanie", "rebecca", "cynthia", "kathleen", "amy", "helen", "nicole", "samantha",
+        "katherine", "rachel", "julia", "julie", "olivia", "hannah", "megan", "sophie", "charlotte", "lucy", "kate", "jane",
     ]
 
     // MARK: Verbs of every day

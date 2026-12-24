@@ -91,7 +91,7 @@ struct StatusMenuShortTests {
 }
 
 @Suite("Italian action texts")
-struct ItalianTextTests {
+struct DisplayTextTests {
     @Test("Every DSL verb has a plain Italian description")
     func everyVerb() {
         let cases: [(Action, String?, String)] = [
@@ -131,18 +131,18 @@ struct ItalianTextTests {
             (.done, nil, "concludere"),
         ]
         for (action, label, expected) in cases {
-            #expect(ItalianText.describe(action, targetLabel: label) == expected)
+            #expect(DisplayText.describe(action, targetLabel: label) == expected)
         }
     }
 
     @Test("Without a label: the role in plain Italian, else «questo elemento» / «questo punto»; never an id or coordinates")
     func neverIDs() {
-        #expect(ItalianText.describe(.press(4), targetLabel: nil, targetRole: "AXButton") == "premere un pulsante")
-        #expect(ItalianText.describe(.clickPoint(x: 1, y: 2), targetLabel: nil, targetRole: "AXLink") == "fare clic su un link")
-        #expect(ItalianText.describe(.type(element: 3, text: "x"), targetLabel: nil, targetRole: "AXSecureTextField", redactingText: true)
+        #expect(DisplayText.describe(.press(4), targetLabel: nil, targetRole: "AXButton") == "premere un pulsante")
+        #expect(DisplayText.describe(.clickPoint(x: 1, y: 2), targetLabel: nil, targetRole: "AXLink") == "fare clic su un link")
+        #expect(DisplayText.describe(.type(element: 3, text: "x"), targetLabel: nil, targetRole: "AXSecureTextField", redactingText: true)
             == "scrivere un testo in un campo password")
-        #expect(ItalianText.describe(.press(4), targetLabel: "Invia", targetRole: "AXButton") == "premere «Invia»")
-        #expect(ItalianText.describe(.press(4), targetLabel: " ", targetRole: nil) == "premere questo elemento")
+        #expect(DisplayText.describe(.press(4), targetLabel: "Invia", targetRole: "AXButton") == "premere «Invia»")
+        #expect(DisplayText.describe(.press(4), targetLabel: " ", targetRole: nil) == "premere questo elemento")
         let actions: [Action] = [
             .press(41), .clickElement(42), .clickPoint(x: 1234, y: 987), .type(element: 43, text: "a"),
             .pointerClick(x: 1234, y: 987, button: .right, count: 3, modifiers: [.cmd]), .drag(fromX: 1234, fromY: 987, toX: 1111, toY: 999, modifiers: []),
@@ -150,7 +150,7 @@ struct ItalianTextTests {
         ]
         for action in actions {
             for role in [nil, "AXButton", "AXGroup"] {
-                let text = ItalianText.describe(action, targetLabel: nil, targetRole: role)
+                let text = DisplayText.describe(action, targetLabel: nil, targetRole: role)
                 for forbidden in ["#", "41", "42", "43", "1234", "987", "1111", "999"] {
                     #expect(!text.contains(forbidden), "\(text)")
                 }
@@ -160,13 +160,13 @@ struct ItalianTextTests {
 
     @Test("Redacted descriptions hide typed text")
     func redacted() {
-        #expect(ItalianText.describe(.type(element: nil, text: "pw"), targetLabel: nil, redactingText: true) == "scrivere un testo")
+        #expect(DisplayText.describe(.type(element: nil, text: "pw"), targetLabel: nil, redactingText: true) == "scrivere un testo")
     }
 
     @Test("Control characters and long labels are flattened and clipped")
     func sanitized() {
         let label = "Invia\u{0007}" + String(repeating: "x", count: 200)
-        let text = ItalianText.describe(.press(1), targetLabel: label)
+        let text = DisplayText.describe(.press(1), targetLabel: label)
         #expect(!text.contains("\u{0007}"))
         #expect(text.count < 100)
     }
@@ -174,7 +174,7 @@ struct ItalianTextTests {
 
 @Suite("Sanitising screen and model text")
 struct SanitizingTests {
-    private func clean(_ text: String) -> String { ItalianText.clean(text, maxLength: 200) }
+    private func clean(_ text: String) -> String { DisplayText.clean(text, maxLength: 200) }
 
     @Test("Every newline-class character is a visible ⏎, CR LF once")
     func newlines() {
@@ -208,7 +208,7 @@ struct SanitizingTests {
     func combiningFlood() {
         let flood = "a" + String(repeating: "\u{0301}", count: 500) + "b"
         let text = clean(flood)
-        #expect(text.unicodeScalars.count <= 1 + ItalianText.maxMarksPerCharacter + 1)
+        #expect(text.unicodeScalars.count <= 1 + DisplayText.maxMarksPerCharacter + 1)
         #expect(Array(text.unicodeScalars) == ["a", "\u{0301}", "\u{0301}", "b"])   // base + 2 marks, then b
         #expect(text.hasSuffix("b"))
         #expect(clean("e\u{0301}") == "e\u{0301}")       // an ordinary accent stays
@@ -217,9 +217,9 @@ struct SanitizingTests {
 
     @Test("Guillemets in quoted text are replaced, so a label cannot close the quote")
     func quotes() {
-        #expect(ItalianText.quoted("Invia» e «Annulla", maxLength: 60) == "«Invia› e ‹Annulla»")
-        #expect(ItalianText.describe(.open(app: "A»B"), targetLabel: nil) == "aprire «A›B»")
-        #expect(ItalianText.route(.background("x» y")) == "In background: «x› y»")
+        #expect(DisplayText.quoted("Invia» e «Annulla", maxLength: 60) == "«Invia› e ‹Annulla»")
+        #expect(DisplayText.describe(.open(app: "A»B"), targetLabel: nil) == "aprire «A›B»")
+        #expect(DisplayText.route(.background("x» y")) == "In background: «x› y»")
     }
 
     @Test("Every run of whitespace (any Unicode space, tabs, control characters) is one space, before clipping")
@@ -229,13 +229,13 @@ struct SanitizingTests {
         #expect(clean("  x  ") == " x ")
         #expect(clean("a⏎b") == "a⏎b")
         #expect(clean("a \n b") == "a ⏎ b")                  // line breaks stay visible, each one
-        #expect(ItalianText.clean("a" + String(repeating: " ", count: 300) + "bcdef", maxLength: 4) == "a bc…")
+        #expect(DisplayText.clean("a" + String(repeating: " ", count: 300) + "bcdef", maxLength: 4) == "a bc…")
     }
 
     @Test("Clipping counts characters after sanitising")
     func clipping() {
-        #expect(ItalianText.clean(String(repeating: "\u{200B}", count: 300) + "ok", maxLength: 5) == "ok")
-        #expect(ItalianText.clean("abcdefgh", maxLength: 3) == "abc…")
+        #expect(DisplayText.clean(String(repeating: "\u{200B}", count: 300) + "ok", maxLength: 5) == "ok")
+        #expect(DisplayText.clean("abcdefgh", maxLength: 3) == "abc…")
     }
 }
 

@@ -5,6 +5,7 @@ import OnlySkyKit
 import SwiftUI
 
 public struct VoiceSettingsTab: View {
+    @ObservedObject var language: LanguageModel
     @ObservedObject var settings: SettingsModel
     @ObservedObject var continuousListening: ContinuousListeningModel
     @ObservedObject var voice: OwnerVoiceModel
@@ -15,7 +16,7 @@ public struct VoiceSettingsTab: View {
 
     public var body: some View {
         Form {
-            VoiceSettingsSection(settings: settings, continuousListening: continuousListening)
+            VoiceSettingsSection(language: language, settings: settings, continuousListening: continuousListening)
             OwnerVoiceSection(voice: voice, learn: learn, forget: forget)
         }
         .skyForm()

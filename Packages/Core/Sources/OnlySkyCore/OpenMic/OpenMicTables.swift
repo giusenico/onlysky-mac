@@ -102,7 +102,7 @@ enum OpenMicTables {
         let soft = ["dai", "ok", "okay", "allora", "senti", "ascolta", "ora", "adesso", "now", "just", "grazie", "thanks",
                     "thank you", "scusa", "scusami", "no", "perfetto", "bene", "ecco", "quindi", "poi", "e", "and", "then",
                     "inizia a", "comincia a"]
-        let modal = ["puoi", "potresti", "riesci a", "riusciresti a", "can you", "could you", "would you", "will you"]
+        let modal = ["puoi", "potresti", "riesci a", "riusciresti a", "can you", "could you", "would you", "will you", "are you able to"]
         let polite = ["per favore", "per piacere", "please"]
         let named = OnlySkyName.spoken
         let greeting = ["ciao", "salve", "buongiorno", "buonasera", "buonanotte", "buon pomeriggio", "hey", "ehi", "hi", "hello",
@@ -137,7 +137,7 @@ enum OpenMicTables {
         "mm", "mmm", "mmmm", "mh", "mhm", "mmh", "hm", "hmm", "hmmm", "eh", "ehm", "ehh", "ehmm", "ah", "ahh", "ahah", "ahahah",
         "aha", "oh", "ohh", "uh", "uhm", "um", "umm", "uhh", "er", "erm", "boh", "beh", "bah", "mah", "uff", "uffa", "wow",
         "oops", "ops", "toh", "vabbe", "vabbuo", "cioe", "ecco", "insomma", "allora", "dai", "senti", "ehi", "hey", "eheh",
-        "haha", "hahaha", "ahaha", "oddio",
+        "haha", "hahaha", "ahaha", "oddio", "huh", "ugh", "ouch", "whoa", "phew", "yay", "gosh", "geez", "jeez", "aww", "ooh", "oof", "dunno",
     ]
     static let thanks: Set<String> = ["grazie", "mille", "thanks"]
     /// What speech models write on silence, music or noise, as whole utterances.
@@ -145,13 +145,15 @@ enum OpenMicTables {
         "thank you", "thank you very much", "thank you so much", "thanks a lot", "grazie a tutti", "grazie per l attenzione",
         "grazie per aver guardato", "grazie per aver seguito", "grazie e alla prossima", "alla prossima", "ciao a tutti e grazie",
         "you", "musica", "music", "applausi", "applause", "risate", "laughter", "silenzio", "silence", "rumore", "noise",
-        "iscriviti", "please subscribe", "like and subscribe", "the end", "fine",
+        "iscriviti", "please subscribe", "like and subscribe", "the end", "fine", "thank you all", "thanks all", "thank you everyone", "thanks everyone", "thanks everybody",
+        "thank you for your attention", "thanks for your attention", "thank you for listening", "thanks for listening", "see you next time", "see you in the next video",
+        "don t forget to subscribe",
     ]
     /// The same, recognised by their start ("Sottotitoli a cura di …").
     static let noisePrefixes: [[String]] = [
         "sottotitoli", "sottotitolato", "sottotitolo", "subtitles", "captions by", "amara org", "thanks for watching",
         "thank you for watching", "grazie per la visione", "iscriviti al canale", "trascrizione a cura di",
-        "revisione a cura di",
+        "revisione a cura di", "transcribed by", "transcription by", "captioned by", "subscribe to the channel", "subscribe to my channel",
     ].map(words)
     /// Answers to a question OnlySky asked: commands while it waits for one, noise otherwise.
     static let answerWords: Set<String> = [
@@ -165,11 +167,14 @@ enum OpenMicTables {
 
     /// Single words that may be a request to OnlySky without a listed verb (when the instant grammar does not
     /// already take them): never ignored, always unsure.
-    static let oneWordRequests: Set<String> = ["aiuto", "help", "avanti", "next", "aspetta", "wait", "indietro", "giu", "su", "up", "down"]
+    static let oneWordRequests: Set<String> = OpenMicEnglish.comparatives.union([
+        "aiuto", "help", "avanti", "next", "aspetta", "wait", "indietro", "giu", "su", "up", "down", "again", "repeat",
+    ])
     /// Phone talk and goodbyes at the start of an utterance: between people, ignored in every context.
     static let phoneOpeners: [[String]] = [
         "pronto", "ci sentiamo", "ci vediamo", "a dopo", "a domani", "a presto", "chi parla", "arrivederci", "see you",
-        "talk to you", "bye", "goodbye",
+        "talk to you", "bye", "goodbye", "who s calling", "who is calling", "see ya", "take care", "talk soon", "talk later", "speak soon", "speak to you", "catch you later",
+        "have a nice", "have a good", "have a great", "have a lovely", "thanks for calling", "thank you for calling",
     ].map(words)
     /// Phone talk, and small talk when it is said to a person ("come stai, Marco?"): conversation, never a request.
     static let conversationOpeners: [[String]] = phoneOpeners
@@ -185,12 +190,13 @@ enum OpenMicTables {
         "eravamo", "erano", "avevo", "aveva", "stavo", "stava", "c era", "mi sono", "mi ha", "mi hanno", "mi piace",
         "mi piacciono", "mi sembra", "ti ho", "gli ho", "le ho", "non so", "non lo so", "praticamente",
         "i", "im", "i m", "i ve", "we", "he", "she", "they", "my", "our", "yesterday", "last night", "it was", "there was",
-        "in my opinion",
+        "in my opinion", "there were", "last week", "last month", "last year", "last time", "this morning", "this afternoon", "the other day", "the other night",
+        "it seems", "it looks like", "basically", "got it",
     ].map(words)
     /// Words that show a request even without a listed verb: the utterance is then never called conversation.
     static let requestCues: [[String]] = [
         "ho bisogno", "avrei bisogno", "vorrei", "voglio", "mi serve", "mi servirebbe", "devi", "dovresti", "fammi", "fai",
-        "aiutami", "i need", "i want", "i d like", "i would like", "you need to", "help me",
+        "aiutami", "i need", "i want", "i d like", "i would like", "you need to", "help me", "you should", "you have to", "you must",
     ].map(words)
     /// Tokens at the start where a request verb or cue keeps a long sentence from being called conversation.
     static let requestWindow = 6
@@ -203,10 +209,15 @@ enum OpenMicTables {
     static let smallTalkOpeners: [[String]] = longestFirst([
         "come stai", "come va", "come ti senti", "come butta", "come te la passi", "che si dice", "mi senti",
         "piacere di conoscerti", "how are you", "how are you doing", "how are you feeling", "how is it going", "how s it going",
-        "how s everything", "how do you do", "how have you been", "nice to meet you",
+        "how s everything", "how do you do", "how have you been", "nice to meet you", "pleased to meet you", "how are things", "how s your day", "how is your day",
+        "how you doing", "what about you", "how about you", "can you hear me", "do you hear me",
     ])
     /// Small talk only as a question: without "?" it answers one ("tutto bene, grazie").
-    static let smallTalkQuestions: [[String]] = longestFirst(["tutto bene", "tutto ok", "tutto a posto", "ci sei"])
+    static let smallTalkQuestions: [[String]] = longestFirst([
+        "tutto bene", "tutto ok", "tutto a posto", "ci sei", "is everything ok", "is everything okay", "is everything all right", "is everything alright",
+        "everything ok", "everything okay", "everything all right", "everything alright", "everything good", "all good", "you ok", "you okay", "you all right", "you alright",
+        "are you ok", "are you okay", "are you all right", "are you alright", "are you there", "you there",
+    ])
     /// `statementOpeners` and remarks that it does not list: these are talk for `isTalk`, still doubtful for `judge`.
     static let remarkOpeners: [[String]] = statementOpeners + [
         "tutto bene", "tutto ok", "tutto a posto", "mi sento", "mi annoio", "mi manchi", "ti amo", "sto", "sei", "che bel",
@@ -231,6 +242,9 @@ enum OpenMicTables {
         "can we talk", "i want to talk to you", "can i ask you something", "let s talk", "let s chat", "let us talk", "talk to me",
         "talk with me", "chat with me", "make me laugh", "tell me a joke", "tell me a story", "tell me something", "tell me about",
         "teach me", "give me advice", "give me an idea", "recommend me", "sing me", "keep me company",
+        "give me some advice", "give me a piece of advice", "give me some ideas", "let s have a chat", "can we chat", "could we talk", "can i ask you a question",
+        "could i ask you a question", "may i ask you a question", "could i ask you something", "i d like to talk to you", "i feel like talking", "i feel like chatting", "cheer me up",
+        "tell me a fun fact", "tell me a riddle",
     ].map(words)
     /// The same as verbs with "mi" attached ("parlami", "consigliarmi"), and in the present after "mi" ("mi racconti…?").
     private static let talkVerbs: [(imperative: String, infinitive: String, present: String)] = [
@@ -248,7 +262,7 @@ enum OpenMicTables {
     static let aboutOnlySkyQuestions: [[String]] = [
         "chi sei", "come ti chiami", "cosa sai fare", "che sai fare", "che cosa sai fare", "cosa puoi fare", "che puoi fare",
         "che cosa puoi fare", "quanti anni hai", "ti piace", "ti piacciono", "who are you", "what can you do", "what s your name",
-        "what is your name", "how old are you", "do you like", "do you speak",
+        "what is your name", "how old are you", "do you like", "do you speak", "do you understand", "what else can you do", "what are you able to do", "who made you", "who created you",
     ].map(words)
     static let aboutOnlySkyVerbs: Set<String> = ["rispondi", "parli", "capisci", "ascolti", "scherzi"]
     static let recipientWords: Set<String> = ["a", "ad", "al", "allo", "alla", "ai", "agli", "alle", "to"]
@@ -267,7 +281,9 @@ enum OpenMicTables {
         "fai pure", "non farlo", "non lo fare", "non procedere", "non ancora", "non ora", "yes", "yeah", "yep", "yup", "sure",
         "alright", "all right", "correct", "exactly", "right", "absolutely", "of course", "nope", "nah", "go ahead",
         "proceed", "do it", "confirm", "confirmed", "approve", "approved", "don t", "do not", "not now", "not yet",
-        "sounds good",
+        "sounds good", "go right ahead", "please do", "by all means", "i confirm", "i confirm it", "confirm it", "i approve", "i approve it", "approve it", "i accept",
+        "i authorize", "i authorize it", "i authorise", "i authorise it", "authorized", "authorised", "that s fine", "that s ok", "that s okay", "that s right", "that s correct",
+        "looks good", "works for me", "don t do it", "don t do that", "do not do it", "do not do that", "don t proceed", "do not proceed", "no way",
     ]
     /// Words that are also real commands: the resume family (OnlySky's own «di' continua per riprendere») and
     /// Undo or cancel. Approval-like only while a turn runs, when a confirmation can be pending; otherwise they are
@@ -275,7 +291,7 @@ enum OpenMicTables {
     /// through `InstantGrammar.isStop(_:whileRunning:)`, which the session checks before this filter.
     static let commandApprovalPhrases: [String] = [
         "continua", "continua pure", "prosegui", "prosegui pure", "vai avanti", "continue", "go on", "annulla", "annullalo",
-        "cancel",
+        "cancel", "keep going", "carry on", "cancel it", "cancel that",
     ]
     static let approvalPhrases: [[String]] = longestFirst(pureApprovalPhrases)
     static let runningApprovalPhrases: [[String]] = longestFirst(pureApprovalPhrases + commandApprovalPhrases)
@@ -305,6 +321,8 @@ enum OpenMicTables {
         "capito", "capisco", "chiaro", "interessante", "bello", "bellissimo", "ottimo", "fantastico", "grande", "figo",
         "ho capito", "che bello", "non male", "buono a sapersi", "great", "cool", "nice", "interesting", "understood",
         "gotcha", "awesome", "perfect", "lovely", "got it", "i see", "makes sense", "fair enough", "good to know", "not bad",
+        "i understand", "that s nice", "that s great", "that s good", "that s cool", "that s awesome", "that s interesting", "how nice", "very nice", "very good", "good one", "nice one", "excellent",
+        "well done", "good job", "great job", "nice work", "good work",
         "thank you", "thank you very much", "thank you so much", "thanks a lot",
     ])
 
@@ -328,7 +346,7 @@ enum OpenMicTables {
     /// Deictics about the screen that start a question ("questo è quello giusto?", "is this the right one?").
     static let deicticOpeners: [[String]] = [
         "questo", "questa", "questi", "queste", "quello", "quella", "quelli", "quelle", "qui", "qua", "this", "that",
-        "these", "those", "is this", "is that", "is it", "are these", "are those", "does this", "does that", "does it",
+        "these", "those", "the one", "the ones", "is this", "is that", "is it", "are these", "are those", "does this", "does that", "does it",
     ].map(words)
     /// Longer than this, a question with no other sign stays unsure.
     static let maxAssistantQuestionWords = 15
@@ -341,10 +359,10 @@ enum OpenMicTables {
     ]
     static let personQuestionPhrases: [[String]] = [
         "are you", "were you", "did you", "have you", "you re", "you ve", "you were", "do you want", "do you like",
-        "you guys",
+        "you guys", "didn t you", "haven t you",
     ].map(words)
     /// Whole questions that are almost always for a person ("chi è?" at the door, "che c'è?").
-    static let personQuestions: Set<String> = ["chi e", "che c e", "who is it", "what s up", "whats up", "what s wrong"]
+    static let personQuestions: Set<String> = ["chi e", "che c e", "who is it", "what s up", "whats up", "what s wrong", "how did it go"]
 
     // MARK: Speech while a turn runs
 
@@ -358,7 +376,8 @@ enum OpenMicTables {
         "la quarta", "la quinta", "l ultima", "i primi", "le prime", "gli ultimi", "le ultime", "quello", "quella", "quelli",
         "quelle", "questo", "questa", "questi", "queste", "piu", "meno", "actually", "instead", "also", "rather", "i meant",
         "i mean", "the other", "another", "not that", "not this", "not the", "only", "wait", "hold on", "one moment",
-        "the first", "the second", "the third", "the last", "the next", "that one", "this one", "again", "more", "less",
+        "the first", "the second", "the third", "the fourth", "the fifth", "the last", "the next", "that one", "this one", "this", "these", "those", "again", "more", "less", "a second",
+        "a moment", "a minute", "a sec", "hang on", "better", "maybe",
     ].map(words)
     /// How the words that drop the running task work.
     /// - firm: they drop it whatever follows ("lascia stare", "ho cambiato idea").
@@ -371,10 +390,11 @@ enum OpenMicTables {
             "lascia stare tutto", "lascia perdere tutto", "lascialo stare", "lascialo perdere", "lasciala stare", "lasciala perdere", "ho cambiato idea", "cambio idea",
             "cambiamo idea", "non importa", "fa niente", "non fa niente", "dimenticalo", "cambia idea", "cambio di programma", "forget it",
             "forget that", "forget about it", "scratch that", "drop it", "i changed my mind", "i ve changed my mind",
-            "changed my mind", "change of plans",
+            "changed my mind", "change of plans", "change of plan", "forget about that", "leave it alone", "leave that alone", "don t worry about it", "it doesn t matter",
+            "doesn t matter", "on second thought", "on second thoughts",
         ]
-        let wavering = ["no aspetta", "aspetta no", "anzi no", "no anzi", "no wait", "wait no", "actually no"]
-        let single = GrammarTables.stopWords.union(GrammarTables.runningStopWords).sorted() + ["cambia", "cambiamo", "niente", "dimentica"]
+        let wavering = ["no aspetta", "aspetta no", "anzi no", "no anzi", "no wait", "wait no", "actually no", "no hold on", "no hang on"]
+        let single = GrammarTables.stopWords.union(GrammarTables.runningStopWords).sorted() + ["cambia", "cambiamo", "niente", "dimentica", "change it", "change that", "forget", "nothing"]
         let all = firm.map { (words($0), DropKind.firm) } + wavering.map { (words($0), DropKind.wavering) }
             + single.map { (words($0), DropKind.single) }
         return all.sorted { $0.0.count > $1.0.count }.map { (words: $0.0, kind: $0.1) }
@@ -407,7 +427,8 @@ enum OpenMicTables {
         "aspetta", "aspetta aspetta", "aspetta un attimo", "aspetta un momento", "aspetta un secondo", "aspetta un attimino",
         "un attimo", "un attimino", "un momento", "un secondo", "un attimo solo", "solo un attimo", "solo un momento",
         "attendi", "attendi un attimo", "wait", "wait wait", "wait a moment", "wait a second", "wait a minute", "hold on",
-        "hold on a second", "one moment", "one second", "just a moment", "just a second",
+        "hold on a second", "one moment", "one second", "just a moment", "just a second", "just a minute", "hold on a minute", "hold on a moment", "hang on", "hang on a second",
+        "hang on a minute", "hang on a moment", "one sec", "wait a sec", "just a sec", "one minute", "wait a bit",
     ]
 
     // MARK: Vocatives
@@ -420,6 +441,10 @@ enum OpenMicTables {
             "guarda", "guardi", "vedi", "sai", "tipo", "comunque", "insomma", "praticamente", "infatti", "davvero",
             "veramente", "look", "listen", "so", "well", "anyway", "really", "oh", "hey", "no", "si", "anzi", "oppure",
         ]
+        known.formUnion(OpenMicEnglish.openingWords)
+        known.formUnion(OpenMicEnglish.pausedLeads.filter { $0.count == 1 }.map { $0[0] })
+        known.formUnion(OpenMicEnglish.objectVerbs)
+        known.formUnion(OpenMicEnglish.roomVerbForms.keys)
         for phrase in easedPrefixes.map(\.words) + runningApprovalPhrases + acknowledgementPhrases + correctionOpeners
             + questionOpeners + deicticOpeners where phrase.count == 1 {
             known.insert(phrase[0])
@@ -444,7 +469,7 @@ enum OpenMicTables {
     static let callingWords: Set<String> = [
         "mamma", "papa", "babbo", "nonna", "nonno", "zia", "zio", "amore", "tesoro", "ragazzi", "ragazze", "signora",
         "signore", "signor", "dottore", "dottoressa", "prof", "professore", "professoressa", "capo", "bro", "mom", "dad",
-        "honey", "darling", "guys", "man", "dude", "sir", "madam", "everyone",
+        "honey", "darling", "guys", "man", "dude", "sir", "madam", "everyone", "mommy", "mummy", "mum", "daddy", "grandma", "grandpa", "granny", "sweetie", "sweetheart",
     ]
 
     // MARK: Stop listening
@@ -454,11 +479,14 @@ enum OpenMicTables {
         "non ascoltarmi piu", "disattiva l ascolto", "disattiva ascolto", "disattiva il microfono", "disattiva microfono",
         "spegni l ascolto", "spegni ascolto", "spegni il microfono", "spegni microfono", "chiudi il microfono",
         "stop ascolto", "stop ascoltare", "basta ascoltare", "metti in pausa l ascolto", "stop listening",
-        "stop listening to me", "turn off the microphone", "turn off the mic",
+        "stop listening to me", "turn off the microphone", "turn off the mic", "turn the microphone off", "turn the mic off", "turn off your microphone", "turn off your mic",
+        "turn your microphone off", "turn your mic off", "switch off the microphone", "switch off the mic", "switch the microphone off", "switch the mic off",
+        "disable the microphone", "disable the mic", "mute the microphone", "mute the mic", "close the microphone", "turn off listening", "don t listen to me anymore",
+        "don t listen anymore", "pause listening",
     ]
     /// Optional words around a stop-listening phrase, besides the grammar's politeness fillers.
     static let stopListeningLeading: [[String]] = OnlySkyName.spoken.map(words)
-    static let stopListeningTrailing: [[String]] = ["per ora", "adesso", "ora", "now", "for now"].map(words)
+    static let stopListeningTrailing: [[String]] = ["per ora", "adesso", "ora", "for now", "now"].map(words)
 
     static func words(_ phrase: String) -> [String] {
         phrase.split(separator: " ").map(String.init)

@@ -30,11 +30,12 @@ final class AppComposition {
     /// After a typed command the menu closes; give focus back to the user's app before reading it.
     static let typedCommandDelay: Duration = .milliseconds(250)
 
+    let language: LanguageModel
     let preferences = AppPreferences.live()
     let scheduler = LiveScheduler()
     let permissions = LivePermissions()
     /// Parakeet and Apple's recogniser together; the voice model to download is still Parakeet's alone.
-    let transcriber = LiveComposition.makeTranscriber()
+    let transcriber: BlendedTranscriber
     let speaker = SpeakerFactory.makeDefault()
 
     let settings: SettingsModel
@@ -87,7 +88,10 @@ final class AppComposition {
     private let talkTap = TalkTapTarget()
     private var subscriptions: Set<AnyCancellable> = []
 
-    init() {
+    init(language: LanguageModel) {
+        self.language = language
+        let transcriber = LiveComposition.makeTranscriber(languages: language.spoken)
+        self.transcriber = transcriber
         settings = SettingsModel(store: preferences)
         // After a save or a removal Kit must read the Keychain again (it keeps the key in memory).
         apiKey = APIKeyModel(store: KeychainStore(), forgetCachedKey: { LiveComposition.forgetCachedKey() })
@@ -135,7 +139,6 @@ final class AppComposition {
         let overlays = SessionOverlayClearing(clearance: clearance)
 
         let confirmer = LiveConfirmer(model: approval)
-        let transcriber = transcriber
         let speaker = speaker
         let talkTap = talkTap
         let quiet = quiet
@@ -161,7 +164,7 @@ final class AppComposition {
         ownerVoice = OwnerVoiceModel(store: preferences, downloadDescription: LiveComposition.voiceModelDownloadDescription) { [weak coordinator] in
             coordinator?.session
         }
-        enrolment = VoiceEnrolmentModel { [weak coordinator] in coordinator?.session }
+        enrolment = VoiceEnrolmentModel(language: { language.spoken.first ?? language.interface }) { [weak coordinator] in coordinator?.session }
         boardLinks.session = { [weak coordinator] in coordinator?.session }
     }
 
@@ -186,6 +189,8 @@ final class AppComposition {
     // MARK: - Wiring
 
     private func wire() {
+        language.onInterfaceChange = { [weak self] in self?.languageChanged() }
+        language.onSpokenChange = { [transcriber] in transcriber.listen(for: $0) }
         // The bar is never over the approval panel, and off the live board when there is another place.
         barWindow.approvalPanel = { [weak approvalPanel] in approvalPanel?.visibleFrame }
         barWindow.board = { [weak boardWindow] in boardWindow?.visibleFrame }
@@ -382,6 +387,18 @@ final class AppComposition {
         }
     }
 
+    /// Whatever keeps a text instead of asking for it at each drawing: AppKit's menus and titles, and the views it hosts.
+    private func languageChanged() {
+        MainMenu.languageChanged()
+        statusItem.languageChanged()
+        refreshStatusItem()
+        for window in [settingsWindow, onboardingWindow, continuousWindow, learningWindow, lastReplyWindow] { window?.languageChanged() }
+        continuous.languageChanged()
+        bar.languageChanged()
+        boardWindow.languageChanged()
+        approval.languageChanged()
+    }
+
     private func refreshStatusItem() {
         var snapshot = statusItem.current
         snapshot.mode = coordinator.modeStatus.display
@@ -439,7 +456,7 @@ final class AppComposition {
     private func showSettings() {
         if settingsWindow == nil {
             let view = SettingsView(
-                settings: settings, apiKey: apiKey, modeStatus: coordinator.modeStatus, continuousListening: continuous,
+                language: language, settings: settings, apiKey: apiKey, modeStatus: coordinator.modeStatus, continuousListening: continuous,
                 voice: ownerVoice,
                 learnVoice: { [weak self] in self?.showLearning() },
                 forgetVoice: { [weak self] in
@@ -451,7 +468,7 @@ final class AppComposition {
             ) { [weak self] mode in
                 self?.requestMode(mode)
             }
-            let window = HostedWindowController(title: SettingsTexts.windowTitle, content: view)
+            let window = HostedWindowController(title: SettingsTexts.windowTitle, language: language, content: view)
             window.onClose = { [weak self, weak window] in
                 self?.apiKey.draft = ""
                 self?.hideIfNoWindowIsOpen(closing: window)
@@ -467,7 +484,7 @@ final class AppComposition {
     private func showLearning() {
         if learningWindow == nil {
             let view = VoiceLearningView(model: enrolment, voice: ownerVoice) { [weak self] in self?.learningWindow?.close() }
-            let window = HostedWindowController(title: OwnerVoiceTexts.windowTitle, content: view)
+            let window = HostedWindowController(title: OwnerVoiceTexts.windowTitle, language: language, content: view)
             window.onClose = { [weak self, weak window] in
                 self?.enrolment.end()
                 self?.hideIfNoWindowIsOpen(closing: window)
@@ -484,7 +501,7 @@ final class AppComposition {
             let view = OnboardingView(onboarding: onboarding, voice: voice, apiKey: apiKey) { [weak self] in
                 self?.onboardingWindow?.close()
             }
-            let window = HostedWindowController(title: "OnlySky — permessi e voce", content: view)
+            let window = HostedWindowController(title: OnboardingTexts.windowTitle, language: language, content: view)
             window.onClose = { [weak self, weak window] in
                 self?.onboarding.stopPolling()
                 self?.apiKey.draft = ""
@@ -504,7 +521,7 @@ final class AppComposition {
         }
         if continuousWindow == nil {
             let view = ContinuousListeningSheetView(model: continuous, settings: settings)
-            let window = HostedWindowController(title: "OnlySky — ascolto continuo", content: view)
+            let window = HostedWindowController(title: ContinuousListeningModel.windowTitle, language: language, content: view)
             window.onClose = { [weak self, weak window] in
                 guard let self else { return }
                 if continuous.sheet != nil { continuous.cancelSheet() }
@@ -519,7 +536,7 @@ final class AppComposition {
     private func showLastReply() {
         guard let reply = bar.lastReply else { return }
         lastReplyWindow?.close()
-        let window = HostedWindowController(title: StatusMenuLabels.lastReplyWindowTitle, content: LastReplyView(text: reply))
+        let window = HostedWindowController(title: StatusMenuLabels.lastReplyWindowTitle, language: language, content: LastReplyView(text: reply))
         window.onClose = { [weak self, weak window] in self?.hideIfNoWindowIsOpen(closing: window) }
         lastReplyWindow = window
         window.show()

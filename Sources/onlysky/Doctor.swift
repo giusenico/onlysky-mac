@@ -1,9 +1,10 @@
 // `onlysky doctor`: reports statuses only. It never triggers a permission prompt, never reads a secret
-// value (Keychain: presence only) and always exits 0. Problems are lines starting with "MANCA:".
+// value (Keychain: presence only) and always exits 0. Problems are lines starting with "MANCA:" ("MISSING:" in English).
 import ApplicationServices
 import AVFoundation
 import CoreGraphics
 import Foundation
+import OnlySkyContract
 import OnlySkyKit
 import OnlySkyPlatform
 
@@ -17,28 +18,32 @@ enum Doctor {
     static func run() {
         print("OnlySky doctor")
         print("")
-        print("Sistema")
+        print(tr("Sistema", "System"))
         print("  macOS    \(ProcessInfo.processInfo.operatingSystemVersionString)")
-        print("  Chip     \(sysctlString("machdep.cpu.brand_string") ?? "sconosciuto")")
-        print("  Memoria  \(ProcessInfo.processInfo.physicalMemory / 1_073_741_824) GB")
+        print(tr("  Chip     \(sysctlString("machdep.cpu.brand_string") ?? "sconosciuto")",
+            "  Chip     \(sysctlString("machdep.cpu.brand_string") ?? "unknown")"))
+        print(tr("  Memoria  \(ProcessInfo.processInfo.physicalMemory / 1_073_741_824) GB",
+            "  Memory   \(ProcessInfo.processInfo.physicalMemory / 1_073_741_824) GB"))
         print("")
-        print("Permessi (stato del processo che esegue questo comando, non di OnlySky.app)")
+        print(tr("Permessi (stato del processo che esegue questo comando, non di OnlySky.app)",
+            "Permissions (of the process running this command, not of OnlySky.app)"))
         report([accessibility(), screenRecording(), microphone()])
         print("")
-        print("Chiave")
+        print(tr("Chiave", "Key"))
         report([apiKey()])
         print("")
-        print("Strumenti")
+        print(tr("Strumenti", "Tools"))
         report([claudeOnPath()])
         print("")
-        print("Impostazioni dell'app usate da `onlysky run` (\(SharedSettings.domain))")
+        print(tr("Impostazioni dell'app usate da `onlysky run` (\(SharedSettings.domain))",
+            "The app’s settings used by `onlysky run` (\(SharedSettings.domain))"))
         let settings = SharedSettings.loadAppSettings()
-        for line in settings.summary + settings.effectiveLines { print("  \(line)") }
+        for line in settings.summary + settings.effectiveLines + LanguageSettings.loadAppSettings().effectiveLines() { print("  \(line)") }
     }
 
     private static func report(_ checks: [Check]) {
         for check in checks {
-            print(check.ok ? "  OK     \(check.name) — \(check.detail)" : "MANCA: \(check.name) — \(check.detail)")
+            print((check.ok ? "  OK     " : tr("MANCA: ", "MISSING: ")) + "\(check.name) — \(check.detail)")
         }
     }
 
@@ -46,55 +51,57 @@ enum Doctor {
 
     static func accessibility() -> Check {
         // AXIsProcessTrusted, not AXIsProcessTrustedWithOptions: the latter can show the prompt.
-        AXIsProcessTrusted()
-            ? Check(name: "Accessibilità", ok: true, detail: "concessa")
-            : Check(name: "Accessibilità", ok: false, detail: "non concessa (Impostazioni di Sistema › Privacy e sicurezza › Accessibilità)")
+        let ok = AXIsProcessTrusted()
+        return Check(name: tr("Accessibilità", "Accessibility"), ok: ok, detail: ok ? tr("concessa", "granted") : tr(
+            "non concessa (Impostazioni di Sistema › Privacy e sicurezza › Accessibilità)", "not granted (System Settings › Privacy & Security › Accessibility)"))
     }
 
     static func screenRecording() -> Check {
         // Preflight only; CGRequestScreenCaptureAccess would prompt.
-        CGPreflightScreenCaptureAccess()
-            ? Check(name: "Registrazione schermo", ok: true, detail: "concessa")
-            : Check(name: "Registrazione schermo", ok: false, detail: "non concessa (Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo)")
+        let ok = CGPreflightScreenCaptureAccess()
+        return Check(name: tr("Registrazione schermo", "Screen Recording"), ok: ok, detail: ok ? tr("concessa", "granted") : tr(
+            "non concessa (Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo)",
+            "not granted (System Settings › Privacy & Security › Screen & System Audio Recording)"))
     }
 
     static func microphone() -> Check {
         // authorizationStatus only; requestAccess would prompt.
-        switch AVCaptureDevice.authorizationStatus(for: .audio) {
-        case .authorized:
-            return Check(name: "Microfono", ok: true, detail: "concesso")
-        case .notDetermined:
-            return Check(name: "Microfono", ok: false, detail: "non ancora richiesto (lo chiederà OnlySky.app)")
+        let status = AVCaptureDevice.authorizationStatus(for: .audio)
+        let detail = switch status {
+        case .authorized: tr("concesso", "granted")
+        case .notDetermined: tr("non ancora richiesto (lo chiederà OnlySky.app)", "not requested yet (OnlySky.app will ask for it)")
         case .denied:
-            return Check(name: "Microfono", ok: false, detail: "negato (Impostazioni di Sistema › Privacy e sicurezza › Microfono)")
-        case .restricted:
-            return Check(name: "Microfono", ok: false, detail: "limitato da un profilo o da Tempo di utilizzo")
-        @unknown default:
-            return Check(name: "Microfono", ok: false, detail: "stato sconosciuto")
+            tr("negato (Impostazioni di Sistema › Privacy e sicurezza › Microfono)", "denied (System Settings › Privacy & Security › Microphone)")
+        case .restricted: tr("limitato da un profilo o da Tempo di utilizzo", "restricted by a profile or by Screen Time")
+        @unknown default: tr("stato sconosciuto", "unknown status")
         }
+        return Check(name: tr("Microfono", "Microphone"), ok: status == .authorized, detail: detail)
     }
 
     // MARK: - Keychain (presence only)
 
     static func apiKey() -> Check {
-        let name = "Chiave API Anthropic nel Portachiavi"
+        let name = tr("Chiave API Anthropic nel Portachiavi", "Anthropic API key in the Keychain")
         // `contains` asks for attributes only, never the value: no Keychain access prompt.
         return KeychainStore().contains(LiveComposition.apiKeyName)
-            ? Check(name: name, ok: true, detail: "presente")
-            : Check(name: name, ok: false, detail: "assente (inseriscila con `onlysky key set` nel tuo terminale)")
+            ? Check(name: name, ok: true, detail: tr("presente", "present"))
+            : Check(name: name, ok: false, detail: tr(
+                "assente (inseriscila con `onlysky key set` nel tuo terminale)", "missing (add it with `onlysky key set` in your terminal)"))
     }
 
     // MARK: - Tools
 
     static func claudeOnPath() -> Check {
+        let name = tr("claude nel PATH", "claude in the PATH")
         let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
         for directory in path.split(separator: ":") where !directory.isEmpty {
             let candidate = (String(directory) as NSString).appendingPathComponent("claude")
             if FileManager.default.isExecutableFile(atPath: candidate) {
-                return Check(name: "claude nel PATH", ok: true, detail: candidate)
+                return Check(name: name, ok: true, detail: candidate)
             }
         }
-        return Check(name: "claude nel PATH", ok: false, detail: "non trovato (serve solo per i compiti lunghi in background)")
+        return Check(name: name, ok: false, detail: tr(
+            "non trovato (serve solo per i compiti lunghi in background)", "not found (only needed for long background tasks)"))
     }
 
     // MARK: - Helpers

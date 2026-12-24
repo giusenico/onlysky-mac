@@ -8,6 +8,7 @@
 // all that, the placement that shows the most of the bubble.
 import CoreGraphics
 import Foundation
+import OnlySkyContract
 
 /// Where the bubble sits relative to the cursor.
 public enum GuidanceBubbleSide: Equatable, Sendable {
@@ -128,8 +129,8 @@ public enum GuidanceText {
     public static func flatten(_ raw: String, maxLength: Int) -> String {
         let flat = raw.map { $0.isNewline ? " " : String($0) }.joined()
         // `clean` adds «…» past its limit: whole within `maxLength`, else cut one short so «…» still fits.
-        let whole = ItalianText.clean(flat, maxLength: maxLength)
-        let cut = whole.count > maxLength ? ItalianText.clean(flat, maxLength: maxLength - 1) : whole
+        let whole = DisplayText.clean(flat, maxLength: maxLength)
+        let cut = whole.count > maxLength ? DisplayText.clean(flat, maxLength: maxLength - 1) : whole
         let shown = cut.trimmingCharacters(in: .whitespaces)
         guard shown.hasSuffix("…") else { return shown }
         return String(shown.dropLast()).trimmingCharacters(in: .whitespaces) + "…"

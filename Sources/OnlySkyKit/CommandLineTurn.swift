@@ -1,4 +1,4 @@
-// OnlySkyKit — `onlysky run`'s turn: one text utterance, one Italian line per event, and the exit code.
+// OnlySkyKit — `onlysky run`'s turn: one text utterance, one line per event, and the exit code.
 //
 // A background task started by the turn (act mode) outlives it: the command keeps printing until the task
 // reports its result, then returns. An interrupt (the CLI maps SIGINT, SIGTERM and SIGHUP to `interrupts`)

@@ -136,10 +136,10 @@ extension TurnRun {
     /// `PlannerEnded` for a turn that ran (or was routed to) the planner, and for any turn the owner's words ended
     /// (`changed`, `instruction`); nil otherwise.
     var journalEnded: String? {
-        if control.cancelReason == Messages.changedByOwner { return "changed" }
+        if Messages.says(control.cancelReason, Messages.changedByOwner) { return "changed" }
         if leftForInstruction { return "instruction" }
         guard plannerEnding != nil || recorder.record.route == Route.planner.name else { return nil }
-        if control.cancelReason == Messages.suspendedByUser { return "suspended" }
+        if Messages.says(control.cancelReason, Messages.suspendedByUser) { return "suspended" }
         if let limit = progress.withLock({ $0.limit }) { return "limit:\(limit)" }
         if let plannerEnding {
             if plannerEnding == .hostStopped || plannerEnding == .cancelled { return "stopped" }

@@ -206,7 +206,7 @@ public final class Session: Sendable {
     }
 
     /// The line a turn cut short by a settings change ends with (`stopForSettingsChange`).
-    public static let settingsChangedLine = "Impostazioni cambiate: mi fermo."
+    public static var settingsChangedLine: String { tr("Impostazioni cambiate: mi fermo.", "Settings changed: I’m stopping.") }
 
     /// `stop()` for a settings change that rebuilds the session: a running turn ends with
     /// `settingsChangedLine` as its written reply (and journal error) instead of the generic cancellation, so

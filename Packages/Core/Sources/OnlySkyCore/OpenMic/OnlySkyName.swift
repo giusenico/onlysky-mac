@@ -10,7 +10,8 @@ public enum OnlySkyName {
     /// Asks whether it is there; with its name, said to nobody else.
     private static let presenceChecks: Set<String> = [
         "mi senti", "mi sentite", "ci sei", "sei li", "sei la", "mi ascolti", "stai ascoltando", "sei in ascolto", "sei attivo", "sei acceso", "sei pronto", "funzioni",
-        "can you hear me", "do you hear me", "are you there", "are you listening",
+        "can you hear me", "do you hear me", "are you there", "you there", "are you listening", "are you on", "are you active", "are you awake", "are you ready",
+        "are you working", "do you work",
     ]
 
     /// The name is somewhere in the sentence.
@@ -21,7 +22,7 @@ public enum OnlySkyName {
     /// The sentence without the name in front («OnlySky, ieri…» → «, ieri…»).
     public static func dropped(from utterance: String) -> String {
         utterance.replacingOccurrences(
-            of: #"^(\W*(?:(?:ehi|hey|ciao|ok|allora)\W+)?)"# + pattern, with: "$1", options: [.regularExpression, .caseInsensitive]
+            of: #"^(\W*(?:(?:ehi|hey|ciao|ok|allora|hi|hello|okay|so)\W+)?)"# + pattern, with: "$1", options: [.regularExpression, .caseInsensitive]
         )
     }
 

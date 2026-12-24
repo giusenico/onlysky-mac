@@ -1,4 +1,5 @@
 import Foundation
+import OnlySkyContract
 
 /// Who said a sentence.
 public enum SpeakerVerdict: Sendable, Equatable {
@@ -71,7 +72,7 @@ public struct OwnerVoiceEnrolment: Sendable, Redacted {
     /// Speech needed in all, in seconds. If five sentences do not reach it, ask for more.
     public static let speechNeeded: Double = 12
 
-    /// Why a sentence was not used. The descriptions are short Italian reasons; the app adds context.
+    /// Why a sentence was not used. The descriptions are short reasons; the app adds context.
     public enum Refusal: Error, Sendable, Equatable, LocalizedError {
         case tooShort
         case tooQuiet
@@ -79,9 +80,9 @@ public struct OwnerVoiceEnrolment: Sendable, Redacted {
 
         public var errorDescription: String? {
             switch self {
-            case .tooShort: "frase troppo corta"
-            case .tooQuiet: "voce troppo bassa"
-            case .unlikeTheOthers: "voce diversa dalle altre frasi"
+            case .tooShort: tr("frase troppo corta", "sentence too short")
+            case .tooQuiet: tr("voce troppo bassa", "voice too quiet")
+            case .unlikeTheOthers: tr("voce diversa dalle altre frasi", "voice different from the other sentences")
             }
         }
     }

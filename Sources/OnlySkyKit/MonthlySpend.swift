@@ -25,7 +25,7 @@ public struct MonthlySpend: Equatable, Sendable {
     /// Spent this month, the current turn's not yet recorded spend included.
     public let spentUSD: Double
     public let capUSD: Double
-    /// Why the month's figures cannot be read (a readable Italian message); model routes are refused while
+    /// Why the month's figures cannot be read (a readable message); model routes are refused while
     /// it is set. nil when they can.
     public let unreadable: String?
 

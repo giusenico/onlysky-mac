@@ -5,7 +5,7 @@
 # `security find-identity -v -p codesigning` lists it) when set — a value that matches no valid identity, or
 # a name that matches several, stops the build — otherwise the first one listed. It prints the identity's
 # name and SHA-1 so it can be pinned. With no identity at all (and no ONLYSKY_SIGN_IDENTITY) it signs ad hoc
-# and warns.
+# and warns; ONLYSKY_SIGN_IDENTITY=- signs ad hoc in any case, with nobody's name in the app.
 # The signature uses the hardened runtime with one entitlement only: the microphone
 # (com.apple.security.device.audio-input). Nothing that disables library validation or allows unsigned
 # executable memory or DYLD_* variables.
@@ -18,7 +18,7 @@ APP="$ROOT/build/OnlySky.app"
 ENTITLEMENTS="$ROOT/build/OnlySky.entitlements"
 BUNDLE_ID="local.onlysky.app"
 EXECUTABLE="OnlySky"
-VERSION="0.1.0"
+VERSION="${ONLYSKY_VERSION:-0.2.0}"
 
 echo "==> Building OnlySkyApp (release)"
 swift build -c release --product OnlySkyApp
@@ -36,10 +36,33 @@ cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 # looks in Contents/Resources first, so the app does not depend on the build folder at run time.
 shopt -s nullglob
 for bundle in "$BIN_DIR"/*.bundle; do
+    # The word lists of a voice OnlySky does not use (LuxTTS), under GPL-3.0 and CC BY-SA: they stay out of the app.
+    if [[ "$(basename "$bundle")" == *LuxTtsG2p* ]]; then continue; fi
     echo "==> Copying resource bundle $(basename "$bundle")"
     cp -R "$bundle" "$APP/Contents/Resources/"
 done
 shopt -u nullglob
+
+# The licences of what is compiled in travel with the app.
+LICENSES="$APP/Contents/Resources/Licenses"
+FLUIDAUDIO="$ROOT/.build/checkouts/FluidAudio"
+mkdir -p "$LICENSES/FluidAudio"
+cp "$FLUIDAUDIO/LICENSE" "$LICENSES/FluidAudio/LICENSE"
+cp -R "$FLUIDAUDIO/ThirdPartyLicenses" "$LICENSES/FluidAudio/ThirdPartyLicenses"
+rm -f "$LICENSES/FluidAudio/ThirdPartyLicenses/LuxTtsEnglishG2P-LICENSE.md" # its data is left out, above
+for file in LICENSE THIRD_PARTY_NOTICES.md; do
+    if [[ -f "$ROOT/$file" ]]; then cp "$ROOT/$file" "$LICENSES/$file"; fi
+done
+
+# What macOS says when it asks for the microphone, in the language of the Mac.
+MICROPHONE_EN="OnlySky listens to your voice while you hold the talk key, or while continuous listening is on, to understand your commands."
+MICROPHONE_IT="OnlySky ascolta la tua voce mentre tieni premuto il tasto per parlare o mentre l'ascolto continuo è acceso, per capire i comandi."
+for language in en it; do
+    mkdir -p "$APP/Contents/Resources/$language.lproj"
+    if [[ "$language" == it ]]; then text="$MICROPHONE_IT"; else text="$MICROPHONE_EN"; fi
+    printf '"NSMicrophoneUsageDescription" = "%s";\n' "$text" > "$APP/Contents/Resources/$language.lproj/InfoPlist.strings"
+    plutil -lint -s "$APP/Contents/Resources/$language.lproj/InfoPlist.strings"
+done
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -47,7 +70,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <plist version="1.0">
 <dict>
     <key>CFBundleDevelopmentRegion</key>
-    <string>it</string>
+    <string>en</string>
     <key>CFBundleDisplayName</key>
     <string>OnlySky</string>
     <key>CFBundleExecutable</key>
@@ -58,6 +81,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <string>$BUNDLE_ID</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>it</string>
+    </array>
     <key>CFBundleName</key>
     <string>OnlySky</string>
     <key>CFBundlePackageType</key>
@@ -73,7 +101,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>OnlySky ascolta la tua voce mentre tieni premuto il tasto per parlare o mentre l'ascolto continuo è acceso, per capire i comandi.</string>
+    <string>$MICROPHONE_EN</string>
 </dict>
 </plist>
 PLIST
@@ -106,9 +134,11 @@ matching_identities() {
         }' || true
 }
 
-REQUESTED="${ONLYSKY_SIGN_IDENTITY:-}"
+REQUESTED="${ONLYSKY_SIGN_IDENTITY:-}"   # "-" signs ad hoc whatever identities there are
 MATCHES="$(matching_identities "$REQUESTED")"
-if [[ -n "$REQUESTED" ]]; then
+if [[ "$REQUESTED" == "-" ]]; then
+    MATCHES=""   # ad hoc, asked for: package.sh does
+elif [[ -n "$REQUESTED" ]]; then
     COUNT="$(printf '%s' "$MATCHES" | grep -c . || true)"
     if [[ "$COUNT" -eq 0 ]]; then
         echo "ERROR: ONLYSKY_SIGN_IDENTITY matches no valid code-signing identity (security find-identity -v -p codesigning)." >&2
@@ -132,7 +162,7 @@ if [[ -n "$IDENTITY" ]]; then
     echo "    To keep it with several identities: export ONLYSKY_SIGN_IDENTITY=$IDENTITY"
     codesign --force --timestamp=none --options runtime --entitlements "$ENTITLEMENTS" --sign "$IDENTITY" "$APP"
 else
-    echo "WARNING: no code-signing identity found; signing ad hoc." >&2
+    if [[ "$REQUESTED" == "-" ]]; then echo "==> Signing ad hoc, as asked"; else echo "WARNING: no code-signing identity found; signing ad hoc." >&2; fi
     echo "WARNING: with an ad hoc signature macOS asks for the permissions again after every rebuild." >&2
     codesign --force --options runtime --entitlements "$ENTITLEMENTS" --sign - "$APP"
 fi

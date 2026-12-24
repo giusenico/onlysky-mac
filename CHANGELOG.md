@@ -2,7 +2,15 @@
 
 All notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/).
 
-## 0.1.0 — not released yet
+## 0.2.0
+
+- **English.** The interface and everything OnlySky writes are in English and Italian: Settings › General › Language, or the language of the Mac.
+- **English voice.** You choose what you speak: English, Italian, or both.
+- **A download.** The app is built and packaged by GitHub from this source, with a signed statement of where it comes from.
+- The tests no longer hang on a slow Mac.
+- The built app no longer carries the word lists of a voice it does not use (GPL-3.0 and CC BY-SA), and carries the licences of what it contains.
+
+## 0.1.0 — source only
 
 First public version of the source.
 

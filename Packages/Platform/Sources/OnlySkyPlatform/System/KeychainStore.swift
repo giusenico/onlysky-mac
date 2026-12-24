@@ -13,8 +13,9 @@ public struct KeychainError: Error, Equatable, LocalizedError, Sendable {
     }
 
     public var errorDescription: String? {
-        let message = SecCopyErrorMessageString(status, nil) as String? ?? "errore sconosciuto"
-        return "Portachiavi: \(operation) non riuscito (OSStatus \(status): \(message))"
+        let message = SecCopyErrorMessageString(status, nil) as String? ?? tr("errore sconosciuto", "unknown error")
+        return tr("Portachiavi: \(operation) non riuscito (OSStatus \(status): \(message))",
+            "Keychain: \(operation) failed (OSStatus \(status): \(message))")
     }
 }
 
@@ -38,13 +39,13 @@ public struct KeychainStore: SecretStoring {
         switch status {
         case errSecSuccess:
             guard let data = result as? Data, let value = String(data: data, encoding: .utf8) else {
-                throw KeychainError(operation: "lettura (dato non UTF-8)", status: errSecDecode)
+                throw KeychainError(operation: tr("lettura (dato non UTF-8)", "reading (data is not UTF-8)"), status: errSecDecode)
             }
             return value
         case errSecItemNotFound:
             return nil
         default:
-            throw KeychainError(operation: "lettura", status: status)
+            throw KeychainError(operation: tr("lettura", "reading"), status: status)
         }
     }
 
@@ -59,9 +60,9 @@ public struct KeychainStore: SecretStoring {
             item[kSecValueData] = data
             item[kSecAttrLabel] = "OnlySky (\(name))"
             let add = SecItemAdd(item as CFDictionary, nil)
-            guard add == errSecSuccess else { throw KeychainError(operation: "scrittura", status: add) }
+            guard add == errSecSuccess else { throw KeychainError(operation: tr("scrittura", "writing"), status: add) }
         default:
-            throw KeychainError(operation: "aggiornamento", status: update)
+            throw KeychainError(operation: tr("aggiornamento", "updating"), status: update)
         }
     }
 
@@ -79,7 +80,7 @@ public struct KeychainStore: SecretStoring {
     public func delete(_ name: String) throws {
         let status = SecItemDelete(baseQuery(name) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
-            throw KeychainError(operation: "eliminazione", status: status)
+            throw KeychainError(operation: tr("eliminazione", "deleting"), status: status)
         }
     }
 

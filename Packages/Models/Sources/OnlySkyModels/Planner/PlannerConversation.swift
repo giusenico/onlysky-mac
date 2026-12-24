@@ -25,6 +25,7 @@
 //   for each of the last two prunes. Nothing before that point changes until the following prune,
 //   which reads the entry back there instead of starting again from the system block.
 import Foundation
+import OnlySkyContract
 
 /// One content block of the planner conversation, before rendering.
 indirect enum PlannerBlock: Equatable, Sendable {
@@ -43,7 +44,7 @@ struct PlannerConversation: Sendable {
     static let maxScreenshots = 6
     /// Screenshots left after a prune.
     static let keepAfterPrune = 3
-    static let prunedPlaceholder = "[screenshot precedente rimosso]"
+    static var prunedPlaceholder: String { tr("[screenshot precedente rimosso]", "[earlier screenshot removed]") }
 
     private struct Message {
         let role: MessageRequest.Role
@@ -52,6 +53,8 @@ struct PlannerConversation: Sendable {
         let prunedWhenProduced: Int
     }
 
+    /// Fixed when the conversation starts: what was already sent must not change when the interface's language does.
+    private let placeholder = Self.prunedPlaceholder
     private var messages: [Message] = []
     private var totalImages = 0
     /// The oldest `prunedImages` images are sent as the placeholder. Changes only at a prune.
@@ -101,7 +104,7 @@ struct PlannerConversation: Sendable {
             }
             let images = message.content.reduce(0) { $0 + $1.imageCount }
             messageOfImage += Array(repeating: index, count: images)
-            content = content.map { $0.pruningImages(&toPrune) }
+            content = content.map { $0.pruningImages(&toPrune, placeholder: placeholder) }
             rendered.append((message.role, content))
         }
 
@@ -161,14 +164,14 @@ extension PlannerBlock {
         return type == "thinking" || type == "redacted_thinking"
     }
 
-    /// Replaces the first `remaining` images (in order) with the placeholder text.
-    func pruningImages(_ remaining: inout Int) -> PlannerBlock {
+    /// Replaces the first `remaining` images (in order) with `placeholder`.
+    func pruningImages(_ remaining: inout Int, placeholder: String) -> PlannerBlock {
         switch self {
         case .image where remaining > 0:
             remaining -= 1
-            return .text(PlannerConversation.prunedPlaceholder)
+            return .text(placeholder)
         case .toolResult(let id, let toolset, let content, let isError) where remaining > 0:
-            return .toolResult(toolUseID: id, toolset: toolset, content: content.map { $0.pruningImages(&remaining) }, isError: isError)
+            return .toolResult(toolUseID: id, toolset: toolset, content: content.map { $0.pruningImages(&remaining, placeholder: placeholder) }, isError: isError)
         default:
             return self
         }

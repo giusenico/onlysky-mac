@@ -1,6 +1,7 @@
 // OnlySkyAppCore — how fast OnlySky moves: the pointer's way to a target, and nothing else. The checks before an action, the waits for the
 // screen and the pauses an app needs to see a click or a drag are the same at every pace.
 import Foundation
+import OnlySkyContract
 import OnlySkyCore
 import OnlySkyPlatform
 
@@ -11,9 +12,9 @@ public enum ActingPace: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .calm: "Calma"
-        case .standard: "Normale"
-        case .fast: "Veloce"
+        case .calm: tr("Calma", "Slow")
+        case .standard: tr("Normale", "Normal")
+        case .fast: tr("Veloce", "Fast")
         }
     }
 
@@ -33,9 +34,15 @@ public enum ActingPace: String, CaseIterable, Identifiable, Sendable {
         case .standard: .standard
         }
         return switch pace {
-        case .calm: (pace, self == .calm ? "Vado già il più piano possibile." : "Vado più piano.")
-        case .standard: (pace, "Velocità normale.")
-        case .fast: (pace, self == .fast ? "Vado già alla velocità massima." : "Vado più veloce.")
+        case .calm: (pace, self == .calm ? tr("Vado già il più piano possibile.", "I’m already going as slowly as I can.") : tr(
+            "Vado più piano.",
+            "I’ll go slower."
+        ))
+        case .standard: (pace, tr("Velocità normale.", "Normal speed."))
+        case .fast: (pace, self == .fast ? tr("Vado già alla velocità massima.", "I’m already going as fast as I can.") : tr(
+            "Vado più veloce.",
+            "I’ll go faster."
+        ))
         }
     }
 }

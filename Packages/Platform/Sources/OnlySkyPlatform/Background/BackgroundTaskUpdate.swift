@@ -10,7 +10,7 @@ public struct BackgroundTaskUpdate: Equatable, Sendable {
         case progress
         /// The final result written by Claude Code.
         case finished
-        /// The task could not run or did not complete. `text` is a readable Italian message.
+        /// The task could not run or did not complete. `text` is a readable message.
         case failed
     }
 

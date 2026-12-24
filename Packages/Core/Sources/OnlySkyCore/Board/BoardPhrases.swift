@@ -21,11 +21,14 @@ public enum BoardCommand: Equatable, Sendable {
 public enum BoardPhrases {
     /// What `utterance` asks the board for; nil when it is not a request for a board. `isApp`: whether a normalized word is the name of an app.
     public static func opening(_ utterance: String, isApp: (String) -> Bool = { _ in false }) -> BoardOpening? {
-        var words = withoutCourtesy(TextNormalizer.words(utterance))[...]
+        let all = TextNormalizer.words(utterance)
+        if EnglishBoard.opens(all) { return EnglishBoard.opening(all, isApp: isApp) }
+        if let english = EnglishBoard.opening(all, isApp: isApp) { return english }
+        var words = withoutCourtesy(all)[...]
         if openers.contains(words.first ?? "") {
             words = words.dropFirst()
             words = words.drop { determiners.contains($0) }
-            guard words.first == "lavagna" else { return nil }
+            guard words.first == "lavagna" || words.first == "whiteboard" else { return nil }
             let rest = words.dropFirst().joined(separator: " ")
             return rest.isEmpty || isLive(rest) ? .listening : nil
         }
@@ -49,21 +52,23 @@ public enum BoardPhrases {
     public static func isUnmistakable(_ utterance: String) -> Bool {
         guard opening(utterance) != nil else { return false }
         let words = TextNormalizer.words(utterance)
-        return words.contains("lavagna") || isLive(words.joined(separator: " "))
+        return words.contains("lavagna") || isLive(words.joined(separator: " ")) || EnglishBoard.isUnmistakable(words)
     }
 
     /// The command `utterance` is, whole; nil when it is anything else. `drawing`: the board is listening.
     public static func command(_ utterance: String, drawing: Bool) -> BoardCommand? {
-        let words = withoutCourtesy(TextNormalizer.words(utterance))
+        let all = TextNormalizer.words(utterance)
+        if let english = EnglishBoard.command(all, drawing: drawing) { return english }
+        let words = withoutCourtesy(all)
         guard let first = words.first, words.count <= 7 else { return nil }
         let text = words.joined(separator: " ")
         // «Chiudi lo schema», «copia la lavagna».
         let object = words.dropFirst().drop { determiners.contains($0) }
         if object.count == 1, let name = object.first, boardNames.contains(name) || (drawing && drawingNames.contains(name)) {
             switch first {
-            case "chiudi", "chiudere", "togli", "nascondi", "leva", "close": return .close
-            case "copia", "copiami", "copiare", "copy": return .copy
-            case "cancella", "svuota", "pulisci", "azzera", "clear": return .clear
+            case "chiudi", "chiudere", "togli", "nascondi", "leva": return .close
+            case "copia", "copiami", "copiare": return .copy
+            case "cancella", "svuota", "pulisci", "azzera": return .clear
             case "ferma", "blocca", "basta", "finisci": return drawing ? .stop : nil
             case "riprendi", "continua": return drawing ? nil : .resume
             default: break
@@ -80,7 +85,9 @@ public enum BoardPhrases {
 
     /// «Aggiungi un riquadro Marketing», «togli la freccia tra A e B», «cambia il titolo in…»: a change to the diagram, said as such.
     public static func isChange(_ utterance: String) -> Bool {
-        let words = withoutCourtesy(TextNormalizer.words(utterance))
+        let all = TextNormalizer.words(utterance)
+        if EnglishBoard.isChange(all) { return true }
+        let words = withoutCourtesy(all)
         let isAsked = words.first.map(changing.contains) ?? false
             // «Nello schema aggiungi…»
             || (words.first.map(prepositions.contains) ?? false) && words.dropFirst().prefix(3).contains(where: changing.contains)
@@ -89,8 +96,14 @@ public enum BoardPhrases {
 
     // MARK: - Pieces
 
-    /// Without OnlySky's name and the words of courtesy on both sides.
+    /// Without OnlySky's name and the words of courtesy on both sides, in both languages.
     static func withoutCourtesy(_ words: [String]) -> [String] {
+        let rest = withoutWordsOfCourtesy(words)
+        let english = EnglishSpeech.withoutCourtesy(rest)
+        return english == rest ? rest : withoutCourtesy(english)
+    }
+
+    private static func withoutWordsOfCourtesy(_ words: [String]) -> [String] {
         var rest = words[...]
         while let first = rest.first {
             if first == "only" || first == "open", rest.dropFirst().first == "sky" { rest = rest.dropFirst(2) }
@@ -151,11 +164,11 @@ public enum BoardPhrases {
         "mi", "bene", "perfetto", "e", "poi", "intanto", "please", "can", "could", "you",
     ]
     private static let closingCourtesy: Set<String> = ["grazie", "pure", "adesso", "ora", "dai", "please", "thanks"]
-    private static let openers: Set<String> = ["apri", "aprimi", "accendi", "mostra", "mostrami", "avvia", "usa", "riapri", "open"]
-    private static let drawing: Set<String> = ["disegna", "disegnami", "disegni", "disegnare", "disegnarmi", "draw"]
+    private static let openers: Set<String> = ["apri", "aprimi", "accendi", "mostra", "mostrami", "avvia", "usa", "riapri"]
+    private static let drawing: Set<String> = ["disegna", "disegnami", "disegni", "disegnare", "disegnarmi"]
     private static let makers: Set<String> = drawing.union([
         "fai", "fammi", "fare", "farmi", "faccia", "facciamo", "facciamoci", "crea", "creami", "crei", "creare", "crearmi", "prepara", "preparami", "prepari",
-        "genera", "generami", "costruisci", "costruiscimi", "make", "create",
+        "genera", "generami", "costruisci", "costruiscimi",
     ])
     private static let schematizing: Set<String> = ["schematizza", "schematizzami", "schematizzare", "schematizzi"]
     private static let nouns: Set<String> = ["schema", "schemino", "schemi", "diagramma", "diagrammi", "flowchart", "diagram", "lavagna"]
@@ -171,7 +184,7 @@ public enum BoardPhrases {
         "mentre parlo", "mentre parliamo", "mentre ti parlo", "mentre spiego", "mentre ti spiego", "mentre racconto", "mentre ti racconto", "mentre ascolti", "mentre dico", "mentre ti dico",
         "intanto che parlo", "intanto che ti parlo", "intanto che ti dico", "nel frattempo che parlo", "nel frattempo che ti parlo", "nel frattempo che ti dico",
         "quello che dico", "quello che diciamo", "quello che ti dico", "quello che sto dicendo", "quello che stiamo dicendo", "cio che dico", "cio che diciamo", "in tempo reale",
-        "dal vivo", "man mano", "mano a mano", "while i talk", "while i speak", "as i speak", "as i talk", "what i say",
+        "dal vivo", "man mano", "mano a mano",
     ]
     private static let prepositions: Set<String> = ["su", "in", "nel", "nella", "nello", "nell", "sul", "sulla", "sullo", "sull", "con", "dentro", "on", "using"]
     private static let places: Set<String> = [
@@ -186,7 +199,7 @@ public enum BoardPhrases {
     ]
     private static let changing: Set<String> = [
         "aggiungi", "aggiungere", "metti", "inserisci", "togli", "leva", "elimina", "rimuovi", "cancella", "sposta", "collega", "scollega", "unisci", "dividi", "separa",
-        "rinomina", "chiama", "cambia", "correggi", "sostituisci", "modifica", "add", "remove", "rename", "connect",
+        "rinomina", "chiama", "cambia", "correggi", "sostituisci", "modifica",
     ]
     private static let parts: Set<String> = [
         "riquadro", "riquadri", "casella", "caselle", "freccia", "frecce", "nodo", "nodi", "ramo", "rami", "collegamento", "collegamenti", "titolo", "schema", "lavagna", "diagramma",
@@ -197,16 +210,16 @@ public enum BoardPhrases {
     private static let drawingNames: Set<String> = ["mappa", "disegno"]
     private static let stops: Set<String> = [
         "ho finito", "abbiamo finito", "ho finito di parlare", "ho finito lo schema", "ho finito con lo schema", "abbiamo finito lo schema", "lo schema e finito", "basta cosi",
-        "basta disegnare", "basta con lo schema", "basta con la lavagna", "smetti di disegnare", "smettila di disegnare", "non disegnare piu", "metti in pausa la lavagna", "stop drawing",
+        "basta disegnare", "basta con lo schema", "basta con la lavagna", "smetti di disegnare", "smettila di disegnare", "non disegnare piu", "metti in pausa la lavagna", 
     ]
     private static let undoes: Set<String> = [
         "annulla", "annulla l ultima", "annulla l ultima cosa", "annulla l ultima modifica", "annulla l ultimo", "torna indietro", "togli l ultima cosa", "togli l ultimo",
-        "togli l ultimo riquadro", "cancella l ultima cosa", "cancella l ultimo", "cancella l ultimo riquadro", "undo",
+        "togli l ultimo riquadro", "cancella l ultima cosa", "cancella l ultimo", "cancella l ultimo riquadro",
     ]
     private static let clears: Set<String> = [
         "cancella tutto", "ricomincia da capo", "ricominciamo da capo", "ricomincia da zero", "ricominciamo da zero", "ripartiamo da zero", "riparti da zero", "nuovo schema",
     ]
     private static let resumes: Set<String> = [
-        "riprendi a disegnare", "ricomincia a disegnare", "continua a disegnare", "torna a disegnare", "disegna ancora", "keep drawing",
+        "riprendi a disegnare", "ricomincia a disegnare", "continua a disegnare", "torna a disegnare", "disegna ancora",
     ]
 }

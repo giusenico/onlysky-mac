@@ -8,7 +8,10 @@ public enum PaceCommand: Equatable, Sendable { case faster, slower, standard }
 public enum PacePhrases {
     /// What `utterance` asks of OnlySky's pace; nil when it is about anything else.
     public static func command(_ utterance: String) -> PaceCommand? {
-        let words = BoardPhrases.withoutCourtesy(TextNormalizer.words(utterance))
+        let all = TextNormalizer.words(utterance)
+        if let english = EnglishPace.command(all) { return english }
+        guard !EnglishOwnWords.isOfTheSpeaker(all) else { return nil }
+        let words = BoardPhrases.withoutCourtesy(all)
         guard !words.isEmpty, words.count <= maxWords, words.allSatisfy(vocabulary.contains) else { return nil }
         let said = Set(words)
         let itsSpeed = !said.isDisjoint(with: speed) && !said.isDisjoint(with: its)
@@ -38,7 +41,7 @@ public enum PacePhrases {
 
     /// Of a `command`: it cannot be about what is playing on the screen, as «vai più veloce» can.
     public static func namesItself(_ utterance: String) -> Bool {
-        command(utterance) != nil && !Set(TextNormalizer.words(utterance)).isDisjoint(with: only.union(its).union(pointer))
+        EnglishPace.namesItself(TextNormalizer.words(utterance)) || command(utterance) != nil && !Set(TextNormalizer.words(utterance)).isDisjoint(with: only.union(its).union(pointer))
     }
 
     /// Whether `task` is about something with a speed of its own: «vai più veloce» may then be about that.
@@ -70,5 +73,6 @@ public enum PacePhrases {
     private static let playing: Set<String> = [
         "video", "film", "filmato", "canzone", "canzoni", "musica", "brano", "brani", "playlist", "podcast", "audiolibro", "audio", "radio", "registrazione", "animazione",
         "youtube", "netflix", "spotify", "vlc", "gioco", "giochi", "gioca", "giocare", "giochiamo", "partita", "game", "play", "song", "movie", "music",
+        "playing", "watch", "match", "games", "songs", "movies", "videos", "audiobook", "audiobooks", "podcasts", "episode", "track", "album", "clip", "trailer", "recording", "animation", "stream",
     ]
 }

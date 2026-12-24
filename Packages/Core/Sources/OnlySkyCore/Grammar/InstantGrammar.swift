@@ -20,7 +20,7 @@ public struct InstantGrammar: Sendable {
 
     /// The actions for `utterance` if it is, as a whole, an instant command, plain or as people say it ("aprimi un attimo Notion", "mi apri una nuova finestra su Safari"); otherwise nil. It says what the sentence means, not whom it is for.
     public func match(_ utterance: String) -> [Action]? {
-        plainMatch(utterance) ?? everydayMatch(utterance)
+        plainMatch(utterance) ?? everydayMatch(utterance) ?? EnglishCommands.command(EnglishRequest(utterance))?.actions
     }
 
     /// True for an instant command with nothing but politeness around it ("apri Safari", "ok, scorri giù per favore"): certain
@@ -38,6 +38,9 @@ public struct InstantGrammar: Sendable {
         if let verbEnd = analysis.verbEnd(Self.typeVerbs) {
             return matchType(analysis, verbEnd: verbEnd)
         }
+        if let verbEnd = analysis.verbEnd(Self.englishTypeVerbs) {
+            return EnglishTyping.text(analysis, from: verbEnd - 1).map { [.type(element: nil, text: $0)] }
+        }
 
         let core = Self.stripFillers(analysis.words.map(\.text))
         guard !core.isEmpty, core.joined(separator: " ").count <= Self.maxCommandLength else { return nil }
@@ -54,7 +57,9 @@ public struct InstantGrammar: Sendable {
             if analysis.words[nameStart - 1].text == "a", nameStart < analysis.words.count, Self.isErrand(analysis.words[nameStart].text) { return nil }
             return appName(analysis, from: nameStart).map { [.open(app: $0)] }
         }
-        return nil
+        let english = EnglishRequest(utterance)
+        guard english.isPlain, let found = EnglishCommands.command(english), found.isCertain else { return nil }
+        return found.actions
     }
 
     /// True if the whole utterance is a stop phrase ("fermati", "stop", "basta", "basta così", "stop stop").
@@ -66,12 +71,25 @@ public struct InstantGrammar: Sendable {
     /// As `isStop(_:)`; while a task is running "annulla" and "cancel" also stop it (when idle "annulla"
     /// is the Undo command).
     public func isStop(_ utterance: String, whileRunning: Bool) -> Bool {
-        Self.isStop(Self.stripFillers(TextNormalizer.words(utterance)), whileRunning: whileRunning)
+        let core = Self.stripFillers(TextNormalizer.words(utterance))
+        return Self.isStop(core, whileRunning: whileRunning) || Self.isEnglishStop(core, whileRunning: whileRunning)
     }
 
     // MARK: - Stop
 
-    private static func isStop(_ core: [String], whileRunning: Bool) -> Bool {
+    /// "Can you stop", "that's enough", "no, stop that".
+    private static func isEnglishStop(_ core: [String], whileRunning: Bool) -> Bool {
+        var rest = core[...]
+        while let lead = EnglishTables.stopLeads.first(where: { rest.starts(with: $0) }) { rest = rest.dropFirst(lead.count) }
+        rest = stripFillers(Array(rest))[...]
+        func stops(_ words: ArraySlice<String>) -> Bool {
+            let phrase = words.joined(separator: " ")
+            return EnglishTables.stopPhrases.contains(phrase) || (whileRunning && EnglishTables.runningStopPhrases.contains(phrase)) || (rest.count < core.count && isStop(Array(words), whileRunning: whileRunning))
+        }
+        return stops(rest) || (rest.last == "now" && stops(rest.dropLast()))
+    }
+
+    static func isStop(_ core: [String], whileRunning: Bool) -> Bool {
         guard !core.isEmpty else { return false }
         if GrammarTables.stopPhrases.contains(core.joined(separator: " ")) { return true }
         return core.allSatisfy {
@@ -102,11 +120,10 @@ public struct InstantGrammar: Sendable {
 
     // MARK: - Typing
 
-    private static let typeVerbs: [[String]] =
-        (GrammarTables.typeVerbsItalian.union(GrammarTables.typeVerbsEnglish)).map { [$0] }
+    private static let typeVerbs: [[String]] = GrammarTables.typeVerbsItalian.map { [$0] }
+    private static let englishTypeVerbs: [[String]] = EnglishTyping.verbs.map { [$0] }
 
     private func matchType(_ analysis: UtteranceTokens, verbEnd: Int) -> [Action]? {
-        let verb = analysis.words[verbEnd - 1].text
         var text = analysis.originalText(afterWord: verbEnd - 1).trimmingCharacters(in: .whitespacesAndNewlines)
         while let first = text.unicodeScalars.first, ":;,.-–—".unicodeScalars.contains(first) {
             text.unicodeScalars.removeFirst()
@@ -116,10 +133,7 @@ public struct InstantGrammar: Sendable {
 
         let words = TextNormalizer.words(text)
         if let first = words.first {
-            let refusedFirst = GrammarTables.typeVerbsItalian.contains(verb)
-                ? GrammarTables.typeRefusedFirstWordsItalian
-                : GrammarTables.typeRefusedFirstWordsEnglish
-            if refusedFirst.contains(first) { return nil }
+            if GrammarTables.typeRefusedFirstWords.contains(first) { return nil }
             let padded = " " + words.joined(separator: " ") + " "
             if GrammarTables.typeRefusedPrefixes.contains(where: { padded.hasPrefix(" \($0) ") }) { return nil }
             if Self.chainsInstruction(text, words: words) { return nil }

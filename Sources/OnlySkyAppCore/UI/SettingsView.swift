@@ -19,6 +19,7 @@ import OnlySkyCore
 import SwiftUI
 
 public struct SettingsView: View {
+    @ObservedObject var language: LanguageModel
     @ObservedObject var settings: SettingsModel
     @ObservedObject var apiKey: APIKeyModel
     /// The running session's mode, and a requested one still pending.
@@ -36,11 +37,12 @@ public struct SettingsView: View {
     @State private var opened: Set<SettingsTab> = []
 
     public init(
-        settings: SettingsModel, apiKey: APIKeyModel, modeStatus: ModeStatus, continuousListening: ContinuousListeningModel,
-        voice: OwnerVoiceModel, apps: AppResolving? = nil, initialTab: SettingsTab = .general,
+        language: LanguageModel, settings: SettingsModel, apiKey: APIKeyModel, modeStatus: ModeStatus,
+        continuousListening: ContinuousListeningModel, voice: OwnerVoiceModel, apps: AppResolving? = nil, initialTab: SettingsTab = .general,
         learnVoice: @escaping () -> Void, forgetVoice: @escaping () -> Void,
         requestMode: @escaping (ExecutionMode) -> Void
     ) {
+        self.language = language
         self.settings = settings
         self.apiKey = apiKey
         self.modeStatus = modeStatus
@@ -83,9 +85,11 @@ public struct SettingsView: View {
     public func content(_ tab: SettingsTab) -> some View {
         switch tab {
         case .general:
-            GeneralSettingsTab(settings: settings, modeStatus: modeStatus, requestMode: requestMode)
+            GeneralSettingsTab(language: language, settings: settings, modeStatus: modeStatus, requestMode: requestMode)
         case .voice:
-            VoiceSettingsTab(settings: settings, continuousListening: continuousListening, voice: voice, learn: learnVoice, forget: forgetVoice)
+            VoiceSettingsTab(
+                language: language, settings: settings, continuousListening: continuousListening, voice: voice, learn: learnVoice, forget: forgetVoice
+            )
         case .safety:
             SafetySettingsTab(settings: settings, apps: apps)
         case .limits:
@@ -103,14 +107,29 @@ public struct SettingsView: View {
     }
 }
 
-/// Mode and «ricorda».
+/// The interface's language, the mode and «ricorda», the bar, the owner's preferences.
 public struct GeneralSettingsTab: View {
+    @ObservedObject var language: LanguageModel
     @ObservedObject var settings: SettingsModel
     @ObservedObject var modeStatus: ModeStatus
     let requestMode: (ExecutionMode) -> Void
 
     public var body: some View {
         Form {
+            Section {
+                Picker(
+                    selection: UserInput.guarded(.standard, "settings language", get: { language.settings.chosen }, set: { language.choose($0) })
+                ) {
+                    Text(LanguageTexts.name(SpokenLanguages.automatic)).tag(AppLanguage?.none)
+                    ForEach(AppLanguage.allCases, id: \.self) { Text(LanguageTexts.name($0)).tag(AppLanguage?.some($0)) }
+                } label: {
+                    Text(LanguageTexts.interfacePicker)
+                    Text(LanguageTexts.interfaceCaption)
+                }
+            } header: {
+                SettingsHeader(LanguageTexts.section, symbol: "globe", isFirst: true)
+            }
+
             Section {
                 Picker(
                     SettingsTexts.modeSection,
@@ -140,7 +159,7 @@ public struct GeneralSettingsTab: View {
                     Text(SettingsTexts.rememberCaption)
                 }
             } header: {
-                SettingsHeader(SettingsTexts.modeSection, symbol: "cursorarrow", isFirst: true)
+                SettingsHeader(SettingsTexts.modeSection, symbol: "cursorarrow")
             }
 
             Section {
@@ -188,14 +207,25 @@ public struct GeneralSettingsTab: View {
     }
 }
 
-/// «Voce»: the talk key, quick reaction, continuous listening at launch, spoken replies. Each caption is the control's
+/// «Voce»: the languages listened for, the talk key, quick reaction, continuous listening at launch, spoken replies. Each caption is the control's
 /// second line.
 struct VoiceSettingsSection: View {
+    @ObservedObject var language: LanguageModel
     @ObservedObject var settings: SettingsModel
     @ObservedObject var continuousListening: ContinuousListeningModel
 
     var body: some View {
         Section {
+            Picker(
+                selection: UserInput.guarded(
+                    .standard, "settings spoken language", get: { language.settings.spokenChoice }, set: { language.choose(spoken: $0) }
+                )
+            ) {
+                ForEach([SpokenLanguages.automatic, .italian, .english, .both], id: \.self) { Text(LanguageTexts.name($0)).tag($0) }
+            } label: {
+                Text(LanguageTexts.spokenPicker)
+                Text(LanguageTexts.spokenCaption)
+            }
             Picker(
                 selection: UserInput.guarded(.standard, "settings talk key", get: { settings.talkKey }, set: { settings.setTalkKey($0) })
             ) {

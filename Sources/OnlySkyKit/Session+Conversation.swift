@@ -425,7 +425,10 @@ extension Session {
     /// The addressee judge's note for a sentence heard while a turn runs: the recent turns and the running task.
     func instructionContext(now: Date) -> String? {
         let (note, goal) = shared.withLock { ($0.memory.context(now: now), $0.runningGoal) }
-        let running = goal.map { "Turno in corso (OnlySky ci sta lavorando ora): «\(TurnMemory.clip($0, TurnMemory.maxTextLength))»" }
+        let running = goal.map { goal in
+            let goal = TurnMemory.clip(goal, TurnMemory.maxTextLength)
+            return tr("Turno in corso (OnlySky ci sta lavorando ora): «\(goal)»", "Turn in progress (OnlySky is working on it now): “\(goal)”")
+        }
         let lines = [note, running].compactMap { $0 }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }

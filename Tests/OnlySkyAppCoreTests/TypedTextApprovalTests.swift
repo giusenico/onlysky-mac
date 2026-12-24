@@ -51,7 +51,7 @@ struct TypedTextPromptTests {
         // Spaces are kept exactly (what is typed), not collapsed.
         #expect(prompt(typing("a    b")).typedText == "a    b")
         let flood = "a" + String(repeating: "\u{0301}", count: 300)
-        #expect(try #require(prompt(typing(flood)).typedText).unicodeScalars.count <= 1 + ItalianText.maxMarksPerCharacter)
+        #expect(try #require(prompt(typing(flood)).typedText).unicodeScalars.count <= 1 + DisplayText.maxMarksPerCharacter)
     }
 
     @Test("The action line names where it goes and points at the box; other actions have no box")

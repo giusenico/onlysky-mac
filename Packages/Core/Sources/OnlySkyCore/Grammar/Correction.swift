@@ -6,6 +6,10 @@ import Foundation
 
 public enum Correction {
     public static func isMeant(_ utterance: String) -> Bool {
+        isMeantInItalian(utterance) || EnglishCorrection.isMeant(utterance)
+    }
+
+    private static func isMeantInItalian(_ utterance: String) -> Bool {
         var rest = TextNormalizer.words(utterance)[...]
         // «Sì, ma togli il punto»: only what follows the «ma» counts; a yes alone is no correction.
         if let first = rest.first, yes.contains(first) || rest.starts(with: ["va", "bene"]) {
@@ -61,10 +65,9 @@ public enum Correction {
     ]
     private static let changing = [
         "cambia", "corregg", "togli", "levalo", "levala", "aggiung", "sostitui", "modific", "riscriv", "accorci", "allung", "traduc",
-        "change", "replace", "remove", "add", "rewrite", "shorten",
     ]
     private static let remaking: Set<String> = ["fallo", "falla", "falli", "falle", "rendilo", "rendila", "make"]
-    private static let deleting: Set<String> = ["cancella", "cancellare", "elimina", "eliminare", "rimuovi", "leva", "levare", "delete"]
+    private static let deleting: Set<String> = ["cancella", "cancellare", "elimina", "eliminare", "rimuovi", "leva", "levare"]
     private static let sending: Set<String> = ["mandalo", "mandala", "invialo", "inviala", "scrivilo", "scrivila"]
     private static let named: Set<String> = ["scrivi", "scrivere", "rispondi", "write", "reply"]
     private static let writing: Set<String> = named.union([
@@ -88,7 +91,7 @@ public enum Correction {
     ]
     private static let questions: Set<String> = ["come", "cosa", "che", "perche", "quando", "chi", "quanto", "quanti", "dove", "quale", "what", "why", "when", "who"]
     /// Said about it, or to somebody else.
-    private static let remarks: Set<String> = [
+    static let remarks: Set<String> = [
         "ok", "okay", "bene", "giusto", "giusta", "perfetto", "perfetta", "niente", "nulla", "tranquillo", "tranquilla", "calma", "grazie",
         "ho", "hai", "ha", "abbiamo", "sono", "sei", "era", "stavo", "dicevo", "parlavo", "credo", "penso", "so", "fa", "va",
     ]

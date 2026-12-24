@@ -68,7 +68,8 @@ extension TurnRun {
         guard remembersTurn else { return }
         let progress = self.progress.withLock { $0 }
         let ending = self.ending
-        let paused = [Messages.pausedByVoice, Messages.guidanceEndedByEscape, Messages.teachingEndedByEscape, Messages.suspendedByUser].contains(control.cancelReason)
+        let paused = Messages.says(control.cancelReason, Messages.pausedByVoice) || Messages.says(control.cancelReason, Messages.guidanceEndedByEscape)
+            || Messages.says(control.cancelReason, Messages.teachingEndedByEscape) || Messages.says(control.cancelReason, Messages.suspendedByUser)
         let resumable = progress.limitReached || progress.incomplete != nil || paused
         session.rememberTurn(TurnNote(
             utterance: utterance, route: recorder.record.route, actions: progress.lines, ending: ending,
@@ -88,7 +89,7 @@ extension TurnRun {
             reply.map { TurnMemory.clip($0, TurnMemory.maxTextLength) } != TurnMemory.clip(text, TurnMemory.maxTextLength)
         case .done:
             // «Fatto.» says no more than the ending.
-            reply != Messages.plannerDone(nil)
+            !Messages.says(reply, Messages.plannerDone(nil))
         }
         return TurnMemory.reply(told: told, reply: saysMore ? reply : nil)
     }

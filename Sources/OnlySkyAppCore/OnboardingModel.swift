@@ -2,6 +2,7 @@
 // system prompt or a System Settings pane appears only from `perform(_:for:)`, i.e. a click on a row's button.
 import Combine
 import Foundation
+import OnlySkyContract
 import OnlySkyPlatform
 
 /// Check-only permission status (Platform's `Permissions.status()` in the app).
@@ -25,8 +26,8 @@ public enum PermissionAction: Equatable, Sendable {
 
     public var title: String {
         switch self {
-        case .request: return "Chiedi il permesso"
-        case .openSettings: return "Apri Impostazioni di Sistema"
+        case .request: return tr("Chiedi il permesso", "Ask for Permission")
+        case .openSettings: return tr("Apri Impostazioni di Sistema", "Open System Settings")
         }
     }
 }
@@ -45,29 +46,38 @@ public struct PermissionRow: Equatable, Identifiable, Sendable {
 
     public var title: String {
         switch kind {
-        case .accessibility: return "Accessibilità"
-        case .screenRecording: return "Registrazione schermo"
-        case .microphone: return "Microfono"
-        case .inputMonitoring: return "Monitoraggio input"
+        case .accessibility: return tr("Accessibilità", "Accessibility")
+        case .screenRecording: return tr("Registrazione schermo", "Screen & System Audio Recording")
+        case .microphone: return tr("Microfono", "Microphone")
+        case .inputMonitoring: return tr("Monitoraggio input", "Input Monitoring")
         }
     }
 
     public var purpose: String {
         switch kind {
-        case .accessibility: return "Per leggere i pulsanti dell'app in primo piano, muovere il puntatore, cliccare, scrivere e sentire il tasto per parlare."
-        case .screenRecording: return "Per guardare lo schermo quando una richiesta lo richiede (l'immagine va a Claude) e capire quando si è fermato dopo un'azione."
-        case .microphone: return "Per ascoltarti mentre tieni premuto il tasto per parlare, o sempre se attivi l'ascolto continuo."
-        case .inputMonitoring: return "Per sentire il tasto per parlare."
+        case .accessibility: return tr(
+            "Per leggere i pulsanti dell'app in primo piano, muovere il puntatore, cliccare, scrivere e sentire il tasto per parlare.",
+            "Lets OnlySky read the buttons of the app you’re using, move the pointer, click, type, and notice when you hold down the talk key."
+        )
+        case .screenRecording: return tr(
+            "Per guardare lo schermo quando una richiesta lo richiede (l'immagine va a Claude) e capire quando si è fermato dopo un'azione.",
+            "Lets OnlySky look at your screen when a request needs it (the picture is sent to Claude, Anthropic’s AI) and see when the screen has settled after an action. It never records your Mac’s audio."
+        )
+        case .microphone: return tr(
+            "Per ascoltarti mentre tieni premuto il tasto per parlare, o sempre se attivi l'ascolto continuo.",
+            "Lets OnlySky hear you while you hold down the talk key (the right Option key, unless you change it), or all the time if you turn on continuous listening. Your voice is turned into text on this Mac."
+        )
+        case .inputMonitoring: return tr("Per sentire il tasto per parlare.", "Lets OnlySky notice when you hold down the talk key.")
         }
     }
 
     public var statusText: String {
         switch state {
-        case .granted: return "concesso"
-        case .notGranted: return "non concesso"
-        case .notDetermined: return "da chiedere"
-        case .denied: return "negato"
-        case .restricted: return "bloccato dal sistema"
+        case .granted: return tr("concesso", "allowed")
+        case .notGranted: return tr("non concesso", "not allowed")
+        case .notDetermined: return tr("da chiedere", "not asked yet")
+        case .denied: return tr("negato", "denied")
+        case .restricted: return tr("bloccato dal sistema", "blocked by the system")
         }
     }
 

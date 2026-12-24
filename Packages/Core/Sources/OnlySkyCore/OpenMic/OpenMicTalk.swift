@@ -76,8 +76,10 @@ extension OpenMicFilter {
         guard !requested else { return nil }
         if starts(rest, withAnyOf: OpenMicTables.phoneOpeners) { return .other }
         // "E tu come stai?", "bene, e tu?".
-        let asked = rest.first == "tu" ? rest.dropFirst() : rest
-        if starts(asked, withAnyOf: OpenMicTables.smallTalkOpeners) || (question && asked.isEmpty) { return .smallTalk }
+        let asked = rest.first == "tu" || rest.elementsEqual(["you"]) ? rest.dropFirst() : rest
+        // "How do you do" is small talk, "how do you do that?" is not.
+        let method = asked.count > 4 && asked.starts(with: ["how", "do", "you", "do"])
+        if (starts(asked, withAnyOf: OpenMicTables.smallTalkOpeners) && !method) || (question && asked.isEmpty) { return .smallTalk }
         if question { return starts(rest, withAnyOf: OpenMicTables.smallTalkQuestions) ? .smallTalk : nil }
         // "Mi" was taken as the pronoun of a request ("mi cerchi…"): it belongs to the statement ("mi sembra lento").
         var said = clitic ? ["mi"] + rest : Array(rest)
@@ -88,7 +90,7 @@ extension OpenMicFilter {
     }
 
     private static func isTalkAsk(_ words: ArraySlice<String>, clitic: Bool) -> Bool {
-        guard words.count > 1, let first = words.first else { return false }
+        guard words.count > 1, let first = words.first, !OpenMicEnglish.isNoOrder(words) else { return false }
         if OpenMicTables.talkAskForms.contains(first) || (clitic && OpenMicTables.talkPresentForms.contains(first)) { return true }
         guard let ask = OpenMicTables.talkAsks.first(where: words.starts(with:)) else { return false }
         return words.dropFirst(ask.count).first.map(OpenMicTables.laterWords.contains) != true
@@ -137,6 +139,7 @@ extension OpenMicFilter {
         if talk == nil || talk == .aboutOnlySky, rest.count > 1, let first = rest.first, !OpenMicTables.notNames.contains(first) {
             let next = rest.dropFirst()
             if next.first.map(OpenMicTables.personQuestionWords.contains) == true || starts(next, withAnyOf: OpenMicTables.questionOpeners)
+                || starts(next, withAnyOf: OpenMicTables.personQuestionPhrases)
                 || starts(next, withAnyOf: OpenMicTables.smallTalkOpeners) { return true }
         }
         if talk == .smallTalk, let opener = OpenMicTables.smallTalkOpeners.first(where: rest.starts(with:)) {
@@ -153,7 +156,10 @@ extension OpenMicFilter {
         guard let first = name.first, let last = name.last, name.count <= 2 else { return false }
         let known = OpenMicTables.notNames.contains(last) && !OpenMicTables.callingWords.contains(last)
         let capital = !known && isCapitalised(clause.split(whereSeparator: \.isWhitespace).last { !TextNormalizer.normalize(String($0)).isEmpty })
-        if name.count == 1 { return !known && (opening || capital || OpenMicTables.callingWords.contains(last)) }
+        if name.count == 1 {
+            if OpenMicEnglish.callingWords.contains(last), !opening { return true }
+            return !known && (opening || capital || OpenMicTables.callingWords.contains(last))
+        }
         if OpenMicTables.callingWords.contains(first) { return true }
         return !OpenMicTables.notNames.contains(first) && (capital || OpenMicTables.callingWords.contains(last))
     }

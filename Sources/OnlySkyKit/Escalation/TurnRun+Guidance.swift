@@ -102,26 +102,28 @@ struct GuidedRun {
 /// What the owner says on the open microphone to tell OnlySky the step it showed is done.
 enum GuidancePhrases {
     static let done: Set<String> = [
-        "fatto", "ok fatto", "okay fatto", "ho fatto", "fatto ok", "avanti", "vai avanti", "done", "ok done",
+        "fatto", "ok fatto", "okay fatto", "ho fatto", "fatto ok", "avanti", "vai avanti",
     ]
 
     /// «Fallo tu», «ok, continua tu»: the owner hands the rest of a taught task over.
     static func handsOver(_ text: String) -> Bool {
         let words = TextNormalizer.normalize(Conversation.withoutName(text)).split(separator: " ").map(String.init)
         // «Fallo per me» needs its «per».
-        return [words, words.filter { !softening.contains($0) }].contains { handOver.contains($0.joined(separator: " ")) }
+        return [words, words.filter { !softening.contains($0) && !EnglishPhrases.softening.contains($0) }].contains { said in
+            let said = said.joined(separator: " ")
+            return handOver.contains(said) || EnglishPhrases.handOver.contains(said)
+        }
     }
 
     private static let handOver: Set<String> = [
         "fallo tu", "falla tu", "fai tu", "continua tu", "vai avanti tu", "vai tu", "pensaci tu", "finisci tu", "finiscilo tu", "fallo te", "fai te", "fallo per me",
-        "do it", "do it yourself", "do it for me", "you do it",
     ]
-    private static let softening: Set<String> = ["ok", "okay", "no", "dai", "allora", "va", "bene", "ma", "e", "per", "favore", "grazie", "pure", "ora", "adesso", "please"]
+    private static let softening: Set<String> = ["ok", "okay", "no", "dai", "allora", "va", "bene", "ma", "e", "per", "favore", "grazie", "pure", "ora", "adesso"]
 
     /// The whole sentence (the name in front allowed) is one of `done`.
     static func isDone(_ text: String) -> Bool {
         let normalized = TextNormalizer.normalize(Conversation.withoutName(text))
-        return done.contains(normalized)
+        return done.contains(normalized) || EnglishPhrases.stepDone.contains(normalized)
     }
 }
 

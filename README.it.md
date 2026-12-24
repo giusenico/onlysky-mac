@@ -16,6 +16,8 @@
 
 <p align="center"><b>Chiedi al tuo Mac. Ci pensa lui.</b><br>Un agente vocale open source per macOS: ascolta, guarda lo schermo e agisce. Ciò che conta lo approvi tu, con un clic.</p>
 
+<p align="center"><a href="https://github.com/giusenico/onlysky-mac/releases/latest/download/OnlySky.dmg"><b>Scarica per Mac</b></a><br><sub>macOS 26 o successivo, chip Apple. In italiano e in inglese. Leggi <a href="#installazione">come aprirlo la prima volta</a>.</sub></p>
+
 <p align="center"><a href="#installazione">Installazione</a> · <a href="#come-si-usa">Come si usa</a> · <a href="#sicurezza">Sicurezza</a> · <a href="#privacy-cosa-esce-dal-mac-e-quando">Privacy</a> · <a href="#quanto-costa">Costi</a> · <a href="#architettura">Architettura</a><br><sub><a href="README.md">Read this in English</a></sub></p>
 
 <p align="center">
@@ -32,9 +34,9 @@ dove cliccare** oppure **lo fa al posto tuo**: muove il puntatore, clicca, scriv
 - Inviare, pagare, eliminare e le altre azioni rischiose aspettano un **tuo clic vero**. La voce non può mai approvarle.
 
 
-> **Stato: agli inizi (0.1.0).** Sbaglia ancora, e comanda un computer vero: leggi [Sicurezza](#sicurezza) prima di passare ad «Azione».
+> **Stato: agli inizi (0.2.0).** Sbaglia ancora, e comanda un computer vero: leggi [Sicurezza](#sicurezza) prima di passare ad «Azione».
 
-> **Lingua.** OnlySky capisce comandi in italiano e in inglese. L'interfaccia e i messaggi per ora sono solo in italiano.
+> **Due lingue.** Interfaccia, messaggi, comandi e voce funzionano in italiano e in inglese: vedi [Lingue](#lingue).
 
 ## Cosa fa
 
@@ -50,7 +52,7 @@ dove cliccare** oppure **lo fa al posto tuo**: muove il puntatore, clicca, scriv
 |---|---|
 | «apri Safari», «scorri giù», «nuova scheda in Safari» | Subito, sul Mac, senza modello |
 | «clicca Invia» | Cerca nella finestra davanti il comando con quel nome e lo clicca |
-| «cerca voli per Roma» | Apre una scheda nel browser predefinito e cerca |
+| «cerca su Google voli per Roma» | Apre una scheda nel browser predefinito e cerca |
 | «cosa c'è sullo schermo?», «riassumi questa pagina» | Guarda lo schermo, o legge tutto il testo della finestra, e risponde per iscritto |
 | «apri le Note e scrivi la lista della spesa» | Fa più passi, anche in più app, guardando lo schermo mentre procede |
 | «mostrami dove si attiva la modalità scura» | Indica il comando e spiega, senza cliccare |
@@ -64,9 +66,9 @@ Puoi cambiare idea mentre lavora («lascia stare, apri Spotify») o aggiungere q
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/board-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/board-light.png">
-    <img src="assets/board-light.png" alt="La lavagna dal vivo: uno schema disegnato mentre qualcuno spiega come si approva una spesa." width="620">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/board-dark-it.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/board-light-it.png">
+    <img src="assets/board-light-it.png" alt="La lavagna dal vivo: uno schema disegnato mentre qualcuno spiega come si approva una spesa." width="620">
   </picture>
   <br><sub>La lavagna dal vivo, disegnata mentre parli.</sub>
 </p>
@@ -87,14 +89,31 @@ Puoi cambiare idea mentre lavora («lascia stare, apri Spotify») o aggiungere q
 |---|---|
 | macOS | 26.0 o successivo |
 | Mac | Con chip Apple. Il modello vocale non si carica sui Mac Intel, dove OnlySky non è mai stato provato |
-| Per compilare | Xcode con l'SDK di macOS 26 o successivo. Sviluppato e provato con Xcode 27.3 (Swift 6.4); versioni precedenti non provate |
-| Spazio | Circa 500 MB per il modello vocale e 2–4 GB per le cartelle di compilazione |
+| Spazio | Circa 500 MB per il modello vocale |
 | Chiave API di Anthropic | Per tutto, tranne i comandi istantanei e i clic per nome. [Si crea qui](https://platform.claude.com/) |
 | Claude Code | Facoltativo, solo per «in background …» |
 
-Non c'è un'app già pronta da scaricare: si compila dal codice.
-
 ## Installazione
+
+### Scarica l'app
+
+1. **[Scarica OnlySky.dmg](https://github.com/giusenico/onlysky-mac/releases/latest/download/OnlySky.dmg)**, aprilo e trascina OnlySky in Applicazioni.
+2. Aprila. macOS dice che non può controllare l'app e non la apre: OnlySky **non è autenticata da Apple**, perché serve un account sviluppatore a pagamento.
+3. Se ti fidi, apri **Impostazioni di Sistema › Privacy e sicurezza**, scorri fino al messaggio su OnlySky e clicca **Apri comunque**. Succede una volta per versione.
+
+Non devi fidarti sulla parola. Il file lo costruisce GitHub dal codice che vedi qui, mai il computer di qualcuno, e GitHub firma una dichiarazione che lo dice. Con la
+[riga di comando di GitHub](https://cli.github.com/) puoi controllarla:
+
+```bash
+gh attestation verify ~/Downloads/OnlySky.dmg -R giusenico/onlysky-mac
+```
+
+**Aggiornamenti.** L'app non si aggiorna da sola. Per macOS una versione nuova è un'app nuova: togli OnlySky con «−» dagli elenchi Accessibilità e Registrazione schermo
+nelle Impostazioni di Sistema, poi ridai i permessi. Se la compili tu con un tuo certificato non succede (vedi [La firma](#la-firma-cosa-succede-quando-ricompili)).
+
+### Oppure compilala dal codice
+
+Servono Xcode con l'SDK di macOS 26 o successivo (sviluppato e provato con Xcode 27.3, Swift 6.4) e 2–4 GB per le cartelle di compilazione.
 
 ```bash
 git clone https://github.com/giusenico/onlysky-mac.git
@@ -105,12 +124,14 @@ open build/OnlySky.app
 
 `./scripts/setup.sh --check` controlla soltanto e non compila. `scripts/make-app.sh` è la sola compilazione.
 
+### Il primo avvio
+
 Al primo avvio una finestra ti guida tra i permessi e il modello vocale:
 
 1. **Concedi i permessi** (vedi sotto). Ognuno viene chiesto solo quando clicchi il suo pulsante.
 2. **Scarica il modello vocale** («Prepara la voce»): circa 480 MB, una volta sola. Nel frattempo puoi scrivere le richieste nel menu.
-3. **Aggiungi la tua chiave API**: menu › Impostazioni… › Chiave API. Oppure nel Terminale, dove non viene mostrata né resta nella cronologia (macOS può
-   poi chiederti una volta se l'app può leggerla):
+3. **Aggiungi la tua chiave API**, lì o più tardi in Impostazioni › Chiave API. Se hai compilato dal codice puoi farlo anche nel Terminale, dove non viene mostrata
+   né resta nella cronologia (macOS può poi chiederti una volta se l'app può leggerla):
 
    ```bash
    swift run onlysky key set
@@ -171,8 +192,14 @@ pausa; riprende da solo poco dopo che ti sei fermato. Muovere soltanto il puntat
 
 ### Lingue
 
-I comandi sono in italiano e in inglese, e il modello vocale scaricato lavora con entrambe le lingue. Se sul Mac è già installato il riconoscimento italiano di
-Apple, OnlySky usa anche quello e di solito preferisce il suo testo: in italiano è un vantaggio, ma le frasi in inglese possono venire trascritte male.
+OnlySky parla **italiano e inglese**.
+
+- **Ciò che scrive** segue la lingua del Mac. Si cambia in Impostazioni › Generale › Lingua.
+- **Ciò che ascolta** è in Impostazioni › Voce › Parli in: italiano, inglese o entrambi. «Automatica» ascolta le lingue del Mac. Con entrambe accese, decide a ogni frase.
+- I comandi sono capiti nelle due lingue, qualunque cosa tu scelga.
+
+La voce la riconosce il modello che scarichi. Se macOS ha già un suo riconoscimento sul Mac per la tua lingua, OnlySky usa anche quello e tiene il testo più sicuro. Non chiede mai a
+macOS di scaricarne uno. La voce è stata misurata solo su parlato sintetico: con un accento forte o in una stanza rumorosa andrà peggio.
 
 ## Quanto costa
 
@@ -218,7 +245,7 @@ Non c'è un server di OnlySky, né un account, né telemetria. L'app parla solo 
 | **Tutto quello che il microfono sente, come testo** | Solo mentre la lavagna disegna | Anthropic |
 | La tua frase, l'azione, il nome del comando e dell'app | Quando il controllo di sicurezza chiede quanto è rischiosa | Anthropic |
 | Il compito di «in background …» e ciò che Claude Code legge per farlo | Solo per quel compito | Il tuo Claude Code |
-| Le parole da cercare | «cerca …» | Il motore di ricerca del tuo browser |
+| Le parole da cercare | «cerca su Google …» | Il motore di ricerca del tuo browser |
 | La richiesta di scaricare un modello | Quando clicchi un pulsante di download | Hugging Face |
 
 Mai lette, riprese o toccate: le app escluse (1Password, Bitwarden, KeePassXC, LastPass, Password, Accesso Portachiavi, OnlySky stesso e quelle che aggiungi).
@@ -256,9 +283,9 @@ Le licenze sono in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/approval-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/approval-light.png">
-    <img src="assets/approval-light.png" alt="Il pannello di conferma: Mail, premere Invia, con il pulsante Invia, Esc per annullare e un limite di 30 secondi. Vale solo un clic: la voce non approva mai." width="620">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/approval-dark-it.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/approval-light-it.png">
+    <img src="assets/approval-light-it.png" alt="Il pannello di conferma: Mail, premere Invia, con il pulsante Invia, Esc per annullare e un limite di 30 secondi. Vale solo un clic: la voce non approva mai." width="620">
   </picture>
   <br><sub>Il pannello di conferma. Il pulsante si attiva dopo un attimo: un clic destinato ad altro non può approvare per sbaglio.</sub>
 </p>
@@ -544,13 +571,12 @@ d'ambiente: vedi [CONTRIBUTING.md](CONTRIBUTING.md) (in inglese). Com'è fatto i
 
 ## Disinstallare
 
-Prima togli la chiave (Impostazioni › Chiave API › «Rimuovi chiave»). Poi esci da OnlySky, elimina `build/OnlySky.app` e la cartella
+Prima togli la chiave (Impostazioni › Chiave API › «Rimuovi chiave»). Poi esci da OnlySky, eliminala da Applicazioni (o `build/OnlySky.app`) e la cartella
 `~/Library/Application Support/OnlySky` (e `FluidAudio` lì accanto, se nessun'altra app la usa), e togli OnlySky dagli elenchi in Impostazioni di Sistema ›
 Privacy e sicurezza.
 
 ## Licenza
 
-[MIT](LICENSE). Le parti fatte da altri, e cosa chiede ciascuna, sono in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (in inglese): leggilo prima di dare a qualcuno
-un'app **già compilata**.
+[MIT](LICENSE). Le parti fatte da altri, e cosa chiede ciascuna, sono in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (in inglese).
 
 OnlySky è un progetto indipendente, non fatto né approvato da Anthropic o da Apple.

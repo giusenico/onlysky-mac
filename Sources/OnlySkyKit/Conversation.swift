@@ -32,7 +32,7 @@ enum Conversation {
         let unnamed = withoutName(utterance)
         let words = TextNormalizer.normalize(unnamed).split(separator: " ").map(String.init)
         guard !words.isEmpty else { return false }
-        let opening = words.drop { leadIns.contains($0) }.prefix(2)
+        let opening = opened(words).prefix(2)
         if let first = opening.first, interrogatives.contains(first), opening.count > 1 || first != "che" { return true }
         let head = Array(words.prefix(answerVerbWindow))
         if head.contains(where: answerVerbForms.contains) { return true }
@@ -53,10 +53,11 @@ enum Conversation {
             let words = TextNormalizer.normalize(String(clause)).split(separator: " ").map(String.init)
             for (index, word) in words.enumerated() {
                 let after = words[(index + 1)...]
-                if tellingVerbs.contains(word), let next = after.first, next == "se" || next == "if" || interrogatives.contains(next) && next != "che" { return true }
-                if givingVerbs.contains(word), after.prefix(3).contains(where: reports.contains) { return true }
+                if tellingVerbs.contains(word) || EnglishPhrases.findsOut(words, at: index), let next = after.first,
+                   next == "se" || next == "if" || interrogatives.contains(next) && next != "che" { return true }
+                if givingVerbs.contains(word), after.drop(while: { $0 == "me" }).prefix(3).contains(where: reports.contains) { return true }
             }
-            let said = words.drop { leadIns.contains($0) || softWords.contains($0) }
+            let said = EnglishPhrases.look(asked(words))
             guard let verb = said.first else { return false }
             if readingVerbs.contains(verb) { return said.count > 1 || verb.count > 7 }
             guard lookingVerbs.contains(verb) else { return false }
@@ -67,12 +68,13 @@ enum Conversation {
 
     /// `words`: normalized, without OnlySky's name.
     static func asksToBeShown(_ words: [String]) -> Bool {
-        let said = words.drop { leadIns.contains($0) || softWords.contains($0) }
+        let said = asked(words)
         guard let verb = said.first else { return false }
         let after = said.dropFirst()
+        if EnglishPhrases.asksToBeShown(verb, after) { return true }
         if !after.isEmpty, ["guidami", "guidarmi"].contains(verb) || markingVerbs.contains(verb) { return true }
         // «Insegnami a…», not «insegnami una poesia».
-        if teachingVerbs.contains(verb), let next = after.first(where: { $0 != "me" }), ["a", "ad", "come", "dove", "to", "how", "where"].contains(next) { return true }
+        if teachingVerbs.contains(verb), let next = after.first(where: { $0 != "me" }), ["a", "ad", "come", "dove"].contains(next) { return true }
         if drawingVerbs.contains(verb), after.prefix(4).contains(where: markNames.contains) { return true }
         if after.prefix(5).contains(where: keptOnScreen.contains), givingVerbs.contains(verb) || keepingVerbs.contains(verb) { return true }
         // «Fammi vedere dove…», «mostrami come…», «show me where…».
@@ -84,16 +86,29 @@ enum Conversation {
     /// It opens with something only an app can be told to do («clicca…», «scorri…»), and names none of OnlySky's own drawings («copia la freccia»).
     static func isSurelyForAnApp(_ utterance: String) -> Bool {
         let words = TextNormalizer.normalize(withoutName(utterance)).split(separator: " ").map(String.init)
-        return markNames.union(keptOnScreen).isDisjoint(with: words) && words.first { !leadIns.contains($0) && !softWords.contains($0) }.map(appVerbs.contains) ?? false
+        return markNames.union(keptOnScreen).isDisjoint(with: words) && asked(words).first.map(appVerbs.contains) ?? false
+    }
+
+    /// `words` from the question on: without what only leads to it.
+    private static func opened(_ words: [String]) -> ArraySlice<String> {
+        let said = words.drop { leadIns.contains($0) }
+        // «So how…», «so what…»; «so che…» in Italian knows it already.
+        guard said.first == "so", let next = said.dropFirst().first, englishInterrogatives.contains(next) else { return said }
+        return said.dropFirst()
+    }
+
+    /// `words` from the verb of the request on.
+    private static func asked(_ words: [String]) -> ArraySlice<String> {
+        EnglishPhrases.withoutPreamble(words.drop { leadIns.contains($0) || softWords.contains($0) })
     }
 
     private static let appVerbs: Set<String> = [
         "apri", "aprimi", "clicca", "cliccare", "premi", "scorri", "seleziona", "copia", "incolla", "cerca", "vai", "torna", "scarica", "salva",
-        "open", "click", "press", "scroll", "select", "copy", "paste", "search", "go", "download", "save",
+        "open", "click", "press", "scroll", "select", "copy", "paste", "search", "go", "download", "save", "type",
     ]
 
     private static let showingVerbs: Set<String> = ["mostrami", "mostrarmi", "mostri", "indicami", "indicarmi", "indichi", "show"]
-    private static let teachingVerbs: Set<String> = ["insegnami", "insegnarmi", "insegni", "teach"]
+    private static let teachingVerbs: Set<String> = ["insegnami", "insegnarmi", "insegni"]
     private static let markingVerbs: Set<String> = [
         "cerchia", "cerchiami", "cerchiare", "cerchiarmi", "cerchiamelo", "cerchialo", "cerchiali", "cerchi", "sottolinea", "sottolineami", "sottolineare",
         "sottolinearmi", "sottolinealo", "sottolinei", "evidenzia", "evidenziami", "evidenziare", "evidenziarmi", "evidenzialo", "evidenziali", "evidenzi",
@@ -106,20 +121,22 @@ enum Conversation {
     private static let tellingVerbs: Set<String> = [
         "dire", "dirmi", "dimmi", "dici", "sapere", "capire", "raccontami", "raccontarmi", "know", "tell", "me",
     ]
-    private static let givingVerbs: Set<String> = ["fammi", "farmi", "dammi", "darmi", "fai", "fare", "give"]
+    private static let givingVerbs: Set<String> = ["fammi", "farmi", "dammi", "darmi", "fai", "fare", "give", "make"]
     private static let reports: Set<String> = [
         "riassunto", "sintesi", "elenco", "lista", "analisi", "panoramica", "confronto", "punto", "resoconto", "summary", "overview",
+        "rundown", "recap", "breakdown", "comparison", "analysis", "list",
     ]
     private static let readingVerbs: Set<String> = [
         "leggi", "leggere", "rileggi", "analizza", "analizzare", "analizzami", "controlla", "controllare", "controllami", "verifica",
         "verificare", "esamina", "esaminare", "confronta", "confrontare", "valuta", "valutare", "read", "check", "analyze", "analyse",
-        "review", "compare", "identifica", "identificare", "individua", "individuare", "studia", "studiare", "esplora", "esplorare",
+        "review", "compare", "identifica", "identificare", "individua", "individuare", "studia", "studiare", "esplora", "esplorare", "verify", "examine", "inspect",
+        "identify", "evaluate", "list",
     ]
-    private static let lookingVerbs: Set<String> = ["vedi", "vedere", "guarda", "guardare", "guardami", "look"]
+    private static let lookingVerbs: Set<String> = ["vedi", "vedere", "guarda", "guardare", "guardami", "look", "see"]
     /// Between the verb and what is looked at, or before the verb («puoi», «mi»).
     private static let softWords: Set<String> = [
         "un", "attimo", "attimino", "po", "momento", "pure", "adesso", "ora", "subito", "bene", "anche", "per", "favore", "piacere", "mi",
-        "puoi", "potresti", "riesci", "vorrei", "voglio", "che", "tu", "a", "ad", "inizia", "comincia", "prova", "please", "can", "could", "you",
+        "puoi", "potresti", "riesci", "vorrei", "voglio", "che", "tu", "a", "ad", "inizia", "comincia", "prova", "please", "can", "could", "you", "now", "just",
     ]
     /// What is looked at begins so: an article, a possessive, a demonstrative, a preposition, «se».
     private static let pointers: Set<String> = [
@@ -132,12 +149,18 @@ enum Conversation {
     /// order among the first words, so that «scrivi aprilo nel campo Nome» is not one.
     static func leansOnEarlier(_ utterance: String) -> Bool {
         let words = TextNormalizer.normalize(withoutName(utterance)).split(separator: " ").map(String.init)
+        if EnglishPhrases.handlesEarlier(EnglishPhrases.withoutPreamble(words.drop { leadIns.contains($0) || softWords.contains($0) || assents.contains($0) })) {
+            return true
+        }
         guard let at = words.prefix(answerVerbWindow).firstIndex(where: { pronounOrders.contains($0) || handlingVerbs.contains($0) }),
               words[..<at].allSatisfy({ leadIns.contains($0) || softWords.contains($0) || assents.contains($0) }) else { return false }
         return pronounOrders.contains(words[at]) || (words.count == at + 2 && ["quello", "quella", "quelli", "quelle"].contains(words[at + 1]))
     }
 
-    private static let assents: Set<String> = ["benissimo", "perfetto", "bene", "ottimo", "si", "dai", "va", "okay", "poi", "grazie", "invece", "no"]
+    private static let assents: Set<String> = [
+        "benissimo", "perfetto", "bene", "ottimo", "si", "dai", "va", "okay", "poi", "grazie", "invece", "no",
+        "great", "perfect", "good", "nice", "excellent", "awesome", "yes", "yeah", "alright", "then", "thanks", "instead",
+    ]
     private static let handling: [(imperative: String, infinitive: String)] = [
         ("apri", "aprir"), ("riapri", "riaprir"), ("chiudi", "chiuder"), ("manda", "mandar"), ("invia", "inviar"), ("inoltra", "inoltrar"), ("salva", "salvar"),
         ("elimina", "eliminar"), ("cancella", "cancellar"), ("copia", "copiar"), ("sposta", "spostar"), ("rinomina", "rinominar"), ("scarica", "scaricar"),
@@ -176,12 +199,16 @@ enum Conversation {
     /// `macWords` or `leaningWords`, and asks nothing else beside the question.
     private static func isGeneralQuestion(_ utterance: String) -> Bool {
         let words = TextNormalizer.normalize(utterance).split(separator: " ").map(String.init)
-        var said = Array(words.drop { leadIns.contains($0) && $0 != "e" && $0 != "quindi" })
+        var said = EnglishPhrases.withoutDoYouKnow(Array(words.drop { leadIns.contains($0) && !["e", "quindi", "and", "then"].contains($0) }))
         if let first = said.first, first == "sai" || first == "sapresti" { said.removeFirst() }
         guard let first = said.first, interrogatives.contains(first) || first == "in" else { return false }
         guard !asksMore(utterance) else { return false }
-        if clockQuestions.contains(said.joined(separator: " ")) { return true }
+        if clockQuestions.contains(said.joined(separator: " ")) || EnglishPhrases.clockQuestions.contains(said.joined(separator: " ")) { return true }
         guard interrogatives.contains(first), said.count >= minGeneralQuestionWords else { return false }
+        if englishInterrogatives.contains(first) {
+            said = EnglishPhrases.withoutEmptyPronouns(said)
+            if EnglishPhrases.leans(said) { return false }
+        }
         if said.contains(where: { macWords.contains($0) || leaningWords.contains($0) }) { return false }
         // «chi l'ha scritto?»: the pronoun stands for something already named.
         return !zip(said, said.dropFirst()).contains { pronouns.contains($0) && auxiliaries.contains($1) }
@@ -207,8 +234,7 @@ enum Conversation {
     private static let clockQuestions: Set<String> = [
         "che ore sono", "che ora e", "che ore sono adesso", "che ora e adesso", "che giorno e", "che giorno e oggi",
         "quanti ne abbiamo", "quanti ne abbiamo oggi", "che data e", "che data e oggi", "che mese e", "in che anno siamo",
-        "in che mese siamo", "what time is it", "what day is it", "what day is it today", "what is the date", "what is the date today",
-        "what s the date", "what s the date today", "what year is it",
+        "in che mese siamo",
     ]
 
     /// What only the Mac, a task or live information can tell.
@@ -243,43 +269,49 @@ enum Conversation {
 
     /// «No», «no grazie», «non serve» to «Vuoi che guardi lo schermo?».
     static func isRefusal(_ utterance: String) -> Bool {
-        let words = TextNormalizer.normalize(utterance).split(separator: " ").map(String.init).filter { !["onlysky", "ok", "grazie", "thanks"].contains($0) }
-        return refusals.contains(words.joined(separator: " "))
+        let words = TextNormalizer.normalize(utterance).replacingOccurrences(of: "thank you", with: "thanks").split(separator: " ").map(String.init)
+            .filter { !["onlysky", "ok", "grazie", "thanks", "please"].contains($0) }
+        let said = words.joined(separator: " ")
+        return refusals.contains(said) || EnglishPhrases.refusals.contains(said)
     }
 
     /// «Sì», «guarda pure», «ok» to «Vuoi che guardi lo schermo?»: the whole sentence, with nothing else in it but
     /// OnlySky's name and a courtesy.
     static func isPlainYes(_ utterance: String) -> Bool {
         var said = " \(TextNormalizer.normalize(utterance)) "
-        for extra in ["only sky", "open sky", "onlysky", "per favore", "per piacere", "grazie", "please", "thanks", "thank you"] {
+        for extra in ["only sky", "open sky", "onlysky", "per favore", "per piacere", "grazie"] + EnglishPhrases.courtesies {
             said = said.replacingOccurrences(of: " \(extra) ", with: " ")
         }
-        return affirmations.contains(said.trimmingCharacters(in: .whitespaces))
+        said = said.trimmingCharacters(in: .whitespaces)
+        return affirmations.contains(said) || EnglishPhrases.affirmations.contains(said) || EnglishPhrases.isPleaseDo(said, in: utterance)
     }
 
     private static let affirmations: Set<String> = [
         "si", "si si", "si guarda", "si guarda pure", "guarda", "guarda pure", "guardalo", "si guardalo", "guarda lo schermo",
         "si guarda lo schermo", "ok", "okay", "ok guarda", "ok guarda pure", "si ok", "va bene", "si va bene", "va bene guarda",
         "certo", "si certo", "certo guarda", "certo che si", "certamente", "dai", "si dai", "dai guarda", "d accordo", "volentieri",
-        "si volentieri", "fai pure", "si fai pure", "yes", "yes look", "yeah", "yep", "sure", "yes sure", "go ahead", "yes go ahead",
+        "si volentieri", "fai pure", "si fai pure",
     ]
 
     private static let refusals: Set<String> = [
         "no", "no no", "non serve", "no non serve", "non importa", "no non importa", "non guardare", "no non guardare", "meglio di no",
-        "lascia stare", "no lascia stare", "lascia perdere", "no lascia perdere", "niente", "nope", "no need", "never mind", "don t",
+        "lascia stare", "no lascia stare", "lascia perdere", "no lascia perdere", "niente",
     ]
 
     /// An answer verb counts within the first words («per favore spiegami», «puoi riassumere»).
     static let answerVerbWindow = 4
 
     /// Words that open a question (normalized: no accents), and «sai» / «sapresti» («sai che ore sono»).
-    static let interrogatives: Set<String> = [
+    static let interrogatives = Set([
         "che", "cosa", "chi", "come", "dove", "quando", "quanto", "quanta", "quanti", "quante", "perche", "quale",
-        "quali", "qual", "sai", "sapresti", "what", "who", "how", "where", "when", "why", "which",
-    ]
+        "quali", "qual", "sai", "sapresti",
+    ]).union(englishInterrogatives)
+    private static let englishInterrogatives: Set<String> = ["what", "who", "how", "where", "when", "why", "which", "whose"]
 
     /// Skipped before the interrogative word («scusa, dove…», «ma come…»).
-    static let leadIns: Set<String> = ["scusa", "scusami", "senti", "ehi", "hey", "ciao", "ok", "allora", "ma", "e", "quindi"]
+    static let leadIns: Set<String> = [
+        "scusa", "scusami", "senti", "ehi", "hey", "ciao", "ok", "allora", "ma", "e", "quindi", "sorry", "hi", "hello", "well", "but", "and", "then",
+    ]
 
     /// An answer verb right after one of these counts anywhere («… e dimmi chi ha scritto»).
     static let joiners: Set<String> = ["e", "poi", "and", "then"]

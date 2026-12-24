@@ -1,4 +1,5 @@
 import Foundation
+import OnlySkyContract
 
 /// One spoken sentence cut out of the continuous microphone stream.
 ///
@@ -130,11 +131,11 @@ public enum ContinuousListeningError: Error, Equatable, LocalizedError {
     /// `VADContinuousListener.prepare()`, which then loads it from disk without downloading).
     case modelNotReady
 
-    /// Short Italian reasons, in the style of the other speech and platform errors (the app adds context).
+    /// Short reasons, in the style of the other speech and platform errors (the app adds context).
     public var errorDescription: String? {
         switch self {
-        case .modelNotDownloaded: "modello per l'ascolto continuo non scaricato"
-        case .modelNotReady: "modello per l'ascolto continuo non ancora pronto"
+        case .modelNotDownloaded: tr("modello per l'ascolto continuo non scaricato", "model for continuous listening not downloaded")
+        case .modelNotReady: tr("modello per l'ascolto continuo non ancora pronto", "model for continuous listening not ready yet")
         }
     }
 }

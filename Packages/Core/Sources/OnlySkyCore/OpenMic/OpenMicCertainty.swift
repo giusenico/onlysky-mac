@@ -79,7 +79,8 @@ extension OpenMicFilter {
         if clause.contains(where: { OpenMicTables.onlyMacThings.contains($0) || GrammarTables.softwareNames.contains($0) }) { return true }
         if clause.indices.contains(where: { starts(clause[$0...], withAnyOf: OpenMicTables.onlyMacPhrases) }) { return true }
         // "Il volume del Mac", "riavvia il computer"; not "chiudi il computer", which has a lid.
-        if clause.contains(where: OpenMicTables.computers.contains), clause.contains(where: { OpenMicTables.computerParts.contains($0) || $0.hasPrefix("riavvia") }) { return true }
+        if clause.contains(where: OpenMicTables.computers.contains),
+           clause.contains(where: { OpenMicTables.computerParts.contains($0) || $0.hasPrefix("riavvia") || $0 == "restart" || $0 == "reboot" }) { return true }
         // "Chiudi Musica"; "chiudi la musica", "metti musica" may be a radio.
         guard let first = clause.first, first == "chiudi" || first == "chiudimi" || first == "close" else { return false }
         let object = InstantGrammar.stripFillers(Array(clause.dropFirst())).joined(separator: " ")
@@ -88,7 +89,7 @@ extension OpenMicFilter {
 
     /// `words` start with one of `roomVerbs`, in a shape that is a request. `raw` ends with the same words.
     static func startsWithRoomVerbRequest(_ words: ArraySlice<String>, raw: String) -> Bool {
-        guard let first = words.first, let verb = OpenMicTables.roomVerbForms[first] else { return false }
+        guard let first = words.first, let verb = OpenMicTables.roomVerbForms[first] ?? OpenMicEnglish.roomVerbForms[first] else { return false }
         return allows(verb, words, raw: raw) && !isRoomSpeech(words)
     }
 
@@ -99,8 +100,8 @@ extension OpenMicFilter {
         if OpenMicTables.imperativeForms.contains(first) {
             return !OpenMicTables.nounVerbs.contains(first) || next.map(OpenMicTables.objectOpeners.contains) ?? true
         }
-        if OpenMicTables.englishVerbs.contains(first), next.map(OpenMicTables.englishObjectOpeners.contains) == true { return true }
-        return starts(words, withAnyOf: OpenMicTables.verbPhrases)
+        if OpenMicEnglish.isImperative(words) || starts(words, withAnyOf: OpenMicTables.verbPhrases) { return true }
+        return OpenMicEnglish.roomVerbForms[first].map { allows($0, words, raw: raw) } == true
     }
 
     private static func allows(_ verb: OpenMicTables.RoomVerb, _ words: ArraySlice<String>, raw: String) -> Bool {
@@ -127,6 +128,7 @@ extension OpenMicFilter {
     /// own things.
     private static func isRoomSpeech(_ words: ArraySlice<String>) -> Bool {
         guard let first = words.first else { return false }
+        if OpenMicEnglish.isRoomSpeech(words) { return true }
         let after = words.dropFirst()
         let theirs = after.indices.contains { index in
             OpenMicTables.othersWords.contains(after[index])
@@ -145,7 +147,7 @@ extension OpenMicFilter {
         // "Manda Luca a prendere il pane".
         if first == "manda", near.indices.dropLast().contains(where: { near[$0] == "a" && isInfinitive(near[$0 + 1]) }) { return true }
         guard !OpenMicTables.houseFreeVerbs.contains(where: first.hasPrefix) else { return false }
-        return near.contains(where: OpenMicTables.houseWords.contains)
+        return near.contains(where: OpenMicTables.italianHouseWords.contains)
     }
 
     /// "prendere", "prenderti".

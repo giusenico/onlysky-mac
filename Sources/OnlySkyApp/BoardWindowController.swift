@@ -40,6 +40,10 @@ private final class BoardPanel: NSPanel {
         animationBehavior = .none
         minSize = BoardWindowFrame.least
         collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
+        languageChanged()
+    }
+
+    func languageChanged() {
         setAccessibilityLabel(BoardTexts.menuTitle)
     }
 
@@ -150,6 +154,11 @@ final class BoardWindowController: NSObject, NSWindowDelegate, HitTestClearing {
         guard panel.isVisible else { return }
         panel.orderOut(nil)
         host.rootView = BoardView(model: model, stage: stage, animates: false)
+    }
+
+    func languageChanged() {
+        panel.languageChanged()
+        model.languageChanged()
     }
 
     private func place(from saved: CGRect?) {

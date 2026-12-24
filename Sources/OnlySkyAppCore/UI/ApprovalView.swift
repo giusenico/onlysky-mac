@@ -14,6 +14,7 @@
 //
 // The rows never scroll, and nothing from the screen or the model is ever read as markup or a link.
 import AppKit
+import OnlySkyContract
 import SwiftUI
 
 /// The app the request is about, as the system knows it (icon, bundle id) when it matches the request.
@@ -40,16 +41,16 @@ public struct ApprovalView: View {
 
     let prompt: ApprovalPrompt?
     let identity: ApprovalAppIdentity
-    /// «Posizione: riquadro tratteggiato sullo schermo» or «Posizione non disponibile».
-    let location: String
+    /// A dashed highlight is on the screen where the action lands.
+    let isLocated: Bool
     /// The typed-text box's height, decided by the controller (`ApprovalLayout.sizing`).
     let textBoxHeight: CGFloat
     @ObservedObject var model: ApprovalModel
 
-    public init(prompt: ApprovalPrompt?, identity: ApprovalAppIdentity, location: String, textBoxHeight: CGFloat, model: ApprovalModel) {
+    public init(prompt: ApprovalPrompt?, identity: ApprovalAppIdentity, isLocated: Bool, textBoxHeight: CGFloat, model: ApprovalModel) {
         self.prompt = prompt
         self.identity = identity
-        self.location = location
+        self.isLocated = isLocated
         self.textBoxHeight = textBoxHeight
         self.model = model
     }
@@ -111,14 +112,14 @@ public struct ApprovalView: View {
         VStack(alignment: .leading, spacing: SkySpace.s) {
             HStack(spacing: SkySpace.l) {
                 ApproveButton(title: prompt.approveTitle, model: model)
-                key("Esc", "annulla")
+                key("Esc", tr("annulla", "cancels"))
                 Spacer(minLength: 0)
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     let seconds = Self.remaining(until: model.deadline ?? prompt.deadline, now: context.date)
                     HStack(spacing: SkySpace.s) {
                         CountdownRing(fraction: Double(seconds) / ApprovalModel.timeout)
                             .accessibilityHidden(true)
-                        Text("annullata tra \(seconds) s")
+                        Text(tr("annullata tra \(seconds) s", "canceled in \(seconds) s"))
                             .font(SkyType.body)
                             .monospacedDigit()
                             .foregroundStyle(SkyColor.secondary)
@@ -179,7 +180,7 @@ public struct ApprovalView: View {
                 .lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
                 .clipped()
-            locationRow
+            locationRow(prompt)
         }
         .skyCard(padding: Self.cardPadding)
     }
@@ -199,7 +200,7 @@ public struct ApprovalView: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(verbatim: prompt.voiceOverText ?? summary))
                     // Only a bound request has a control, and it always has one.
-                    locationRow
+                    locationRow(prompt)
                 }
                 .skyCard(padding: Self.cardPadding)
             }
@@ -273,10 +274,9 @@ public struct ApprovalView: View {
     }
 
     /// Where the action lands: the icon in the highlight's amber (text in the normal colour, for contrast).
-    private var locationRow: some View {
-        let isShown = location == ApprovalPrompt.locationShownText
-        return HStack(spacing: SkySpace.s) {
-            if isShown {
+    private func locationRow(_ prompt: ApprovalPrompt) -> some View {
+        HStack(spacing: SkySpace.s) {
+            if isLocated {
                 RoundedRectangle(cornerRadius: 3)
                     .strokeBorder(Color(nsColor: RingDisplay.amber), style: StrokeStyle(lineWidth: 2, dash: [3.4, 2.2]))
                     .frame(width: 16, height: 12)
@@ -284,8 +284,8 @@ public struct ApprovalView: View {
             } else {
                 Image(systemName: "questionmark.square.dashed").foregroundStyle(SkyColor.secondary)
             }
-            Text(location)
-                .foregroundStyle(isShown ? SkyColor.text : SkyColor.secondary)
+            Text(prompt.locationText(highlighted: isLocated))
+                .foregroundStyle(isLocated ? SkyColor.text : SkyColor.secondary)
                 .lineLimit(1)
         }
         .font(SkyType.body)

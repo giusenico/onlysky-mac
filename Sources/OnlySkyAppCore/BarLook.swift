@@ -2,6 +2,7 @@
 // remembered. With nothing asked it goes by itself where it hides least (`BarPlacement`).
 import CoreGraphics
 import Foundation
+import OnlySkyContract
 import OnlySkyCore
 
 public enum BarTextSize: String, CaseIterable, Identifiable, Sendable {
@@ -20,10 +21,10 @@ public enum BarTextSize: String, CaseIterable, Identifiable, Sendable {
 
     public var title: String {
         switch self {
-        case .small: "Piccolo"
-        case .standard: "Normale"
-        case .large: "Grande"
-        case .largest: "Molto grande"
+        case .small: tr("Piccolo", "Small")
+        case .standard: tr("Normale", "Normal")
+        case .large: tr("Grande", "Large")
+        case .largest: tr("Molto grande", "Extra large")
         }
     }
 }
@@ -57,17 +58,19 @@ extension BarSlot {
 
     static let inReadingOrder: [BarSlot] = [.topLeading, .topCentre, .topTrailing, .bottomLeading, .bottomCentre, .bottomTrailing]
 
-    /// «In alto a destra».
-    public var title: String { words.prefix(1).uppercased() + words.dropFirst() }
+    /// «In alto a destra» / “Top right”: in the settings.
+    public var title: String { DisplayText.capitalized(corner) }
 
-    /// «in alto a destra».
-    public var words: String {
+    /// «in alto a destra» / “at the top right”: in a sentence.
+    public var words: String { tr(corner, "at the \(corner)") }
+
+    private var corner: String {
         let side = switch side {
-        case .left: "a sinistra"
-        case .centre: "al centro"
-        case .right: "a destra"
+        case .left: tr("a sinistra", "left")
+        case .centre: tr("al centro", "center")
+        case .right: tr("a destra", "right")
         }
-        return (row == .top ? "in alto " : "in basso ") + side
+        return (row == .top ? tr("in alto ", "top ") : tr("in basso ", "bottom ")) + side
     }
 }
 
@@ -94,32 +97,36 @@ public struct BarLook: Equatable, Sendable {
                 let from = place ?? current ?? .bottomCentre
                 let to = BarSlot(row: row ?? from.row, side: side ?? from.side)
                 (look.place, look.avoided) = (to, nil)
-                said.append("Da ora scrivo \(to.words).")
+                said.append(tr("Da ora scrivo \(to.words).", "From now on I’ll write \(to.words)."))
             case .stay:
                 let here = current ?? place ?? .bottomCentre
                 (look.place, look.avoided) = (here, nil)
-                said.append("Resto \(here.words).")
+                said.append(tr("Resto \(here.words).", "I’ll stay \(here.words)."))
             case .aside:
                 look.avoided = current ?? place ?? .bottomCentre
-                said.append("Mi sposto. Con «torna al tuo posto» ritorno.")
+                said.append(tr("Mi sposto. Con «torna al tuo posto» ritorno.", "I’ll move aside. Say “go back to your place” and I’ll come back."))
             case .back where place != nil && avoided != nil:
                 look.avoided = nil
-                said.append("Torno \(place?.words ?? "").")
+                said.append(tr("Torno \(place?.words ?? "").", "I’m back \(place?.words ?? "")."))
             case .automatic, .back:
                 (look.place, look.avoided) = (nil, nil)
-                said.append("Da ora mi metto dove copro meno.")
+                said.append(tr("Da ora mi metto dove copro meno.", "From now on I’ll go where I cover least."))
             case .bigger, .smaller:
                 let sizes = BarTextSize.allCases
                 let index = sizes.firstIndex(of: look.size)! + (command == .bigger ? 1 : -1)
                 if sizes.indices.contains(index) {
                     look.size = sizes[index]
-                    said.append("Testo: \(look.size.title.lowercased()).")
+                    said.append(tr("Testo: \(look.size.title.lowercased()).", "Text: \(look.size.title.lowercased())."))
                 } else {
-                    said.append(command == .bigger ? "È già la grandezza massima." : "È già la grandezza minima.")
+                    said.append(
+                        command == .bigger
+                            ? tr("È già la grandezza massima.", "It’s already as big as it gets.")
+                            : tr("È già la grandezza minima.", "It’s already as small as it gets.")
+                    )
                 }
             case .standardSize:
                 look.size = .standard
-                said.append("Testo: normale.")
+                said.append(tr("Testo: normale.", "Text: normal."))
             }
         }
         return (look, said.joined(separator: " "))

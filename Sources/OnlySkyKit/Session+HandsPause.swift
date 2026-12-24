@@ -163,8 +163,8 @@ extension Session {
 
     /// A pointer that moved less than this between two looks is still: a hand resting on the trackpad.
     private static let stillPoints: CGFloat = 4
-    /// What the owner would say.
-    private static let goOnWord = "continua"
+    /// What the owner would say; the models answer in the language of these words.
+    private static var goOnWord: String { tr("continua", "continue") }
 
     /// `text`, no stop word nor another request in its place, was written in OnlySky's menu while a task is paused. True: the task goes on, and
     /// `text` is for it. «Continua» does what it always does.

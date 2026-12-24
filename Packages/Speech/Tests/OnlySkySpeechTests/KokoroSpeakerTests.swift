@@ -1,3 +1,4 @@
+import OnlySkyContract
 import Testing
 @testable import OnlySkySpeech
 
@@ -33,6 +34,17 @@ struct KokoroSpeakerTests {
         #expect(engine.texts == [english])
         #expect(player.scheduled == [[0.1, 0.2], [0.3]])
         #expect(system.texts.isEmpty)
+    }
+
+    @Test("With OnlySky in English, a one-word reply is spoken in English")
+    func shortEnglish() async {
+        let engine = FakeKokoroEngine()
+        let system = FakeSpeaker()
+        let speaker = KokoroSpeaker(engine: engine, player: FakePlayer(autoComplete: true), fallback: system)
+        await AppLanguage.$forced.withValue(.english) { await speaker.speak("Done.") }
+        #expect(engine.texts == ["Done."])
+        await AppLanguage.$forced.withValue(.italian) { await speaker.speak("Fatto.") }
+        #expect(system.texts == ["Fatto."])
     }
 
     @Test("before prepare(), English text uses the system voice instead of loading models")

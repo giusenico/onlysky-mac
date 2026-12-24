@@ -4,7 +4,7 @@ import OnlySkyContract
 import Speech
 
 /// Speech-to-text with macOS's own on-device recogniser (`SpeechAnalyzer` + `SpeechTranscriber`), locked to
-/// one locale: Italian can never come back as English. A second engine next to `ParakeetTranscriber`, with
+/// one language: Italian can never come back as English. A second engine next to `ParakeetTranscriber`, with
 /// the same protocols; the app picks.
 ///
 /// Measured on 420 synthetic clips per engine: better than Parakeet on Italian, above
@@ -13,7 +13,8 @@ import Speech
 /// to recognise a question.
 ///
 /// Models: macOS owns them. Nothing here ever asks for a download or an installation: `prepare()` throws
-/// `AppleTranscriberError.localeNotInstalled` if the locale is not already on this Mac (`isInstalled(locale:)`).
+/// `AppleTranscriberError.localeNotInstalled` if this Mac has neither the locale nor another one of its language
+/// (`isInstalled(locale:)`). A Mac set to British English may have en-GB alone, which hears American as well as en-US does.
 /// Until `prepare()` has succeeded, transcribing throws `SpeechModelError.notPrepared` at once.
 ///
 /// Permissions: none, and no Info.plist key. Speech Recognition authorization belongs to `SFSpeechRecognizer`,
@@ -27,12 +28,13 @@ public final class AppleTranscriber: SpeechTranscribing, SpeechPreparing, Speech
     /// The framework's documented limit for `AnalysisContext.contextualStrings`, all tags together.
     static let maxContextualStrings = 100
 
-    /// `true` if macOS already has the recogniser's model for exactly this locale ("it-IT", not "it"). Reads
-    /// the list of installed locales; loads and requests nothing.
+    /// `true` if macOS already has the recogniser's model for this locale or another one of the same language. Reads the
+    /// list of installed locales; loads and requests nothing.
     public static func isInstalled(locale: Locale) async -> Bool {
-        await SystemAppleSpeechEngine().isInstalled(locale)
+        await SystemAppleSpeechEngine().installedLocale(for: locale) != nil
     }
 
+    /// As asked for: the one in use may be another of the same language.
     public let locale: Locale
     /// The locale's language alone, for `ScriptGuard`.
     public let expectedLanguages: [String]
@@ -40,7 +42,8 @@ public final class AppleTranscriber: SpeechTranscribing, SpeechPreparing, Speech
     private let engine: any AppleSpeechEngine
     private let contextualStrings: @Sendable () -> [String]
     private let decodes = ReplaceableLanes()
-    private let loader: OnceLoader<Bool>
+    /// The installed locale in use.
+    private let loader: OnceLoader<Locale>
     /// Also run by `prepare()`: loads the continuous listener's Silero VAD model if it is on disk.
     private let alsoPrepare: (@Sendable () async throws -> Void)?
 
@@ -67,12 +70,12 @@ public final class AppleTranscriber: SpeechTranscribing, SpeechPreparing, Speech
         self.alsoPrepare = alsoPrepare
         expectedLanguages = [locale.language.languageCode?.identifier ?? locale.identifier]
         loader = OnceLoader {
-            guard await engine.isInstalled(locale) else {
+            guard let installed = await engine.installedLocale(for: locale) else {
                 throw AppleTranscriberError.localeNotInstalled(locale.identifier(.bcp47))
             }
             // Half a second of silence loads the model, so the first sentence does not pay for it.
-            _ = try await engine.recognize([Float](repeating: 0, count: 8_000), locale: locale, contextualStrings: [])
-            return true
+            _ = try await engine.recognize([Float](repeating: 0, count: 8_000), locale: installed, contextualStrings: [])
+            return installed
         }
     }
 
@@ -121,22 +124,24 @@ public final class AppleTranscriber: SpeechTranscribing, SpeechPreparing, Speech
             return CheckedTranscript(
                 transcript: Transcript(text: "", language: nil, isFinal: true), originalText: "", scriptMismatch: false)
         }
-        guard isPrepared else { throw SpeechModelError.notPrepared }
-        let text = try await decodes.run(priority) { [engine, locale, contextualStrings] in
+        guard let locale = loader.loadedValue else { throw SpeechModelError.notPrepared }
+        let recognized = try await decodes.run(priority) { [engine, contextualStrings] in
             try await engine.recognize(
                 samples, locale: locale,
                 contextualStrings: Array(contextualStrings().prefix(Self.maxContextualStrings)))
         }
-        return ScriptGuard.check(
-            Transcript(text: text.trimmingCharacters(in: .whitespacesAndNewlines), language: nil, isFinal: true),
+        var checked = ScriptGuard.check(
+            Transcript(text: recognized.text.trimmingCharacters(in: .whitespacesAndNewlines), language: nil, isFinal: true),
             expectedLanguages: expectedLanguages)
+        checked.confidence = recognized.confidence
+        return checked
     }
 }
 
 extension AppleTranscriber: PartialTranscribing {}
 
 public enum AppleTranscriberError: Error, Equatable {
-    /// macOS has no on-device model for this locale (BCP 47 code). Nothing was requested or downloaded.
+    /// macOS has no on-device model for this locale (BCP 47 code) or its language. Nothing was requested or downloaded.
     case localeNotInstalled(String)
 }
 
@@ -144,9 +149,10 @@ public enum AppleTranscriberError: Error, Equatable {
 
 /// The macOS recogniser behind `AppleTranscriber`; faked in tests.
 protocol AppleSpeechEngine: Sendable {
-    func isInstalled(_ locale: Locale) async -> Bool
+    /// `locale`, or another one of its language if only that is installed.
+    func installedLocale(for locale: Locale) async -> Locale?
     /// The whole of `samples` (16 kHz mono) as text. Must throw `CancellationError` if cancelled.
-    func recognize(_ samples: [Float], locale: Locale, contextualStrings: [String]) async throws -> String
+    func recognize(_ samples: [Float], locale: Locale, contextualStrings: [String]) async throws -> RecognizedSpeech
 }
 
 /// `SpeechAnalyzer` with one `SpeechTranscriber`, both made anew for every decode: a finished analyzer cannot
@@ -155,39 +161,46 @@ protocol AppleSpeechEngine: Sendable {
 /// The locale is used without reserving it (`AssetInventory.reserve(locale:)`). macOS 27.3 accepts that but
 /// logs that a future release will make it an error; `AppleTranscriber.prepare()` would then throw.
 struct SystemAppleSpeechEngine: AppleSpeechEngine {
-    func isInstalled(_ locale: Locale) async -> Bool {
-        guard SpeechTranscriber.isAvailable else { return false }
-        let wanted = locale.identifier(.bcp47)
+    func installedLocale(for locale: Locale) async -> Locale? {
+        guard SpeechTranscriber.isAvailable else { return nil }
         // Not `AssetInventory.status`: it says "supported" for an installed locale this app has not reserved.
-        return await SpeechTranscriber.installedLocales.contains { $0.identifier(.bcp47) == wanted }
+        return Self.nearest(to: locale, among: await SpeechTranscriber.installedLocales)
     }
 
-    func recognize(_ samples: [Float], locale: Locale, contextualStrings: [String]) async throws -> String {
+    static func nearest(to locale: Locale, among installed: [Locale]) -> Locale? {
+        let wanted = locale.identifier(.bcp47)
+        if installed.contains(where: { $0.identifier(.bcp47) == wanted }) { return locale }
+        // Always the same one, whatever the order of the list.
+        return installed.filter { $0.language.languageCode == locale.language.languageCode }
+            .min { $0.identifier(.bcp47) < $1.identifier(.bcp47) }
+    }
+
+    func recognize(_ samples: [Float], locale: Locale, contextualStrings: [String]) async throws -> RecognizedSpeech {
         let input = try Self.input(samples)
         let transcriber = SpeechTranscriber(
-            locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [])
+            locale: locale, transcriptionOptions: [], reportingOptions: [], attributeOptions: [.transcriptionConfidence])
         let analyzer = SpeechAnalyzer(
             modules: [transcriber], options: .init(priority: .userInitiated, modelRetention: .processLifetime))
         do {
-            let text = try await withTaskCancellationHandler {
+            let recognized = try await withTaskCancellationHandler {
                 if !contextualStrings.isEmpty {
                     let context = AnalysisContext()
                     context.contextualStrings[.general] = contextualStrings
                     try await analyzer.setContext(context)
                 }
-                async let text = Self.text(of: transcriber)
+                async let recognized = Self.results(of: transcriber)
                 if let end = try await analyzer.analyzeSequence(input) {
                     try await analyzer.finalizeAndFinish(through: end)
                 } else {
                     await analyzer.cancelAndFinishNow()  // nothing was read: ends the results too
                 }
-                return try await text
+                return try await recognized
             } onCancel: {
                 // The analyzer does not watch the task: without this a cancelled decode would run to its end.
                 Task { await analyzer.cancelAndFinishNow() }
             }
             try Task.checkCancellation()
-            return text
+            return recognized
         } catch {
             try Task.checkCancellation()  // whatever a cancelled analysis threw
             throw error
@@ -195,10 +208,29 @@ struct SystemAppleSpeechEngine: AppleSpeechEngine {
     }
 
     /// Without `.volatileResults` every result is final; they arrive in order, spaces included.
-    private static func text(of transcriber: SpeechTranscriber) async throws -> String {
+    private static func results(of transcriber: SpeechTranscriber) async throws -> RecognizedSpeech {
         var text = ""
-        for try await result in transcriber.results { text += String(result.text.characters) }
-        return text
+        var pieces: [(String, Double)] = []
+        for try await result in transcriber.results {
+            text += String(result.text.characters)
+            for run in result.text.runs {
+                guard let confidence = run.transcriptionConfidence else { continue }
+                pieces.append((String(result.text[run.range].characters), confidence))
+            }
+        }
+        return RecognizedSpeech(text: text, confidence: confidence(of: pieces))
+    }
+
+    /// The mean of the pieces' confidences, each counting for its length; `nil` without any.
+    static func confidence(of pieces: [(text: String, confidence: Double)]) -> Double? {
+        var letters = 0.0
+        var total = 0.0
+        for (text, confidence) in pieces {
+            let length = Double(text.trimmingCharacters(in: .whitespacesAndNewlines).count)
+            letters += length
+            total += length * confidence
+        }
+        return letters == 0 ? nil : total / letters
     }
 
     /// One buffer in the format the recogniser takes, 16 kHz mono Int16: the analyzer converts nothing itself.

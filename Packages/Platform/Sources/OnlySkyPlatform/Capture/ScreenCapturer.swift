@@ -118,7 +118,10 @@ public final class ScreenCapturer: ScreenCapturing, RegionCapturing, @unchecked 
                 return .failure(error)
             }
         }
-        guard let result else { throw PlatformError.captureFailed(Task.isCancelled ? "interrotta" : "lo schermo non risponde") }
+        guard let result else {
+            throw PlatformError.captureFailed(
+                Task.isCancelled ? tr("interrotta", "interrupted") : tr("lo schermo non risponde", "the display isn’t responding"))
+        }
         return try result.get()
     }
 
@@ -141,8 +144,10 @@ public final class ScreenCapturer: ScreenCapturing, RegionCapturing, @unchecked 
         } catch {
             throw PlatformError.captureFailed(error.localizedDescription)
         }
-        guard let image = output.sdrImage else { throw PlatformError.captureFailed("nessuna immagine") }
-        guard let jpeg = JPEGEncoder.encode(image, quality: jpegQuality) else { throw PlatformError.captureFailed("codifica JPEG non riuscita") }
+        guard let image = output.sdrImage else { throw PlatformError.captureFailed(tr("nessuna immagine", "no image")) }
+        guard let jpeg = JPEGEncoder.encode(image, quality: jpegQuality) else {
+            throw PlatformError.captureFailed(tr("codifica JPEG non riuscita", "JPEG encoding failed"))
+        }
         return CapturedFrame(
             jpeg: jpeg,
             pixelWidth: image.width,

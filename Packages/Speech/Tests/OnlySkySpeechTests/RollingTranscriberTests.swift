@@ -267,6 +267,19 @@ struct RollingTranscriberTests {
         #expect(partial == Transcript(text: "w1", language: "it", isFinal: false))
         _ = try await rolling.finish()
     }
+
+    @Test("An engine that knows partials from finals is told which is which: only the last decode is a final")
+    func partialsAreAskedAsPartials() async throws {
+        let engine = ScriptedTranscriber("apri safari")
+        let rolling = RollingTranscriber(transcriber: engine, intervalMs: 250, sleep: nil)
+        rolling.append(silence(seconds: 0.5))
+        await rolling.tick()?.value
+        #expect(engine.partials == 1)
+        #expect(engine.finals == 0)
+        #expect(try await rolling.finish().text == "apri safari")
+        #expect(engine.finals == 1)
+        #expect(await collect(rolling.partials) == [Transcript(text: "apri safari", language: nil, isFinal: false)])
+    }
 }
 
 /// Fails the calls whose zero-based index is in `failingCalls`, otherwise returns "ok".

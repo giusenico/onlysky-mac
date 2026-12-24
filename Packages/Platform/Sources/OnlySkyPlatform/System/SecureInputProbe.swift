@@ -21,11 +21,15 @@ public struct SecureInputProbe: Sendable {
 
     /// The start of the `.failed` message of every action refused (or interrupted) because secure
     /// input is on.
-    public static let refusalMessage = "inserimento sicuro attivo: il tasto Esc non mi raggiungerebbe, quindi non agisco"
+    public static var refusalMessage: String {
+        tr("inserimento sicuro attivo: il tasto Esc non mi raggiungerebbe, quindi non agisco",
+           "secure input is on: the Esc key wouldn’t reach me, so I’m not acting")
+    }
 
     /// Whether `outcome` is such a refusal: the session should stop the turn and say why.
     public static func isRefusal(_ outcome: ActionOutcome) -> Bool {
         guard case .failed(let message) = outcome else { return false }
-        return message.hasPrefix(refusalMessage)
+        // In either language: the interface's may have changed since.
+        return AppLanguage.allCases.contains { language in AppLanguage.$forced.withValue(language) { message.hasPrefix(refusalMessage) } }
     }
 }

@@ -1,8 +1,9 @@
 // OnlySkyAppCore — the "Spesa" row of the status menu: this month's API spend against the monthly cap
-// (Kit's `Session.monthlySpend`), in Italian money, with a thin bar that turns amber from 80%
+// (Kit's `Session.monthlySpend`), in dollars, with a thin bar that turns amber from 80%
 // and red at 100%. Every state also has its own words, so it never depends on colour alone.
 import Combine
 import Foundation
+import OnlySkyContract
 import OnlySkyKit
 
 public struct SpendPresentation: Equatable, Sendable {
@@ -16,11 +17,13 @@ public struct SpendPresentation: Equatable, Sendable {
         case unreadable
     }
 
-    public static let sectionTitle = "Spesa"
+    public static var sectionTitle: String { tr("Spesa", "Spending") }
     public static let warningFraction = MonthlySpend.warningFraction
-    public static let warningText = "Oltre l'80% del tetto mensile"
-    public static let reachedText = "Limite mensile raggiunto: funzionano solo i comandi locali"
-    public static let unreadableTitle = "Registro della spesa illeggibile"
+    public static var warningText: String { tr("Oltre l'80% del tetto mensile", "Over 80% of your monthly limit") }
+    public static var reachedText: String {
+        tr("Limite mensile raggiunto: funzionano solo i comandi locali", "Monthly limit reached: only on-device commands work")
+    }
+    public static var unreadableTitle: String { tr("Registro della spesa illeggibile", "The spending record can’t be read") }
     /// Kit keeps the ledger here (`MonthlyLedger.defaultDirectory`); Kit's message names the exact file.
     public static let ledgerFolder = "~/Library/Application Support/OnlySky/usage/"
 
@@ -44,7 +47,7 @@ public struct SpendPresentation: Equatable, Sendable {
         }
         let spent = Self.finiteNonNegative(spend.spentUSD)
         let cap = Self.finiteNonNegative(spend.capUSD)
-        title = "Questo mese: \(Self.dollars(spent)) di \(Self.capText(cap))"
+        title = tr("Questo mese: \(Self.dollars(spent)) di \(Self.capText(cap))", "This month: \(Self.dollars(spent)) of \(Self.capText(cap))")
         fraction = cap > 0 ? min(1, spent / cap) : 1
         toolTip = nil
         if spend.capReached {
@@ -64,16 +67,16 @@ public struct SpendPresentation: Equatable, Sendable {
         ([Self.sectionTitle, title] + (detail.map { [$0] } ?? [])).joined(separator: ". ")
     }
 
-    /// "$1.234,50": two decimals, decimal comma, dots between thousands (fixed, whatever the system locale).
+    /// «$1.234,50» / “$1,234.50”: two decimals, written as the interface's language does (whatever the system's locale).
     public static func dollars(_ usd: Double) -> String {
         let cents = Int((finiteNonNegative(usd) * 100).rounded())
-        return "$\(ItalianText.grouped(cents / 100)),\(String(format: "%02d", cents % 100))"
+        return "$\(DisplayText.grouped(cents / 100))\(tr(",", "."))\(String(format: "%02d", cents % 100))"
     }
 
-    /// The cap: "$100" when whole, "$12,50" otherwise.
+    /// The cap: «$100» when whole, «$12,50» / “$12.50” otherwise.
     public static func capText(_ usd: Double) -> String {
         let cents = Int((finiteNonNegative(usd) * 100).rounded())
-        return cents % 100 == 0 ? "$\(ItalianText.grouped(cents / 100))" : dollars(usd)
+        return cents % 100 == 0 ? "$\(DisplayText.grouped(cents / 100))" : dollars(usd)
     }
 
     private static func finiteNonNegative(_ value: Double) -> Double {

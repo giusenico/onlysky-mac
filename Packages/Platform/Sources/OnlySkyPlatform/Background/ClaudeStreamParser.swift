@@ -7,6 +7,7 @@
 // names an API key. Result subtype `error_max_budget_usd`: `--max-budget-usd` was reached.
 // Unknown or malformed lines produce nothing.
 import Foundation
+import OnlySkyContract
 
 enum ClaudeStreamParser {
     static let maxProgressLength = 140
@@ -40,7 +41,8 @@ enum ClaudeStreamParser {
                 return line.isEmpty ? nil : BackgroundTaskUpdate(kind: .progress, text: line)
             case "tool_use":
                 guard let name = block["name"] as? String else { return nil }
-                return BackgroundTaskUpdate(kind: .progress, text: TaskText.oneLine("Uso lo strumento \(name)", maxLength: maxProgressLength))
+                return BackgroundTaskUpdate(kind: .progress, text: TaskText.oneLine(tr("Uso lo strumento \(name)",
+                    "Using the \(name) tool"), maxLength: maxProgressLength))
             default:
                 return nil
             }
@@ -52,16 +54,17 @@ enum ClaudeStreamParser {
         let isError = (object["is_error"] as? Bool) ?? false
         if subtype == "success" && !isError {
             let text = TaskText.multiline((object["result"] as? String) ?? "", maxLength: maxResultLength)
-            return BackgroundTaskUpdate(kind: .finished, text: text.isEmpty ? "Attività completata." : text)
+            return BackgroundTaskUpdate(kind: .finished, text: text.isEmpty ? tr("Attività completata.", "Task finished.") : text)
         }
         if subtype == "error_max_budget_usd" {
-            return BackgroundTaskUpdate(kind: .failed, text: "Claude Code si è fermato: raggiunto il limite di spesa dell'attività.")
+            return BackgroundTaskUpdate(kind: .failed, text: tr("Claude Code si è fermato: raggiunto il limite di spesa dell'attività.",
+                "Claude Code stopped: the task reached its spending limit."))
         }
         let details = (object["errors"] as? [String])?.joined(separator: "; ") ?? (object["result"] as? String) ?? ""
         let detail = TaskText.oneLine(details, maxLength: maxErrorLength)
         let text = detail.isEmpty
-            ? "Claude Code non ha completato l'attività."
-            : "Claude Code non ha completato l'attività: \(detail)"
+            ? tr("Claude Code non ha completato l'attività.", "Claude Code didn’t finish the task.")
+            : tr("Claude Code non ha completato l'attività: \(detail)", "Claude Code didn’t finish the task: \(detail)")
         return BackgroundTaskUpdate(kind: .failed, text: text)
     }
 
@@ -70,14 +73,16 @@ enum ClaudeStreamParser {
         case "init":
             guard let raw = object["apiKeySource"] as? String, raw != "none" else { return nil }
             let source = TaskText.oneLine(raw, maxLength: maxKeySourceLength)
-            let text = "Attenzione: Claude Code usa una chiave API (\(source)) invece dell'abbonamento: "
-                + "questa attività è fatturata a consumo."
+            let text = tr("Attenzione: Claude Code usa una chiave API (\(source)) invece dell'abbonamento: "
+                    + "questa attività è fatturata a consumo.",
+                "Warning: Claude Code is using an API key (\(source)) instead of your subscription: this task is billed by usage.")
             return BackgroundTaskUpdate(kind: .progress, text: text, apiKeySource: source)
         case "api_retry":
-            return BackgroundTaskUpdate(kind: .progress, text: "Claude Code ritenta la richiesta…")
+            return BackgroundTaskUpdate(kind: .progress, text: tr("Claude Code ritenta la richiesta…", "Claude Code is retrying the request…"))
         case "permission_denied":
             let tool = (object["tool_name"] as? String).map { " (\($0))" } ?? ""
-            return BackgroundTaskUpdate(kind: .progress, text: TaskText.oneLine("Uno strumento è stato bloccato dai permessi\(tool).", maxLength: maxProgressLength))
+            return BackgroundTaskUpdate(kind: .progress, text: TaskText.oneLine(tr("Uno strumento è stato bloccato dai permessi\(tool).",
+                "A tool was blocked by the permissions\(tool)."), maxLength: maxProgressLength))
         default:
             return nil
         }

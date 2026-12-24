@@ -442,9 +442,13 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
     }
 
     /// For the app's download prompt: what `prepare()` fetches the first time, its size and its source.
-    public static let modelDownloadDescription =
-        "Modello per l'ascolto continuo (Silero VAD v6.2.1): circa 1 MB da Hugging Face "
-        + "(FluidInference/silero-vad-coreml), scaricato una sola volta e poi caricato dal disco."
+    public static var modelDownloadDescription: String {
+        tr(
+            "Modello per l'ascolto continuo (Silero VAD v6.2.1): circa 1 MB da Hugging Face "
+                + "(FluidInference/silero-vad-coreml), scaricato una sola volta e poi caricato dal disco.",
+            "Model for continuous listening (Silero VAD v6.2.1): about 1 MB from Hugging Face "
+                + "(FluidInference/silero-vad-coreml), downloaded once and then loaded from disk.")
+    }
 
     // MARK: - Internals
 

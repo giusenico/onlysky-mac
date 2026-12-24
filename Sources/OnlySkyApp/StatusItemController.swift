@@ -70,19 +70,22 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     private let menu = NSMenu()
     private let stateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
     private let problemItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    static let dryRunTitle = ModeTexts.menuTitle(.dryRun)
-    static let actTitle = ModeTexts.menuTitle(.act)
-    private let dryRunItem = NSMenuItem(title: StatusItemController.dryRunTitle, action: nil, keyEquivalent: "")
-    private let actItem = NSMenuItem(title: StatusItemController.actTitle, action: nil, keyEquivalent: "")
+    private let dryRunItem = NSMenuItem()
+    private let actItem = NSMenuItem()
     private let spendSeparator = NSMenuItem.separator()
-    private let spendTitleItem = NSMenuItem(title: SpendPresentation.sectionTitle, action: nil, keyEquivalent: "")
+    private let spendTitleItem = NSMenuItem()
     private let spendItem = NSMenuItem()
     private let spendView = SpendMenuView()
-    private let continuousItem = NSMenuItem(title: StatusMenuLabels.continuousListening, action: nil, keyEquivalent: "")
-    private let onlyOwnerItem = NSMenuItem(title: OwnerVoiceTexts.onlyOwner, action: nil, keyEquivalent: "")
-    private let boardItem = NSMenuItem(title: BoardTexts.menuTitle, action: nil, keyEquivalent: "")
-    private let stopItem = NSMenuItem(title: StatusMenuLabels.stop, action: nil, keyEquivalent: "")
-    private let lastReplyItem = NSMenuItem(title: StatusMenuLabels.lastReply, action: nil, keyEquivalent: "")
+    private let continuousItem = NSMenuItem()
+    private let onlyOwnerItem = NSMenuItem()
+    private let boardItem = NSMenuItem()
+    private let stopItem = NSMenuItem()
+    private let lastReplyItem = NSMenuItem()
+    private let settingsItem = NSMenuItem()
+    private let moreItem = NSMenuItem()
+    private let permissionsItem = NSMenuItem()
+    private let journalItem = NSMenuItem()
+    private let quitItem = NSMenuItem()
     private let commandField: CommandFieldView
     private var snapshot = Snapshot()
     /// This menu session was opened by OnlySky's own input: nothing in it may act.
@@ -92,6 +95,12 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         commandField = CommandFieldView(model: CommandFieldModel(scheduler: scheduler, ownPID: UserInput.ownPID))
         super.init()
         buildMenu()
+        writeTitles()
+        render()
+    }
+
+    func languageChanged() {
+        writeTitles()
         render()
     }
 
@@ -130,24 +139,20 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(fieldItem)
         continuousItem.target = self
         continuousItem.action = #selector(toggleContinuousListening)
-        continuousItem.toolTip = StatusMenuLabels.continuousListeningHint
         menu.addItem(continuousItem)
         continuousItem.image = Self.symbol("waveform")
         onlyOwnerItem.target = self
         onlyOwnerItem.action = #selector(toggleOnlyOwner)
-        onlyOwnerItem.toolTip = OwnerVoiceTexts.onlyOwnerCaption(available: true)
         onlyOwnerItem.image = Self.symbol("person.wave.2")
         menu.addItem(onlyOwnerItem)
         boardItem.target = self
         boardItem.action = #selector(openBoard)
-        boardItem.toolTip = BoardTexts.menuHint
         boardItem.image = Self.symbol("point.3.connected.trianglepath.dotted")
         menu.addItem(boardItem)
         stopItem.image = Self.symbol("stop.circle")
         lastReplyItem.image = Self.symbol("text.bubble")
         stopItem.target = self
         stopItem.action = #selector(stop)
-        stopItem.subtitle = StatusMenuLabels.stopHint
         menu.addItem(stopItem)
         lastReplyItem.target = self
         lastReplyItem.action = #selector(openLastReply)
@@ -170,24 +175,46 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         menu.addItem(spendItem)
 
         menu.addItem(.separator())
-        menu.addItem(item(title: StatusMenuLabels.settings, action: #selector(openSettings), key: ",", symbol: "gearshape"))
-        let more = NSMenu(title: StatusMenuLabels.more)
+        add(settingsItem, to: menu, action: #selector(openSettings), key: ",", symbol: "gearshape")
+        let more = NSMenu()
         more.autoenablesItems = false
-        more.addItem(item(title: StatusMenuLabels.permissionsAndVoice, action: #selector(openOnboarding), key: "", symbol: "checkmark.shield"))
-        more.addItem(item(title: StatusMenuLabels.journal, action: #selector(openJournal), key: "", symbol: "book.closed"))
-        let moreItem = NSMenuItem(title: StatusMenuLabels.more, action: nil, keyEquivalent: "")
+        add(permissionsItem, to: more, action: #selector(openOnboarding), symbol: "checkmark.shield")
+        add(journalItem, to: more, action: #selector(openJournal), symbol: "book.closed")
         moreItem.image = Self.symbol("ellipsis.circle")
         moreItem.submenu = more
         menu.addItem(moreItem)
-        menu.addItem(item(title: StatusMenuLabels.quit, action: #selector(quit), key: "q", symbol: "power"))
+        add(quitItem, to: menu, action: #selector(quit), key: "q", symbol: "power")
         self.item.menu = menu
     }
 
-    private func item(title: String, action: Selector, key: String, symbol: String) -> NSMenuItem {
-        let menuItem = NSMenuItem(title: title, action: action, keyEquivalent: key)
-        menuItem.target = self
-        menuItem.image = Self.symbol(symbol)
-        return menuItem
+    private func add(_ item: NSMenuItem, to menu: NSMenu, action: Selector, key: String = "", symbol: String) {
+        item.target = self
+        item.action = action
+        item.keyEquivalent = key
+        item.image = Self.symbol(symbol)
+        menu.addItem(item)
+    }
+
+    /// Every fixed text of the menu, in the interface's language (`render` writes those that follow the state). A menu keeps what it is
+    /// given, so this runs again when the language changes.
+    private func writeTitles() {
+        spendTitleItem.title = SpendPresentation.sectionTitle
+        continuousItem.title = StatusMenuLabels.continuousListening
+        continuousItem.toolTip = StatusMenuLabels.continuousListeningHint
+        onlyOwnerItem.title = OwnerVoiceTexts.onlyOwner
+        onlyOwnerItem.toolTip = OwnerVoiceTexts.onlyOwnerCaption(available: true)
+        boardItem.title = BoardTexts.menuTitle
+        boardItem.toolTip = BoardTexts.menuHint
+        stopItem.title = StatusMenuLabels.stop
+        stopItem.subtitle = StatusMenuLabels.stopHint
+        lastReplyItem.title = StatusMenuLabels.lastReply
+        settingsItem.title = StatusMenuLabels.settings
+        moreItem.title = StatusMenuLabels.more
+        moreItem.submenu?.title = StatusMenuLabels.more
+        permissionsItem.title = StatusMenuLabels.permissionsAndVoice
+        journalItem.title = StatusMenuLabels.journal
+        quitItem.title = StatusMenuLabels.quit
+        commandField.languageChanged()
     }
 
     /// Decoration: the title says it all, so no description.
@@ -222,8 +249,8 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         // ✓ on the running mode; a pending one is marked "mixed" (–) and says when it starts.
         dryRunItem.state = Self.itemState(.dryRun, snapshot.mode)
         actItem.state = Self.itemState(.act, snapshot.mode)
-        dryRunItem.title = snapshot.mode.pendingTitle(for: .dryRun) ?? Self.dryRunTitle
-        actItem.title = snapshot.mode.pendingTitle(for: .act) ?? Self.actTitle
+        dryRunItem.title = snapshot.mode.pendingTitle(for: .dryRun) ?? ModeTexts.menuTitle(.dryRun)
+        actItem.title = snapshot.mode.pendingTitle(for: .act) ?? ModeTexts.menuTitle(.act)
         if let spend = snapshot.spend {
             spendView.show(spend)
         }

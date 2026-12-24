@@ -44,7 +44,7 @@ public struct OnboardingView: View, TitleBarColoring {
     /// Everything that scrolls (drawn whole in the still pictures).
     var page: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SkyBanner(title: "Benvenuto in OnlySky")
+            SkyBanner(title: OnboardingTexts.welcome)
             VStack(alignment: .leading, spacing: SkySpace.xl) {
                 Text(ModeTexts.onboardingIntro)
                     .font(SkyType.intro)
@@ -52,30 +52,30 @@ public struct OnboardingView: View, TitleBarColoring {
                     .foregroundStyle(SkyColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                section("Permessi", symbol: "lock.open.fill") {
+                section(OnboardingTexts.permissions, symbol: "lock.open.fill") {
                     VStack(alignment: .leading, spacing: SkySpace.l) {
                         ForEach(onboarding.rows) { row in
                             PermissionRowView(row: row) { action in
                                 onboarding.perform(action, for: row.kind)
                             }
                         }
-                        Text("Lo stato si aggiorna da solo. I permessi vanno concessi a OnlySky.app; il tasto per parlare si attiva appena c'è l'Accessibilità.")
+                        Text(OnboardingTexts.permissionsNote)
                             .font(SkyType.caption)
                             .foregroundStyle(SkyColor.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 
-                section("Voce", symbol: "waveform") { VoiceSection(voice: voice) }
+                section(OnboardingTexts.voice, symbol: "waveform") { VoiceSection(voice: voice) }
 
-                section("Chiave API (facoltativa)", symbol: "key.fill") {
+                section(OnboardingTexts.apiKey, symbol: "key.fill") {
                     VStack(alignment: .leading, spacing: SkySpace.s + SkySpace.hair) {
                         APIKeySection(model: apiKey)
                     }
                 }
 
                 section(ModeTexts.onboardingTryTitle, symbol: "hand.point.up.left.fill") {
-                    Text("Apri il menu di OnlySky nella barra dei menu, scrivi «scorri giù» e premi Invio: la barra in basso mostra cosa farebbe, senza toccare nulla.")
+                    Text(OnboardingTexts.tryIt)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -90,7 +90,7 @@ public struct OnboardingView: View, TitleBarColoring {
     private var footer: some View {
         HStack {
             Spacer()
-            Button("Chiudi", action: close)
+            Button(OnboardingTexts.close, action: close)
                 .keyboardShortcut(.cancelAction)
                 .controlSize(.large)
         }
@@ -200,7 +200,7 @@ struct VoiceSection: View {
         VStack(alignment: .leading, spacing: SkySpace.s + SkySpace.hair) {
             switch voice.phase {
             case .notPrepared:
-                Text("Il riconoscimento vocale gira sul Mac. Il modello va scaricato una volta sola (circa 480 MB); fino ad allora puoi scrivere dal menu di OnlySky.")
+                Text(OnboardingTexts.voiceToDownload)
                     .foregroundStyle(SkyColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 Button(VoicePreparationModel.downloadButtonTitle) {
@@ -208,17 +208,17 @@ struct VoiceSection: View {
                 }
             case .preparing:
                 ProgressView {
-                    Text("Scarico e preparo il modello vocale… (la prima volta può richiedere qualche minuto)")
+                    Text(OnboardingTexts.voicePreparing)
                 }
                 .progressViewStyle(.linear)
             case .ready:
-                Label("Voce pronta: tieni premuto il tasto per parlare, o attiva l'ascolto continuo dal menu.", systemImage: "checkmark.circle.fill")
+                Label(OnboardingTexts.voiceReady, systemImage: "checkmark.circle.fill")
                     .foregroundStyle(SkyColor.success)
-            case .failed(let message):
-                Text(message)
+            case .failed(let reason):
+                Text(VoicePreparationModel.failureText(reason))
                     .foregroundStyle(SkyColor.warning)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Riprova") {
+                Button(OnboardingTexts.retry) {
                     if UserInput.allows(.guarded, "onboarding voice retry") { voice.prepareExplicitly() }
                 }
             }

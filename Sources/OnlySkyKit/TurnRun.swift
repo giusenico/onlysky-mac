@@ -679,7 +679,7 @@ final class TurnRun: @unchecked Sendable {
         dropSettling()
         guidanceCap?.stop()
         var goesOn = false
-        if control.cancelReason == Messages.changedByOwner {
+        if Messages.says(control.cancelReason, Messages.changedByOwner) {
             // The owner went on to something else: no error and no reply, the new request speaks for itself.
             startReplyLine()
         } else if let reason = control.cancelReason, failure == nil {
@@ -689,7 +689,7 @@ final class TurnRun: @unchecked Sendable {
             let byWatchdog = progress.withLock { progress in
                 progress.limitReached && (progress.limit == "time" || progress.limit == Self.guidedLimitName)
             }
-            goesOn = reason == Messages.suspendedByUser && [Route.planner.name, Route.executor.name].contains(recorder.record.route)
+            goesOn = Messages.says(reason, Messages.suspendedByUser) && [Route.planner.name, Route.executor.name].contains(recorder.record.route)
                 && session.goesOnAfterHands(control, goal: control.resumedGoal ?? utterance, bundleID: snapshot.bundleID)
             stopBeforeFinishing(reason, saying: goesOn ? Messages.pausedForHands : nil, voiced: byWatchdog)
         }

@@ -1,4 +1,4 @@
-// `onlysky run "<frase>" [--act]`: one text turn, one Italian line per event. Dry-run («Guida») by default.
+// `onlysky run "<frase>" [--act]`: one text turn, one line per event. Dry-run («Guida») by default.
 import ApplicationServices
 import Foundation
 import OnlySkyContract
@@ -6,7 +6,7 @@ import OnlySkyCore
 import OnlySkyKit
 
 enum RunCommand {
-    static let usage = "uso: onlysky run \"<frase>\" [--act]"
+    static var usage: String { tr("uso: onlysky run \"<frase>\" [--act]", "usage: onlysky run \"<sentence>\" [--act]") }
 
     static func run(_ arguments: [String]) -> Never {
         var act = false
@@ -15,7 +15,7 @@ enum RunCommand {
             if argument == "--act" {
                 act = true
             } else if argument.hasPrefix("--") {
-                CLI.usageError("opzione sconosciuta '\(argument)'\n\(usage)")
+                CLI.usageError(tr("opzione sconosciuta '\(argument)'\n\(usage)", "unknown option '\(argument)'\n\(usage)"))
             } else {
                 words.append(argument)
             }
@@ -25,12 +25,17 @@ enum RunCommand {
 
         // Check-only (AXIsProcessTrusted never prompts): without Accessibility nothing could act anyway.
         if act, !AXIsProcessTrusted() {
-            CLI.printError("""
+            CLI.printError(tr("""
             --act richiede il permesso Accessibilità per il processo che esegue questo comando (il tuo terminale):
               Impostazioni di Sistema › Privacy e sicurezza › Accessibilità
             Per attendere l'assestamento dello schermo serve anche Registrazione schermo (stesso pannello).
             Nessuna richiesta di permesso è stata mostrata. Senza --act il comando gira in modalità Guida (non tocca nulla).
-            """)
+            """, """
+            --act needs the Accessibility permission for the process running this command (your terminal):
+              System Settings › Privacy & Security › Accessibility
+            Waiting for the screen to settle also needs Screen & System Audio Recording (same pane).
+            No permission request was shown. Without --act the command runs in Guide (it touches nothing).
+            """))
             exit(1)
         }
 
@@ -42,14 +47,18 @@ enum RunCommand {
             composition.dependencies.monthlyCapUSD = settings.monthlyCapUSD
             // Replies are printed; they are also spoken only when the owner turned that on in the app.
             composition.dependencies.spokenReplies = settings.spokenReplies
-            print("profilo di sicurezza: \(SharedSettings.describe(settings.safetyProfile))")
+            print(tr("profilo di sicurezza: \(SharedSettings.describe(settings.safetyProfile))",
+                "safety profile: \(SharedSettings.describe(settings.safetyProfile))"))
             print(mode == .act
-                ? "modalità: agisci (azioni reali; Esc due volte o mouse/tastiera fermano l'esecuzione)"
-                : "modalità: Guida (ti mostro come fare, non tocco nulla; usa --act per agire)")
+                ? tr("modalità: agisci (azioni reali; Esc due volte o mouse/tastiera fermano l'esecuzione)",
+                    "mode: Act (real actions; Esc twice, the mouse or the keyboard stop it)")
+                : tr("modalità: Guida (ti mostro come fare, non tocco nulla; usa --act per agire)",
+                    "mode: Guide (I show you how, without touching anything; use --act to act)"))
             if mode == .dryRun {
                 // The input monitor runs only with --act (no new permission for a dry run): a guided step here
                 // ends by its timeout (`SessionTiming.guidanceWaitTimeoutMs`) or Ctrl-C, never by a click.
-                print("nota: dal terminale la Guida non vede i tuoi clic: ogni passo indicato aspetta al massimo 45 secondi (Ctrl-C per fermare)")
+                print(tr("nota: dal terminale la Guida non vede i tuoi clic: ogni passo indicato aspetta al massimo 45 secondi (Ctrl-C per fermare)",
+                    "note: from the terminal, Guide can’t see your clicks: each step it shows waits at most 45 seconds (Ctrl-C to stop)"))
             }
             // From a presence check only (attributes, no secret read, no Keychain dialog): the key itself is
             // read at the first model request, so a turn that needs no model (the dry run of «scorri giù»)
@@ -58,9 +67,11 @@ enum RunCommand {
             case .present:
                 break
             case .absent:
-                print("nota: chiave API assente — funzionano solo comandi istantanei e clic per etichetta (aggiungila con `onlysky key set`)")
+                print(tr("nota: chiave API assente — funzionano solo comandi istantanei e clic per etichetta (aggiungila con `onlysky key set`)",
+                    "note: no API key — only instant commands and clicks by label work (add it with `onlysky key set`)"))
             case .unreadable(let message):
-                print("nota: chiave API non leggibile (\(message)) — funzionano solo comandi istantanei e clic per etichetta")
+                print(tr("nota: chiave API non leggibile (\(message)) — funzionano solo comandi istantanei e clic per etichetta",
+                    "note: the API key can’t be read (\(message)) — only instant commands and clicks by label work"))
             }
 
             let session = Session(deps: composition.dependencies, mode: mode, limits: settings.limits)
@@ -70,13 +81,19 @@ enum RunCommand {
                 do {
                     try session.start(preparingVoice: false)
                 } catch {
-                    CLI.printError("""
+                    CLI.printError(tr("""
                     --act non parte: non riesco ad avviare il controllo di Esc due volte e di mouse/tastiera \
                     (\(error.localizedDescription)).
                     Serve anche il permesso Monitoraggio input per il tuo terminale:
                       Impostazioni di Sistema › Privacy e sicurezza › Monitoraggio input
                     Nessuna azione è stata eseguita.
-                    """)
+                    """, """
+                    --act can’t start: I can’t watch for Esc twice, the mouse and the keyboard \
+                    (\(error.localizedDescription)).
+                    Your terminal also needs the Input Monitoring permission:
+                      System Settings › Privacy & Security › Input Monitoring
+                    Nothing was done.
+                    """))
                     return 1
                 }
             }

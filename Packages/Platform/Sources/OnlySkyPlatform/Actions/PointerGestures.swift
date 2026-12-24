@@ -75,9 +75,12 @@ enum PointerGestures {
 
 extension ActionPerformer {
     /// A release that could not be posted: the button may still be down.
-    static let buttonNotReleased = ActionOutcome.failed(
-        "rilascio del pulsante non riuscito: il pulsante potrebbe essere ancora premuto (premilo e rilascialo)"
-    )
+    static var buttonNotReleased: ActionOutcome {
+        .failed(
+            tr("rilascio del pulsante non riuscito: il pulsante potrebbe essere ancora premuto (premilo e rilascialo)",
+                "the button was not released: it may still be held down (press and release it)")
+        )
+    }
 
     /// `button` clicked `count` (1–3) times at `x`,`y`, holding `modifiers` (event flags on the clicks
     /// only). As the plain point click: refused under secure keyboard input, against an evicted table,
@@ -92,25 +95,29 @@ extension ActionPerformer {
         x: Int, y: Int, button: MouseButton, count: Int, modifiers: Set<Modifier>,
         snapshot: UISnapshot?, expectation: PointExpectation
     ) async -> ActionOutcome {
-        guard PointerGestures.clickCounts.contains(count) else { return undone("numero di clic non valido: \(count) (1–3)") }
+        guard PointerGestures.clickCounts.contains(count) else {
+            return undone(tr("numero di clic non valido: \(count) (1–3)", "invalid number of clicks: \(count) (1–3)"))
+        }
         if let refusal = gestureEntryGate(snapshot) { return refusal }
         let point = CGPoint(x: x, y: y)
-        guard isOnDisplay(point) else { return undone("punto \(x),\(y) fuori dagli schermi") }
+        guard isOnDisplay(point) else { return undone(tr("punto \(x),\(y) fuori dagli schermi", "point \(x),\(y) is off the screens")) }
         if let blocked = inputGate(snapshot) { return blocked }
         guard environment.canPostEvents() else { return Self.noPostingPermission }
         // Read before hovering: nothing slow may sit between the last check and the first button down.
         let gapMs = count > 1 ? PointerGestures.interClickMs(doubleClickInterval: await environment.doubleClickInterval()) : 0
         guard let refusal = pointCheck(at: point, expectation: expectation, snapshot: snapshot) else { return stale(Self.rowGone) }
         if let reason = refusal() { return stale("point: \(reason)") }
-        let failure = ActionOutcome.failed("clic non riuscito in \(x),\(y)")
-        if let stopped = await approach(point, interrupted: "clic interrotto", failure: failure) { return stopped }
-        guard await environment.sleep(milliseconds: Self.hoverPauseMs), !Task.isCancelled else { return .failed("clic interrotto") }
+        let failure = ActionOutcome.failed(tr("clic non riuscito in \(x),\(y)", "click failed at \(x),\(y)"))
+        if let stopped = await approach(point, interrupted: tr("clic interrotto", "click interrupted"), failure: failure) { return stopped }
+        guard await environment.sleep(milliseconds: Self.hoverPauseMs), !Task.isCancelled else {
+            return .failed(tr("clic interrotto", "click interrupted"))
+        }
         if let blocked = inputGate(snapshot) { return blocked }
         if let reason = refusal() { return stale("point: \(reason)") }
         for state in PointerGestures.clickCounts.lowerBound...count {
             if state > 1 {
                 guard await environment.sleep(milliseconds: gapMs), !Task.isCancelled else {
-                    return .failed("clic interrotto dopo \(state - 1) di \(count)")
+                    return .failed(tr("clic interrotto dopo \(state - 1) di \(count)", "click interrupted after \(state - 1) of \(count)"))
                 }
                 if let blocked = inputGate(snapshot) { return blocked }
             }
@@ -140,17 +147,22 @@ extension ActionPerformer {
         if let refusal = gestureEntryGate(snapshot) { return refusal }
         let from = CGPoint(x: fromX, y: fromY)
         let to = CGPoint(x: toX, y: toY)
-        guard isOnDisplay(from) else { return undone("punto \(fromX),\(fromY) fuori dagli schermi") }
-        guard isOnDisplay(to) else { return undone("punto \(toX),\(toY) fuori dagli schermi") }
+        guard isOnDisplay(from) else {
+            return undone(tr("punto \(fromX),\(fromY) fuori dagli schermi", "point \(fromX),\(fromY) is off the screens"))
+        }
+        guard isOnDisplay(to) else { return undone(tr("punto \(toX),\(toY) fuori dagli schermi", "point \(toX),\(toY) is off the screens")) }
         if let blocked = inputGate(snapshot) { return blocked }
         guard environment.canPostEvents() else { return Self.noPostingPermission }
         guard let startRefusal = pointCheck(at: from, expectation: start, snapshot: snapshot),
               let endRefusal = pointCheck(at: to, expectation: end, snapshot: snapshot) else { return stale(Self.rowGone) }
         func changed() -> String? { startRefusal().map { "start: \($0)" } ?? endRefusal().map { "drop: \($0)" } }
         if let reason = changed() { return stale(reason) }
-        let failure = ActionOutcome.failed("trascinamento non riuscito da \(fromX),\(fromY) a \(toX),\(toY)")
-        if let stopped = await approach(from, interrupted: "trascinamento interrotto", failure: failure) { return stopped }
-        guard await environment.sleep(milliseconds: Self.hoverPauseMs), !Task.isCancelled else { return .failed("trascinamento interrotto") }
+        let failure = ActionOutcome.failed(tr("trascinamento non riuscito da \(fromX),\(fromY) a \(toX),\(toY)",
+            "drag failed from \(fromX),\(fromY) to \(toX),\(toY)"))
+        if let stopped = await approach(from, interrupted: tr("trascinamento interrotto", "drag interrupted"), failure: failure) { return stopped }
+        guard await environment.sleep(milliseconds: Self.hoverPauseMs), !Task.isCancelled else {
+            return .failed(tr("trascinamento interrotto", "drag interrupted"))
+        }
         if let blocked = inputGate(snapshot) { return blocked }
         if let reason = changed() { return stale(reason) }
         guard await environment.postPointer(PointerEvent(kind: .down, button: .left, location: from, clickState: 1, modifiers: modifiers)) else {
@@ -158,7 +170,8 @@ extension ActionPerformer {
         }
 
         // The button is down: every way out below releases it.
-        let interrupted = ActionOutcome.failed("trascinamento interrotto: rilasciato al punto di partenza")
+        let interrupted = ActionOutcome.failed(tr("trascinamento interrotto: rilasciato al punto di partenza",
+            "drag interrupted: released where it started"))
         var leftStart = false
         var abort: ActionOutcome?
         if !(await environment.sleep(milliseconds: PointerGestures.dragPressHoldMs)) || Task.isCancelled {
@@ -201,12 +214,13 @@ extension ActionPerformer {
     func movePointer(x: Int, y: Int, snapshot: UISnapshot?) async -> ActionOutcome {
         if let refusal = gestureEntryGate(snapshot) { return refusal }
         let point = CGPoint(x: x, y: y)
-        guard isOnDisplay(point) else { return undone("punto \(x),\(y) fuori dagli schermi") }
+        guard isOnDisplay(point) else { return undone(tr("punto \(x),\(y) fuori dagli schermi", "point \(x),\(y) is off the screens")) }
         if let blocked = inputGate(snapshot) { return blocked }
         guard environment.canPostEvents() else { return Self.noPostingPermission }
         if environment.liveHit(at: point) == .refused { return stale(PointRefusal.otherApp) }
-        let failure = ActionOutcome.failed("spostamento del puntatore non riuscito in \(x),\(y)")
-        return await approach(point, interrupted: "spostamento del puntatore interrotto", failure: failure) ?? .ok
+        let failure = ActionOutcome.failed(tr("spostamento del puntatore non riuscito in \(x),\(y)", "moving the pointer to \(x),\(y) failed"))
+        return await approach(point, interrupted: tr("spostamento del puntatore interrotto",
+            "moving the pointer interrupted"), failure: failure) ?? .ok
     }
 
     // MARK: - Shared steps

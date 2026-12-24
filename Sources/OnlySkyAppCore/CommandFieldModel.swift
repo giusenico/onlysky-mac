@@ -3,11 +3,16 @@
 // the command is not lost silently.
 import Combine
 import Foundation
+import OnlySkyContract
 
 @MainActor
 public final class CommandFieldModel: ObservableObject {
-    public static let taintedTextHint = "Comando non inviato: il testo non risulta digitato da te"
-    public static let refusedKeyHint = "Comando non inviato: tasto non riconosciuto come tuo"
+    public static var taintedTextHint: String {
+        tr("Comando non inviato: il testo non risulta digitato da te", "Not sent: you don’t seem to have typed this text")
+    }
+    public static var refusedKeyHint: String {
+        tr("Comando non inviato: tasto non riconosciuto come tuo", "Not sent: that key press doesn’t seem to be yours")
+    }
     public static let hintDuration: TimeInterval = 4
 
     /// Shown under the field for `hintDuration` after a refused Return.

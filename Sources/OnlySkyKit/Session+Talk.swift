@@ -85,11 +85,18 @@ extension Session {
         }
     }
 
+    /// How the date is written for the responder: as the Mac writes it, when that is in the interface's language.
+    static func ownerLocale(system: Locale) -> Locale {
+        system.language.languageCode?.identifier == AppLanguage.current.rawValue ? system : AppLanguage.current.locale
+    }
+
     /// One reply; `written` gets the whole text so far. The recent turns' note goes with it, and `runningTask`.
     func talk(_ utterance: String, runningTask: String?, written: (String) -> Void) async -> TalkOutcome {
         guard let responder = deps.conversationResponder else { return .needsMac }
         let now = timing.now()
-        let context = ConversationReplyContext(recentTurns: memoryContext(now: now), runningTask: runningTask, now: now, preferences: preferences)
+        let context = ConversationReplyContext(
+            recentTurns: memoryContext(now: now), runningTask: runningTask, now: now, locale: Self.ownerLocale(system: .current), preferences: preferences
+        )
         var text = ""
         do {
             for try await event in responder.reply(to: utterance, context: context) {

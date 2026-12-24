@@ -49,6 +49,28 @@ struct AppleTranscriberTests {
         #expect(transcriber.isPrepared)
     }
 
+    @Test("a Mac with the language but not the country's variant uses the variant it has, from the warm-up on")
+    func anotherVariant() async throws {
+        let engine = FakeAppleSpeechEngine(nearest: Locale(identifier: "en-GB"))
+        let transcriber = AppleTranscriber(locale: Locale(identifier: "en-US"), engine: engine)
+        try await transcriber.prepare()
+        _ = try await transcriber.transcribe(samples: audio(0.5))
+        #expect(engine.calls.map(\.locale) == ["en-GB", "en-GB"])
+        #expect(transcriber.expectedLanguages == ["en"])
+    }
+
+    @Test("the locale itself if it is installed, else one of its language; never another language")
+    func nearestLocale() {
+        func nearest(_ wanted: String, _ installed: [String]) -> String? {
+            SystemAppleSpeechEngine.nearest(to: Locale(identifier: wanted), among: installed.map(Locale.init(identifier:)))?.identifier(.bcp47)
+        }
+        #expect(nearest("en_US", ["it-IT", "en-GB", "en-US"]) == "en-US")
+        #expect(nearest("en_US", ["it-IT", "en-NZ", "en-AU"]) == "en-AU")
+        #expect(nearest("it-IT", ["en-US", "it-CH"]) == "it-CH")
+        #expect(nearest("it-IT", ["en-US", "fr-FR"]) == nil)
+        #expect(nearest("en-US", []) == nil)
+    }
+
     @Test("a warm-up that fails leaves the transcriber unprepared, so the app can stay with the other engine")
     func warmUpFailure() async throws {
         let engine = FakeAppleSpeechEngine(failure: LoadFailure())
@@ -87,6 +109,22 @@ struct AppleTranscriberTests {
         #expect(!checked.scriptMismatch)
         #expect(transcriber.expectedLanguages == ["it"])
         #expect(engine.calls.map(\.samples.count) == [4_800])
+    }
+
+    @Test("how sure the recogniser was comes with the text, for finals and partials")
+    func confidence() async throws {
+        let transcriber = AppleTranscriber(engine: FakeAppleSpeechEngine(text: "Chiudi pure", confidence: 0.82))
+        try await transcriber.prepare()
+        #expect(try await transcriber.transcribeChecked(samples: audio(0.5)).confidence == 0.82)
+        #expect(try await transcriber.transcribePartialChecked(samples: audio(0.5)).confidence == 0.82)
+    }
+
+    @Test("a text is as sure as its pieces, each counting for its length")
+    func confidenceOfPieces() {
+        #expect(SystemAppleSpeechEngine.confidence(of: [("Apri", 1), ("YouTube!", 0.4)]) == 0.6)
+        #expect(SystemAppleSpeechEngine.confidence(of: [("  ", 0.1), ("ok", 0.5)]) == 0.5)
+        #expect(SystemAppleSpeechEngine.confidence(of: []) == nil)
+        #expect(SystemAppleSpeechEngine.confidence(of: [(" ", 0.9)]) == nil)
     }
 
     @Test("contextual strings are read again at every decode and never exceed the framework's 100")
@@ -169,10 +207,17 @@ final class FakeAppleSpeechEngine: AppleSpeechEngine, Sendable {
 
     private let state: Mutex<State>
     private let text: String
+    private let confidence: Double?
+    private let nearest: Locale?
     private let failure: (any Error)?
 
-    init(text: String = "apri safari", installed: Bool = true, failure: (any Error)? = nil) {
+    /// - Parameter nearest: the only locale installed, if not the one asked for.
+    init(
+        text: String = "apri safari", confidence: Double? = nil, installed: Bool = true, nearest: Locale? = nil, failure: (any Error)? = nil
+    ) {
+        self.nearest = nearest
         self.text = text
+        self.confidence = confidence
         self.failure = failure
         state = Mutex(State(installed: installed))
     }
@@ -189,9 +234,9 @@ final class FakeAppleSpeechEngine: AppleSpeechEngine, Sendable {
         }
     }
 
-    func isInstalled(_ locale: Locale) async -> Bool { state.withLock { $0.installed } }
+    func installedLocale(for locale: Locale) async -> Locale? { state.withLock { $0.installed ? nearest ?? locale : nil } }
 
-    func recognize(_ samples: [Float], locale: Locale, contextualStrings: [String]) async throws -> String {
+    func recognize(_ samples: [Float], locale: Locale, contextualStrings: [String]) async throws -> RecognizedSpeech {
         let gate = state.withLock { state -> Gate? in
             state.calls.append(
                 Call(samples: samples, locale: locale.identifier(.bcp47), contextualStrings: contextualStrings))
@@ -205,6 +250,6 @@ final class FakeAppleSpeechEngine: AppleSpeechEngine, Sendable {
             try Task.checkCancellation()
         }
         if let failure { throw failure }
-        return text
+        return RecognizedSpeech(text: text, confidence: confidence)
     }
 }

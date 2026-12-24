@@ -1,4 +1,4 @@
-// OnlySkyKit — the Italian sentences of the planner and background paths. Text from the model or from
+// OnlySkyKit — the sentences of the planner and background paths. Text from the model or from
 // Claude Code passes through `scrub` (no key-shaped text, no control characters, bounded length).
 import Foundation
 import OnlySkyContract
@@ -7,102 +7,142 @@ extension Messages {
     // MARK: - Planner
 
     /// Said when a guided run («Guida», dry-run) starts: OnlySky looks and shows, the owner does each step.
-    static let guidanceStarting = "Guida: guardo lo schermo e ti mostro come fare, non tocco nulla."
+    static var guidanceStarting: String {
+        tr("Guida: guardo lo schermo e ti mostro come fare, non tocco nulla.",
+           "Guide: I’ll look at the screen and show you how, without touching anything.")
+    }
 
     /// A guided run stopped by itself (the owner did not do the step it showed): the reply, resumable.
     static func guidanceEndedEarly(_ reason: String) -> String {
-        "Guida: \(reason) Di' «continua» per riprendere."
+        tr("Guida: \(reason) Di' «continua» per riprendere.", "Guide: \(reason) Say “continue” to go on.")
     }
 
     /// A single Esc while OnlySky waited for the owner's step: the guided run ends, resumable.
-    static let guidanceEndedByEscape = guidanceEndedEarly("hai premuto Esc, mi fermo.")
+    static var guidanceEndedByEscape: String { guidanceEndedEarly(tr("hai premuto Esc, mi fermo.", "you pressed Esc, so I’m stopping.")) }
 
     /// A whole guided run reached its hard cap (`SessionTiming.guidanceRunMaxMs`): the reply, resumable.
     static func guidanceRunCap(seconds: Int) -> String {
-        let span = seconds >= 60 && seconds % 60 == 0 ? "\(seconds / 60) minuti" : "\(seconds) secondi"
-        return "Guida: dopo \(span) mi fermo qui. Di' «continua» per riprendere."
+        let time = span(seconds)
+        return tr("Guida: dopo \(time) mi fermo qui. Di' «continua» per riprendere.", "Guide: that’s \(time), so I’m stopping here. Say “continue” to go on.")
+    }
+
+    private static func span(_ seconds: Int) -> String {
+        let (whole, minutes) = (seconds >= 60 && seconds % 60 == 0, seconds / 60)
+        return whole ? tr("\(minutes) minuti", minutes == 1 ? "1 minute" : "\(minutes) minutes") : tr("\(seconds) secondi", "\(seconds) seconds")
     }
 
     /// The same three while teaching in act mode, where there is no guide to name.
-    static func teachingEndedEarly(_ reason: String) -> String { "\(reason) Di' «continua» per riprendere." }
-    static let teachingEndedByEscape = teachingEndedEarly("Hai premuto Esc: mi fermo.")
-    static func teachingCap(seconds: Int) -> String { guidanceRunCap(seconds: seconds).replacingOccurrences(of: "Guida: dopo", with: "Dopo") }
+    static func teachingEndedEarly(_ reason: String) -> String {
+        tr("\(reason) Di' «continua» per riprendere.", "\(reason) Say “continue” to go on.")
+    }
+    static var teachingEndedByEscape: String { teachingEndedEarly(tr("Hai premuto Esc: mi fermo.", "You pressed Esc: I’m stopping.")) }
+    static func teachingCap(seconds: Int) -> String {
+        let time = span(seconds)
+        return tr("Dopo \(time) mi fermo qui. Di' «continua» per riprendere.", "That’s \(time), so I’m stopping here. Say “continue” to go on.")
+    }
 
     /// Secure keyboard input came on during a planner run: nothing more is captured.
-    static let secureInputStop =
-        "Mi fermo: stai scrivendo in un campo protetto (password o Terminale protetto) e lì non guardo lo schermo."
+    static var secureInputStop: String {
+        tr("Mi fermo: stai scrivendo in un campo protetto (password o Terminale protetto) e lì non guardo lo schermo.",
+           "I’m stopping: you’re typing in a protected field (a password or a protected Terminal), and I don’t look at the screen there.")
+    }
 
     /// The written reply that ends a planner run (a guide or act mode) when secure input comes on: resumable.
     static func secureInputMidRun(guided: Bool) -> String {
-        guided ? guidanceEndedEarly(secureInputStop) : "\(secureInputStop) Di' «continua» per riprendere."
+        guided ? guidanceEndedEarly(secureInputStop) : teachingEndedEarly(secureInputStop)
     }
 
     /// A coordinate click on no known element: the gate cannot label it, so the user decides.
-    static let unknownElementAtPoint = "elemento sconosciuto alle coordinate"
+    static var unknownElementAtPoint: String { tr("elemento sconosciuto alle coordinate", "unknown element at those coordinates") }
 
     /// The planner's closing sentence (an answer: up to `maxReplyLength` characters), or a plain confirmation.
     static func plannerDone(_ summary: String?) -> String {
         let text = summary.map { scrub($0, maxLength: maxReplyLength) }?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return text.isEmpty ? "Fatto." : text
+        return text.isEmpty ? tr("Fatto.", "Done.") : text
     }
 
     static func screenCaptureFailed(_ error: Error) -> String {
-        "Non riesco a catturare lo schermo per il planner: serve il permesso Registrazione schermo per OnlySky "
-            + "(Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo). Dettaglio: \(describe(error))"
+        tr("Non riesco a catturare lo schermo per il planner: serve il permesso Registrazione schermo per OnlySky "
+                + "(Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo). Dettaglio: \(describe(error))",
+            "I can’t capture the screen for the planner: OnlySky needs the Screen Recording permission (System Settings › Privacy & Security › "
+                + "Screen & System Audio Recording). Details: \(describe(error))")
     }
 
     static func screenBeforeClickFailed(_ error: Error) -> String {
-        "Non riesco a rileggere lo schermo prima del clic (\(describe(error))): mi fermo."
+        tr("Non riesco a rileggere lo schermo prima del clic (\(describe(error))): mi fermo.",
+            "I can’t read the screen again before clicking (\(describe(error))): I’m stopping.")
     }
 
     static func screenBeforeCaptureFailed(_ error: Error) -> String {
-        "Non riesco a leggere quale app è in primo piano prima dello screenshot (\(describe(error))): "
-            + "non catturo lo schermo e mi fermo."
+        tr("Non riesco a leggere quale app è in primo piano prima dello screenshot (\(describe(error))): "
+                + "non catturo lo schermo e mi fermo.",
+            "I can’t tell which app is in front before the screenshot (\(describe(error))): I won’t capture the screen, and I’m stopping.")
     }
 
     /// The frontmost app is excluded: nothing is captured.
     static func captureExcludedApp(_ appName: String) -> String {
         let name = appName.isEmpty ? "" : " (\(scrub(appName)))"
-        return "app esclusa: nessuna cattura dello schermo\(name). Mi fermo."
+        return tr("app esclusa: nessuna cattura dello schermo\(name). Mi fermo.", "excluded app: the screen wasn’t captured\(name). I’m stopping.")
     }
 
     /// Shown beside the task, once per wait, while OnlySky's own window is in front of it.
-    static let behindOwnWindow = "Aspetto: c'è una finestra di OnlySky davanti. Chiudila e vado avanti."
+    static var behindOwnWindow: String {
+        tr("Aspetto: c'è una finestra di OnlySky davanti. Chiudila e vado avanti.",
+           "Waiting: an OnlySky window is in the way. Close it and I’ll go on.")
+    }
     /// It is still there at the end of the wait.
-    static let ownWindowStillInFront = "C'è ancora una finestra di OnlySky davanti: mi fermo. Chiudila e ripeti la richiesta."
+    static var ownWindowStillInFront: String {
+        tr("C'è ancora una finestra di OnlySky davanti: mi fermo. Chiudila e ripeti la richiesta.",
+           "An OnlySky window is still in the way: I’m stopping. Close it and ask me again.")
+    }
 
-    static let windowOffMainDisplay = "La finestra in primo piano non è sullo schermo principale e il planner vede "
-        + "solo quello: spostala sullo schermo principale e riprova."
+    static var windowOffMainDisplay: String {
+        tr("La finestra in primo piano non è sullo schermo principale e il planner vede "
+               + "solo quello: spostala sullo schermo principale e riprova.",
+           "The window in front isn’t on the main display, and the planner only sees that one: move it to the main display and try again.")
+    }
 
     /// Shown beside the task, once per app, while its elements cannot be read yet (it is starting).
     static func waitingForApp(_ appName: String) -> String {
         let name = scrub(clip(appName, 80))
-        return "Un attimo: aspetto che \(name.isEmpty ? "l'app in primo piano" : "«\(name)»") sia pronta."
+        return tr("Un attimo: aspetto che \(name.isEmpty ? "l'app in primo piano" : "«\(name)»") sia pronta.",
+            "One moment: I’m waiting for \(name.isEmpty ? "the app in front" : "“\(name)”") to be ready.")
     }
 
     /// No element in the table and no window known in front: the display and exclusion checks have nothing to go on.
-    static let emptyTableForPlanner = "Non leggo nessun elemento nella finestra in primo piano, quindi non posso "
-        + "verificare cosa c'è sullo schermo: non passo al planner. Porta in primo piano la finestra dell'app e riprova."
+    static var emptyTableForPlanner: String {
+        tr("Non leggo nessun elemento nella finestra in primo piano, quindi non posso "
+               + "verificare cosa c'è sullo schermo: non passo al planner. Porta in primo piano la finestra dell'app e riprova.",
+           "I can’t read any element in the front window, so I can’t check what’s on the screen: I’m not handing over to the planner. Bring the "
+               + "app’s window to the front and try again.")
+    }
 
     /// Said once, in act mode, before the planner's first screenshot.
-    static let plannerStarting = "Guardo lo schermo."
+    static var plannerStarting: String { tr("Guardo lo schermo.", "I’m looking at the screen.") }
 
     /// The screen changed between the planner's screenshot and its first action (another app in front, or a
     /// different focused element): the model is told to look again.
-    static let screenChangedSinceScreenshot = "Lo schermo è cambiato dallo screenshot (un'altra app o un altro "
-        + "elemento attivo): non eseguo e faccio riguardare lo schermo."
+    static var screenChangedSinceScreenshot: String {
+        tr("Lo schermo è cambiato dallo screenshot (un'altra app o un altro "
+               + "elemento attivo): non eseguo e faccio riguardare lo schermo.",
+           "The screen changed since the screenshot (another app or another active element): I’m not acting, and the screen will be looked at "
+               + "again.")
+    }
 
-    static let screenChangedTwice = "Lo schermo è cambiato di nuovo tra lo screenshot e l'azione: mi fermo per "
-        + "sicurezza. Riprova quando la finestra è ferma."
+    static var screenChangedTwice: String {
+        tr("Lo schermo è cambiato di nuovo tra lo screenshot e l'azione: mi fermo per "
+               + "sicurezza. Riprova quando la finestra è ferma.",
+           "The screen changed again between the screenshot and the action: I’m stopping to be safe. Try again when the window is still.")
+    }
 
     /// The planner's `open_app` went through but the app is still not in front after the wait. Told to the planner as the action's failure; the turn goes on.
     static func openedAppNotFrontmost(_ app: String) -> String {
-        "«\(scrub(clip(app, 80)))» non è venuta in primo piano"
+        tr("«\(scrub(clip(app, 80)))» non è venuta in primo piano", "“\(scrub(clip(app, 80)))” didn’t come to the front")
     }
 
     /// The session's note on a turn that ended on a refusal (the gate, or the owner at the confirmation): the
     /// reason is left out, as the gate's reasons can quote what was being typed.
-    static let memoryRefused = "azione rifiutata"
+    static var memoryRefused: String { tr("azione rifiutata", "action refused") }
 
     /// A coordinate click on a point the element table cannot pin down (no element, or a container): what is
     /// known, for the user to decide. Depends only on the element hit, never on how full the table is, so the
@@ -110,51 +150,68 @@ extension Messages {
     static func unidentifiedPoint(in element: UIElement?) -> String {
         guard let element else { return unknownElementAtPoint }
         let label = scrub(clip(element.label, 60))
-        let named = label.isEmpty ? "un elemento senza nome" : "\"\(label)\""
-        return "clic in un punto dentro \(named) (\(ClickTarget.roleName(element.role))) — elemento non identificato"
+        let named = label.isEmpty ? tr("un elemento senza nome", "an unnamed element") : "\"\(label)\""
+        return tr("clic in un punto dentro \(named) (\(ClickTarget.roleName(element.role))) — elemento non identificato",
+            "click at a point inside \(named) (\(ClickTarget.roleName(element.role))) — element not identified")
     }
 
     // MARK: - Key
 
     /// The key is in the Keychain but reading it failed (access refused, Keychain locked…).
-    static let keyUnreadable = "la chiave c'è ma non è leggibile dal Portachiavi: sblocca il Portachiavi o "
-        + "consenti l'accesso a OnlySky quando macOS lo chiede, poi riprova. I comandi istantanei funzionano anche così."
+    static var keyUnreadable: String {
+        tr("la chiave c'è ma non è leggibile dal Portachiavi: sblocca il Portachiavi o "
+               + "consenti l'accesso a OnlySky quando macOS lo chiede, poi riprova. I comandi istantanei funzionano anche così.",
+           "the key is there but can’t be read from the Keychain: unlock the Keychain or allow OnlySky access when macOS asks, then try again. "
+               + "Instant commands work anyway.")
+    }
 
     // MARK: - Background
 
     static func backgroundDryRun(_ task: String) -> String {
-        "Guida: avvierei un compito in background: \(scrub(clip(task, 120)))"
+        tr("Guida: avvierei un compito in background: \(scrub(clip(task, 120)))", "Guide: I would start a background task: \(scrub(clip(task, 120)))")
     }
 
     static func backgroundStarted(_ task: String) -> String {
-        "Avvio in background: \(scrub(clip(task, 120)))"
+        tr("Avvio in background: \(scrub(clip(task, 120)))", "Starting in the background: \(scrub(clip(task, 120)))")
     }
 
-    static let backgroundBusy = "Un compito in background è già in corso: aspetta che finisca, oppure fermalo con Esc due volte."
+    static var backgroundBusy: String {
+        tr("Un compito in background è già in corso: aspetta che finisca, oppure fermalo con Esc due volte.",
+           "A background task is already running: wait for it to finish, or stop it by pressing Esc twice.")
+    }
 
     /// Claude Code's result: its first ~200 characters, on one line.
     static func backgroundFinished(_ result: String) -> String {
-        "Compito in background completato: \(scrub(result))"
+        tr("Compito in background completato: \(scrub(result))", "Background task finished: \(scrub(result))")
     }
 
     static func backgroundFailed(_ message: String) -> String {
-        "Compito in background non riuscito: \(scrub(message))"
+        tr("Compito in background non riuscito: \(scrub(message))", "Background task failed: \(scrub(message))")
     }
 
-    static let backgroundCancelled = "Compito in background annullato."
+    static var backgroundCancelled: String { tr("Compito in background annullato.", "Background task canceled.") }
     /// «ferma» stopped the running turn while a background task runs: the task is not stopped by that.
-    static let backgroundContinues = "Il compito in background continua. Di' \"ferma\" di nuovo o premi due volte Esc per fermarlo."
-    static let backgroundEndedEarly = "Il compito in background si è chiuso prima di partire."
+    static var backgroundContinues: String {
+        tr("Il compito in background continua. Di' \"ferma\" di nuovo o premi due volte Esc per fermarlo.",
+           "The background task is still running. Say “stop” again or press Esc twice to stop it.")
+    }
+    static var backgroundEndedEarly: String {
+        tr("Il compito in background si è chiuso prima di partire.",
+           "The background task closed before it started.")
+    }
 
     // MARK: - Planner endings and confirmations
 
     /// The planner ended its turn with no text and no tool call: the request is probably not done.
     static func plannerEndedWithoutReply(performed: Int) -> String {
-        let resume = " Di' «continua» per riprendere."
+        let resume = tr(" Di' «continua» per riprendere.", " Say “continue” to go on.")
         switch performed {
-        case ...0: return "Mi sono fermato senza eseguire azioni e senza completare la richiesta." + resume
-        case 1: return "Mi sono fermato dopo 1 azione senza completare la richiesta." + resume
-        default: return "Mi sono fermato dopo \(performed) azioni senza completare la richiesta." + resume
+        case ...0: return tr("Mi sono fermato senza eseguire azioni e senza completare la richiesta.",
+            "I stopped without doing anything and without completing the request.") + resume
+        case 1: return tr("Mi sono fermato dopo 1 azione senza completare la richiesta.",
+            "I stopped after 1 action without completing the request.") + resume
+        default: return tr("Mi sono fermato dopo \(performed) azioni senza completare la richiesta.",
+            "I stopped after \(performed) actions without completing the request.") + resume
         }
     }
 
@@ -169,25 +226,26 @@ extension Messages {
     static func plannerEndedEarly(_ what: String, performed: Int, resumable: Bool) -> String {
         let count: String
         switch performed {
-        case ...0: count = "Nessuna azione eseguita."
-        case 1: count = "1 azione eseguita."
-        default: count = "\(performed) azioni eseguite."
+        case ...0: count = tr("Nessuna azione eseguita.", "Nothing was done.")
+        case 1: count = tr("1 azione eseguita.", "1 action done.")
+        default: count = tr("\(performed) azioni eseguite.", "\(performed) actions done.")
         }
         let head = what.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (head.isEmpty ? "" : head + " ") + count + (resumable ? " Di' «continua» per riprendere." : "")
+        return (head.isEmpty ? "" : head + " ") + count + (resumable ? tr(" Di' «continua» per riprendere.", " Say “continue” to go on.") : "")
     }
 
     /// What the session's note says about a planner run that ended with no reply.
-    static let memoryNoReply = "fermato senza completare la richiesta"
+    static var memoryNoReply: String { tr("fermato senza completare la richiesta", "stopped without completing the request") }
 
     /// The planner's `request_confirmation` in dry-run: what would have been asked.
     static func dryRunPlannerConfirmation(_ summary: String) -> String {
-        "Guida: chiederei conferma prima di procedere — \(summary)"
+        tr("Guida: chiederei conferma prima di procedere — \(summary)", "Guide: I would ask for your approval before going on — \(summary)")
     }
 
     /// The owner did not approve the planner's `request_confirmation` (Esc, or no answer in time).
     static func plannerNotConfirmed(timedOut: Bool) -> String {
-        timedOut ? "Nessuna risposta alla conferma: non procedo." : "Non confermato: non procedo."
+        timedOut ? tr("Nessuna risposta alla conferma: non procedo.", "You didn’t answer the approval: I’m not going ahead.")
+            : tr("Non confermato: non procedo.", "Not approved: I’m not going ahead.")
     }
 }
 
@@ -195,12 +253,12 @@ extension Messages {
 /// (never confirmed otherwise: `say` needs no confirmation) and `reason` is `heading`. The app shows it as
 /// "«heading»" with the summary as plain text below, instead of an action description.
 public enum PlannerConfirmationText {
-    public static let heading = "OnlySky chiede conferma prima di procedere"
+    public static var heading: String { tr("OnlySky chiede conferma prima di procedere", "OnlySky needs your approval before going on") }
 
     /// The model's summary (already one line, at most 200 characters) when `request` is the planner's own
     /// confirmation; nil for an action's confirmation.
     public static func summary(in request: ConfirmationRequest) -> String? {
-        guard request.reason == heading, case .say(let summary) = request.action else { return nil }
+        guard Messages.says(request.reason, heading), case .say(let summary) = request.action else { return nil }
         return summary
     }
 

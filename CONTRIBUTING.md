@@ -41,16 +41,14 @@ All off by default. Turn one on only on a Mac you are happy to test on.
 - **Never put real data in tests, comments or issues**: no names, addresses, chats, screenshots or journals of real people. Use `example.com` and invented names.
 - **No new dependencies** without an issue first.
 - Comments say *why*, in plain English. Match the style around you; there is no formatter.
-- Interface texts are Italian for now. If you do not write Italian, put the English text in the pull request and say so.
+- **Two languages, side by side.** A text a person reads is written once in each: `tr("Ferma", "Stop")`. If you do not write Italian, repeat the English in its place and say so
+  in the pull request. What people *say* is understood in both languages at once: a new phrase needs its twin, and a test that the two do not collide.
 
 ## Good places to start
 
-1. **Make the speech language a setting.** `AppleTranscriber` is fixed to `it-IT` and `ParakeetTranscriber` to Italian and English. This is what most stands between
-   OnlySky and people who do not speak Italian.
-2. **An English interface.** The texts are plain Swift strings, mostly gathered in `Messages.swift`, `EscalationMessages.swift`, `PlannerMessages.swift` and the
-   `*Texts.swift` files. The first step is to move them into a String Catalog without changing any of them.
-3. **More apps in the tables**: names, browsers, chat and mail apps, password managers (`GrammarTables.swift`, `SafetyPolicy` in `SafetyGate.swift`).
-4. **Grammar in English.** The Italian tables are much richer.
+1. **More apps in the tables**: names, browsers, chat and mail apps, password managers (`GrammarTables.swift`, `SafetyPolicy` in `SafetyGate.swift`).
+2. **More ways to say things**, in English and in Italian (`Grammar/`, `OpenMic/` in Core). Bring sentences that were *not* understood, and sentences that should not have been.
+3. **A third language.** `AppLanguage` in `Packages/Contract` is where it starts: the texts, the command tables, then the voice.
 
 ## Pull requests
 

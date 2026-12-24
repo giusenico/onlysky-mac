@@ -22,11 +22,10 @@ FluidAudio itself contains or downloads the following (its `ThirdPartyLicenses/`
 | VBx clustering | Apache-2.0 | Yes, compiled in |
 | Kokoro code and conversion work (`mattmireles/kokoro-coreml`) | Apache-2.0, with a NOTICE to keep | Code only; OnlySky does not download the Kokoro model |
 | Japanese, Spanish and French pronunciation data | Apache-2.0, BSD 3-Clause (UniDic), MIT | Code only |
-| **LuxTTS English pronunciation data** (`FluidAudio_LuxTtsG2pResources.bundle`) | **Generated from eSpeak NG (GPL-3.0-or-later) and FrequencyWords (CC-BY-SA-4.0)** | **Yes: `make-app.sh` copies the file into the app, although OnlySky never uses it** |
+| **LuxTTS English pronunciation data** (`FluidAudio_LuxTtsG2pResources.bundle`) | **Generated from eSpeak NG (GPL-3.0-or-later) and FrequencyWords (CC-BY-SA-4.0)** | **No: OnlySky does not use that voice, and `make-app.sh` leaves the file out** |
 
-> **Before you give a built app to anybody else, look at the last row.** Publishing this *source* is not affected: the data is not in it. A built `OnlySky.app` contains the
-> two data files, so passing it on means dealing with GPL-3.0 and CC-BY-SA-4.0 terms. FluidAudio's own notice says that apps that do not use LuxTTS can leave both
-> files out. Whoever publishes ready-made builds should leave that bundle out, and check that the app still starts.
+A built `OnlySky.app` carries the texts of these licences in `Contents/Resources/Licenses/`. `scripts/package.sh` stops if the LuxTTS data is inside, and GitHub's Mac
+opens every packaged app once to see that it starts without it.
 
 ## Models, downloaded by you from inside the app
 
@@ -55,5 +54,4 @@ OnlySky's source is under the [MIT licence](LICENSE). Checked one by one, every 
 - the source of this repository contains no code by others: FluidAudio is fetched by Swift Package Manager when you build;
 - Apache-2.0, BSD and MIT libraries may be used in an MIT program. They keep their own licences, and ask for their texts and notices in what you distribute;
 - the models are downloaded by each user and are not redistributed here. Parakeet's CC-BY-4.0 asks for the attribution given above.
-
-The one obstacle concerns ready-made builds, not this source: the LuxTTS data (GPL-3.0-or-later and CC-BY-SA-4.0) described above.
+- the ready-made app contains the libraries marked "Yes" above, with their licence texts, and neither the LuxTTS data nor any model.

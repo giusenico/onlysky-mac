@@ -23,6 +23,8 @@ public enum BarPhrases {
     /// What `utterance` asks of the bar, in order; empty when it is about anything else.
     public static func commands(_ utterance: String) -> [BarCommand] {
         let all = TextNormalizer.words(utterance)
+        if let english = EnglishBar.commands(all) { return english }
+        guard !EnglishOwnWords.isOfTheSpeaker(all) else { return [] }
         let words = BoardPhrases.withoutCourtesy(all)
         guard !words.isEmpty, words.count <= maxWords else { return [] }
         let text = " " + words.joined(separator: " ") + " "
@@ -108,8 +110,8 @@ public enum BarPhrases {
         "mettiti", "metterti", "posizionati", "posizionarti", "piazzati", "piazzarti", "sistemati", "sistemarti", "ingranditi", "ingrandisciti",
         "ingrandirti", "rimpicciolisciti", "rimpicciolirti", "fatti", "farti", "diventa", "yourself",
     ])
-    private static let manyReplies: Set<String> = ["risposte", "replies", "answers"]
-    private static let replies: Set<String> = manyReplies.union(["risposta", "reply"])
+    private static let manyReplies: Set<String> = ["risposte", "replies", "answers", "responses"]
+    private static let replies: Set<String> = manyReplies.union(["risposta", "reply", "answer", "response"])
     /// Its own only when it is said to be: any app has a bar.
     private static let owned: Set<String> = ["barra", "grandezza", "riquadro", "finestrella", "finestra", "scritta", "scritte", "testo", "testi", "bar", "text", "messaggi"]
     private static let its: Set<String> = ["tua", "tue", "tuo", "tuoi", "your"]

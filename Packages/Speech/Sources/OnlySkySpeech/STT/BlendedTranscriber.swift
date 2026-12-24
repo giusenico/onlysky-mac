@@ -2,33 +2,40 @@ import Foundation
 import OnlySkyContract
 import Synchronization
 
-/// Parakeet and Apple's recogniser on the same audio at the same time, and one text out of the two.
+/// Parakeet and Apple's recognisers on the same audio at the same time, and one text out of all.
 ///
-/// Apple is better on Italian, Parakeet on some app names and on the question mark, so
-/// `choose` keeps Apple's text unless it is empty or only Parakeet's holds a known app name.
+/// `listen(for:)` says which languages may be spoken: Italian until it is called. With one, Apple's recogniser is that
+/// language's; with both there are two of them, and each sentence is taken in the language it was spoken in, so the owner
+/// can change from one to the next. What is kept of what was heard: `Hearing`.
 ///
 /// Parakeet is the engine this can never do without: `isPrepared` and the failure of `prepare()` are its own.
-/// Without Apple's (locale not installed, still loading, failed) every call is Parakeet's alone, as if this
-/// class were not there. It downloads nothing that `ParakeetTranscriber.prepare()` does not download by itself.
+/// A recogniser of Apple's that is not there (locale not installed, still loading, failed) is left out; with none,
+/// every call is Parakeet's alone, as if this class were not there. It downloads nothing that
+/// `ParakeetTranscriber.prepare()` does not download by itself.
 ///
-/// Deadlines: the engine that answers first waits a little for the other (`parakeetGrace`, `appleGrace`), then
-/// goes alone. A decode left behind is cancelled; until it is back its engine is not waited for at all, so an
-/// engine that hangs costs one deadline and not one per sentence. An engine that throws is no answer: the other
-/// one gets the time it needs.
+/// Deadlines: from the first answer on, the engines still missing have a little more time (`parakeetGrace`,
+/// `appleGrace`), then the others go alone. A decode left behind is cancelled; until it is back its engine is not
+/// waited for at all, so an engine that hangs costs one deadline and not one per sentence. An engine that throws is no
+/// answer: the other ones get the time they need.
 ///
-/// Lanes are the engines' own: a final goes before the partials in both.
+/// Lanes are the engines' own: a final goes before the partials in each.
 public final class BlendedTranscriber: SpeechTranscribing, SpeechPreparing, SpeechRestarting, ScriptCheckedTranscribing {
     typealias Engine = PartialTranscribing & SpeechPreparing & SpeechRestarting
     typealias Sleeper = @Sendable (Duration) async throws -> Void
 
-    /// How much longer Parakeet may take once Apple has answered.
+    /// How much longer Parakeet may take once one of Apple's has answered.
     static let parakeetGrace = Duration.milliseconds(60)
-    /// How much longer Apple may take once Parakeet, the faster of the two, has answered.
+    /// How much longer Apple's may take once another engine has answered; Parakeet is the fastest.
     static let appleGrace = Duration.milliseconds(150)
     /// Shorter names are too easily a piece of something else.
     static let minimumNameLetters = 4
 
-    private enum Side { case parakeet, apple }
+    private enum Side: Hashable {
+        case parakeet
+        case apple(AppLanguage)
+
+        var grace: Duration { self == .parakeet ? BlendedTranscriber.parakeetGrace : BlendedTranscriber.appleGrace }
+    }
 
     /// One engine's decodes that were cancelled before they answered and are still not back.
     private struct LeftBehind {
@@ -40,27 +47,40 @@ public final class BlendedTranscriber: SpeechTranscribing, SpeechPreparing, Spee
 
     private enum Event: Sendable {
         case answer(Side, Result<CheckedTranscript, any Error>)
-        case deadline
+        case deadline(Side)
+    }
+
+    private struct Listening {
+        /// The likeliest first; never empty, none twice.
+        var languages: [AppLanguage] = [.italian]
+        /// `prepare()` was called: a language chosen from now on is prepared at once.
+        var isPreparing = false
+        /// The language the partials of the sentence that begins with `opening` were last shown in.
+        var shown: (opening: [Float], language: AppLanguage)?
     }
 
     private let parakeet: any Engine
-    private let apple: any Engine
-    private let knownNames: @Sendable () -> [String]
+    private let apple: [AppLanguage: any Engine]
+    private let knownNames: @Sendable (AppLanguage) -> [String]
     private let sleep: Sleeper
+    private let listening = Mutex(Listening())
     private let leftBehind = Mutex<[Side: LeftBehind]>([:])
 
-    /// - Parameter knownNames: the app names worth taking from Parakeet. Read at every decode, partials
-    ///   included, so it must answer from memory.
+    /// - Parameters:
+    ///   - apple: Apple's recogniser for each language that may be asked for. Building one loads nothing.
+    ///   - knownNames: the app names worth taking from the engine that wrote them, for a sentence in that language. Read
+    ///     at every decode, partials included, so it must answer from memory.
     public convenience init(
-        parakeet: ParakeetTranscriber, apple: AppleTranscriber, knownNames: @escaping @Sendable () -> [String]
+        parakeet: ParakeetTranscriber, apple: [AppLanguage: AppleTranscriber],
+        knownNames: @escaping @Sendable (AppLanguage) -> [String]
     ) {
-        self.init(parakeet: parakeet, apple: apple, knownNames: knownNames) { duration in
+        self.init(parakeet: parakeet, apple: apple.mapValues { $0 as any Engine }, knownNames: knownNames) { duration in
             try await Task.sleep(for: duration, tolerance: .milliseconds(2))
         }
     }
 
     init(
-        parakeet: any Engine, apple: any Engine, knownNames: @escaping @Sendable () -> [String],
+        parakeet: any Engine, apple: [AppLanguage: any Engine], knownNames: @escaping @Sendable (AppLanguage) -> [String],
         sleep: @escaping Sleeper
     ) {
         self.parakeet = parakeet
@@ -69,28 +89,56 @@ public final class BlendedTranscriber: SpeechTranscribing, SpeechPreparing, Spee
         self.sleep = sleep
     }
 
+    /// Parakeet's, whatever `listen(for:)` says: Italian and English share one script, which is all its decoder's hint
+    /// and `ScriptGuard` look at.
     public var expectedLanguages: [String] { parakeet.expectedLanguages }
 
-    /// `true` once Parakeet is ready, whether or not Apple's is.
+    /// The languages to listen for from the next sentence on, the likeliest first (`SpokenLanguages.resolved`). Safe to
+    /// call at any time: a sentence under way ends as it began. After `prepare()`, the recogniser of a language not
+    /// heard so far is prepared in the background and joins when it is ready. Never downloads. An empty list changes
+    /// nothing.
+    public func listen(for languages: [AppLanguage]) {
+        var chosen: [AppLanguage] = []
+        for language in languages where !chosen.contains(language) { chosen.append(language) }
+        guard !chosen.isEmpty else { return }
+        let isPreparing = listening.withLock { listening in
+            listening.languages = chosen
+            return listening.isPreparing
+        }
+        if isPreparing { prepareApple(chosen) }
+    }
+
+    /// `true` once Parakeet is ready, whether or not Apple's are.
     public var isPrepared: Bool { parakeet.isPrepared }
 
-    /// Prepares Parakeet, and throws what it throws. Apple's recogniser is prepared beside it and not waited
-    /// for: it joins when it is ready, and if it fails that is only logged.
+    /// Prepares Parakeet, and throws what it throws. Apple's recognisers for the languages in force are prepared beside
+    /// it and not waited for: each joins when it is ready, and if it fails that is only logged.
     public func prepare() async throws {
-        Task { [apple] in
-            do {
-                try await apple.prepare()
-            } catch {
-                speechLog.error(
-                    "Apple's recogniser is not available (\(String(reflecting: type(of: error)), privacy: .public)): Parakeet works alone")
-            }
+        let languages = listening.withLock { listening in
+            listening.isPreparing = true
+            return listening.languages
         }
+        prepareApple(languages)
         try await parakeet.prepare()
     }
 
-    /// Restarts both, and throws what Parakeet's throws. The decodes left behind come back with it.
+    private func prepareApple(_ languages: [AppLanguage]) {
+        for language in languages {
+            guard let engine = apple[language], !engine.isPrepared else { continue }
+            Task {
+                do {
+                    try await engine.prepare()
+                } catch {
+                    speechLog.error(
+                        "Apple's recogniser is not available for \(language.rawValue, privacy: .public) (\(String(reflecting: type(of: error)), privacy: .public)): the others work without it")
+                }
+            }
+        }
+    }
+
+    /// Restarts all, and throws what Parakeet's throws. The decodes left behind come back with it.
     public func restart() async throws {
-        try? await apple.restart()
+        for engine in apple.values { try? await engine.restart() }
         try await parakeet.restart()
     }
 
@@ -106,68 +154,67 @@ public final class BlendedTranscriber: SpeechTranscribing, SpeechPreparing, Spee
         try await transcribePartial(samples: samples).checked
     }
 
-    /// Stands for a final only when it had what a final has: both engines' answers, or Parakeet's when Apple's
-    /// engine is not there. With one of them late or failed, a final may still hear both.
+    /// Stands for a final only when it is what a final would say: every engine that is there answered, and the language
+    /// was not kept just because it was on screen. With one of them late or failed, a final may still hear them all.
     func transcribePartial(samples: [Float]) async throws -> PartialTranscript {
         try await decode(samples, isPartial: true) { try await $0.transcribePartialChecked(samples: samples) }
     }
 
-    // MARK: - Running both
+    // MARK: - Running them all
 
     private func decode(
         _ samples: [Float], isPartial: Bool = false,
         with run: @escaping @Sendable (any Engine) async throws -> CheckedTranscript
     ) async throws -> PartialTranscript {
-        guard parakeet.isPrepared, apple.isPrepared, samples.count >= ParakeetTranscriber.minimumSamples else {
+        let languages = listening.withLock { $0.languages }
+        var engines: [(side: Side, engine: any Engine)] = [(.parakeet, parakeet)]
+        for language in languages {
+            if let engine = apple[language], engine.isPrepared { engines.append((.apple(language), engine)) }
+        }
+        guard parakeet.isPrepared, engines.count > 1, samples.count >= ParakeetTranscriber.minimumSamples else {
             return PartialTranscript(checked: try await run(parakeet), matchesFinal: true)
         }
         let (events, sink) = AsyncStream.makeStream(of: Event.self)
-        func start(_ side: Side, _ engine: any Engine) -> Task<Void, Never> {
-            Task {
+        let decodes = engines.map { side, engine in
+            let task = Task<Void, Never> {
                 do {
                     sink.yield(.answer(side, .success(try await run(engine))))
                 } catch {
                     sink.yield(.answer(side, .failure(error)))
                 }
             }
+            return (side: side, task: task)
         }
-        let parakeetDecode = start(.parakeet, parakeet)
-        let appleDecode = start(.apple, apple)
-        var fromParakeet: Result<CheckedTranscript, any Error>?
-        var fromApple: Result<CheckedTranscript, any Error>?
-        var timer: Task<Void, Never>?
-        var isLate = false
+        var answers: [Side: Result<CheckedTranscript, any Error>] = [:]
+        var late: Set<Side> = []
+        var timers: [Task<Void, Never>] = []
         defer {
-            timer?.cancel()
-            if fromParakeet == nil { leave(.parakeet, parakeetDecode, isLate: isLate) }
-            if fromApple == nil { leave(.apple, appleDecode, isLate: isLate) }
+            for timer in timers { timer.cancel() }
+            for (side, task) in decodes where answers[side] == nil { leave(side, task, isLate: late.contains(side)) }
         }
 
         // The loop also ends, without a result, as soon as the caller is cancelled.
         for await event in events {
-            guard case .answer(let side, let answer) = event else {
-                isLate = true
-                return try result(parakeet: fromParakeet, apple: fromApple)
+            var isAnswer = false
+            switch event {
+            case .deadline(let side):
+                late.insert(side)
+            case .answer(let side, let answer):
+                answers[side] = answer
+                // A partial cancelled by a final: pointless in the other engines too.
+                if isPartial, side == .parakeet, case .failure(let error) = answer, error is CancellationError { throw error }
+                if case .success = answer { isAnswer = true }
             }
-            switch side {
-            case .parakeet:
-                fromParakeet = answer
-                // A partial cancelled by a final: pointless in the other engine too.
-                if isPartial, case .failure(let error) = answer, error is CancellationError { throw error }
-            case .apple:
-                fromApple = answer
+            let awaited = decodes.map(\.side).filter { answers[$0] == nil && !late.contains($0) && !isKnownLate($0) }
+            if awaited.isEmpty {
+                return try result(answers, of: decodes.count, languages: languages, samples: samples, isPartial: isPartial)
             }
-            let missing: (isStuck: Bool, grace: Duration)
-            switch (fromParakeet, fromApple) {
-            case (nil, _): missing = (isKnownLate(.parakeet), Self.parakeetGrace)
-            case (_, nil): missing = (isKnownLate(.apple), Self.appleGrace)
-            default: return try result(parakeet: fromParakeet, apple: fromApple)
-            }
-            if missing.isStuck { return try result(parakeet: fromParakeet, apple: fromApple) }
-            guard case .success = answer else { continue }
-            timer = Task { [sleep] in
-                do { try await sleep(missing.grace) } catch { return }
-                sink.yield(.deadline)
+            guard isAnswer, timers.isEmpty else { continue }
+            timers = awaited.map { side in
+                Task { [sleep] in
+                    do { try await sleep(side.grace) } catch { return }
+                    sink.yield(.deadline(side))
+                }
             }
         }
         throw CancellationError()
@@ -175,20 +222,50 @@ public final class BlendedTranscriber: SpeechTranscribing, SpeechPreparing, Spee
 
     /// What the answers that came amount to; at least one did.
     private func result(
-        parakeet: Result<CheckedTranscript, any Error>?, apple: Result<CheckedTranscript, any Error>?
+        _ answers: [Side: Result<CheckedTranscript, any Error>], of asked: Int, languages: [AppLanguage],
+        samples: [Float], isPartial: Bool
     ) throws -> PartialTranscript {
-        switch (parakeet, apple) {
-        case (.success(let parakeet), .success(let apple)):
-            return PartialTranscript(
-                checked: Self.choose(parakeet: parakeet, apple: apple, knownNames: knownNames()), matchesFinal: true)
-        case (.success(let alone), let other), (let other, .success(let alone)):
-            speechLog.debug("Only one engine heard this: the other \(other == nil ? "was late" : "failed", privacy: .public)")
-            return PartialTranscript(checked: alone, matchesFinal: false)
-        case (.failure(let error), _), (nil, .failure(let error)):
-            throw error
-        case (nil, nil):
-            throw CancellationError()
+        var hearing = Hearing()
+        var heard = 0
+        for (side, answer) in answers {
+            guard case .success(let checked) = answer else { continue }
+            heard += 1
+            switch side {
+            case .parakeet: hearing.parakeet = checked
+            case .apple(let language): hearing.apple[language] = checked
+            }
         }
+        if heard < asked {
+            speechLog.debug("\(heard, privacy: .public) engines of \(asked, privacy: .public) heard this: the others were late or failed")
+        }
+        let isWhole = heard == asked
+        if languages.count == 1 {
+            if let checked = hearing.text(in: languages[0], knownNames: knownNames(languages[0])) {
+                return PartialTranscript(checked: checked, matchesFinal: isWhole)
+            }
+        } else {
+            let choice = hearing.choice(among: languages, shown: isPartial ? shown(for: samples) : nil, knownNames: knownNames)
+            if let checked = choice.checked {
+                if isPartial { show(choice.language, for: samples) }
+                return PartialTranscript(checked: checked, matchesFinal: isWhole && !choice.isHeldByPartial)
+            }
+        }
+        for side in [.parakeet] + languages.map(Side.apple) {
+            if case .failure(let error) = answers[side] { throw error }
+        }
+        throw CancellationError()
+    }
+
+    /// A partial is decoded from the beginning of its sentence each time: the same first samples are the same sentence.
+    private func shown(for samples: [Float]) -> AppLanguage? {
+        listening.withLock { listening in
+            listening.shown.flatMap { samples.starts(with: $0.opening) ? $0.language : nil }
+        }
+    }
+
+    private func show(_ language: AppLanguage, for samples: [Float]) {
+        let opening = Array(samples.prefix(ParakeetTranscriber.minimumSamples))
+        listening.withLock { $0.shown = (opening, language) }
     }
 
     /// Cancels a decode nobody waits for any more, and remembers it until it is back.
@@ -212,50 +289,11 @@ public final class BlendedTranscriber: SpeechTranscribing, SpeechPreparing, Spee
     /// For tests.
     var decodesLeftBehind: Int { leftBehind.withLock { $0.values.reduce(0) { $0 + $1.count } } }
 
-    // MARK: - Choosing
-
-    /// Apple's text, unless it is empty or only Parakeet's holds a known name; if each holds one the other
-    /// lacks, Apple's. A question mark Parakeet heard is added to Apple's text when that has no ending of its
-    /// own: Apple nearly always leaves it out, and it tells a question from a statement.
+    /// For tests: the Italian choice alone.
     static func choose(
         parakeet: CheckedTranscript, apple: CheckedTranscript, knownNames: [String]
     ) -> CheckedTranscript {
-        let heard = apple.transcript.text
-        if heard.allSatisfy(\.isWhitespace) { return parakeet }
-        let parakeetWords = words(parakeet.transcript.text)
-        let appleWords = words(heard)
-        if parakeetWords != appleWords {
-            var onlyParakeet = false
-            var onlyApple = false
-            for name in knownNames where name.count(where: \.isLetter) >= minimumNameLetters {
-                let name = words(name)
-                switch (contains(parakeetWords, name), contains(appleWords, name)) {
-                case (true, false): onlyParakeet = true
-                case (false, true): onlyApple = true
-                default: break
-                }
-            }
-            if onlyParakeet, !onlyApple { return parakeet }
-        }
-        guard parakeet.transcript.text.last(where: { !$0.isWhitespace }) == "?" else { return apple }
-        var question = heard
-        while let last = question.last, last.isWhitespace || ",;:".contains(last) { question.removeLast() }
-        guard let last = question.last, !".!?…".contains(last) else { return apple }
-        return CheckedTranscript(
-            transcript: Transcript(
-                text: question + "?", language: apple.transcript.language, isFinal: apple.transcript.isFinal),
-            originalText: apple.originalText, scriptMismatch: apple.scriptMismatch)
-    }
-
-    /// Lowercase words without accents; everything that is not a letter or a digit separates them.
-    private static func words(_ text: String) -> [String] {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
-            .split { !$0.isLetter && !$0.isNumber }.map(String.init)
-    }
-
-    private static func contains(_ words: [String], _ name: [String]) -> Bool {
-        guard !name.isEmpty, words.count >= name.count else { return false }
-        return (0...(words.count - name.count)).contains { words[$0..<($0 + name.count)].elementsEqual(name) }
+        Hearing.italian(parakeet: parakeet, apple: apple, knownNames: knownNames)
     }
 }
 

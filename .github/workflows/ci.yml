@@ -50,5 +50,12 @@ jobs:
         timeout-minutes: 15
         run: swift test --no-parallel
 
-      - name: Build the app, signed ad hoc
-        run: ./scripts/make-app.sh
+      # The same app a release offers, and proof that it starts on a Mac that has never seen it.
+      - name: Build, open and package the app
+        run: ./scripts/package.sh --launch
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OnlySky
+          path: build/OnlySky.dmg*
+          retention-days: 14
+          if-no-files-found: error

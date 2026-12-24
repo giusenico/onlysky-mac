@@ -8,6 +8,7 @@
 // confirmation, the board goes out at once and comes back when the turn ends, if it is still open (`isAside`).
 import Combine
 import Foundation
+import OnlySkyContract
 import OnlySkyCore
 import OnlySkyKit
 
@@ -195,6 +196,9 @@ public final class BoardModel: ObservableObject, HitTestClearing {
         noticeWork = scheduler.schedule(after: Self.noticeDuration) { [weak self] in self?.notice = nil }
     }
 
+    /// The board draws its own words again.
+    public func languageChanged() { objectWillChange.send() }
+
     // MARK: - Out of the way
 
     /// Kit is about to hit-test these squares: the board is out when this returns, if it is on one of them.
@@ -211,31 +215,33 @@ public final class BoardModel: ObservableObject, HitTestClearing {
     }
 }
 
-/// The board's words (Italian).
+/// The board's words.
 public enum BoardTexts {
-    public static let menuTitle = "Lavagna"
-    public static let menuHint = "Una lavagna che disegna uno schema mentre parli"
-    static let empty = "Parla: disegno mentre ascolto."
-    static let emptyStopped = "Premi «Riprendi» e parla: disegno mentre ascolto."
-    static let listening = "In ascolto"
-    static let stopped = "Non sto ascoltando"
-    static let resume = "Riprendi"
-    static let stop = "Ferma"
-    static let undo = "Annulla"
-    static let copy = "Copia"
-    static let save = "Salva…"
-    static let close = "Chiudi"
-    static let copied = "Copiata negli appunti"
-    static let notCopied = "Copia non riuscita"
-    static let saved = "Salvata"
-    static let notSaved = "Salvataggio non riuscito"
-    static let anyName = "Schema"
+    public static var menuTitle: String { tr("Lavagna", "Whiteboard") }
+    public static var menuHint: String { tr("Una lavagna che disegna uno schema mentre parli", "A whiteboard that draws a diagram while you talk") }
+    static var empty: String { tr("Parla: disegno mentre ascolto.", "Just talk: I draw while I listen.") }
+    static var emptyStopped: String { tr("Premi «Riprendi» e parla: disegno mentre ascolto.", "Click “Resume” and talk: I draw while I listen.") }
+    static var listening: String { tr("In ascolto", "Listening") }
+    static var stopped: String { tr("Non sto ascoltando", "Not listening") }
+    static var resume: String { tr("Riprendi", "Resume") }
+    static var stop: String { tr("Ferma", "Stop") }
+    static var undo: String { tr("Annulla", "Undo") }
+    static var copy: String { tr("Copia", "Copy") }
+    static var save: String { tr("Salva…", "Save…") }
+    static var close: String { tr("Chiudi", "Close") }
+    static var copied: String { tr("Copiata negli appunti", "Copied to the clipboard") }
+    static var notCopied: String { tr("Copia non riuscita", "Couldn’t copy it") }
+    static var saved: String { tr("Salvata", "Saved") }
+    static var notSaved: String { tr("Salvataggio non riuscito", "Couldn’t save it") }
+    static var anyName: String { tr("Schema", "Diagram") }
 
-    /// For VoiceOver: «Schema: titolo, 8 riquadri».
+    /// For VoiceOver: «Schema: titolo, 8 riquadri» / “Diagram: title, 8 boxes”.
     static func summary(_ diagram: BoardDiagram) -> String {
-        guard !diagram.isEmpty else { return "Schema vuoto" }
+        guard !diagram.isEmpty else { return tr("Schema vuoto", "Empty diagram") }
         let count = diagram.nodes.count
-        return "Schema: \(diagram.title.isEmpty ? "senza titolo" : diagram.title), \(count) \(count == 1 ? "riquadro" : "riquadri")"
+        let title = diagram.title.isEmpty ? tr("senza titolo", "untitled") : diagram.title
+        let boxes = count == 1 ? tr("riquadro", "box") : tr("riquadri", "boxes")
+        return tr("Schema: \(title), \(count) \(boxes)", "Diagram: \(title), \(count) \(boxes)")
     }
 
     /// The title as a file name: no path in it, not hidden, never empty.

@@ -243,6 +243,8 @@ public struct OpenMicFilter: Sendable {
         var weighty = false
         /// `imperative`, and surely for OnlySky (`isSurelyForOnlySky`): no judge while a conversation is open.
         var certainInConversation = false
+        /// An English statement (`OpenMicEnglish.tells`): a listed verb in it is a request only where an order can stand.
+        var told = false
         /// "Apri Spotify e metti un album" (`opensKnownAppFirst`).
         var opensAppFirst = false
     }
@@ -262,23 +264,27 @@ public struct OpenMicFilter: Sendable {
         if core.first == "si", raw.lowercased().hasPrefix("sì") || raw.range(of: #"^(?i)si\s*[,.!;:]"#, options: .regularExpression) != nil {
             core = core.dropFirst()
         }
+        core = OpenMicEnglish.withoutPausedLeads(core, raw: raw)
         let stripped = Self.stripRequestPrefixes(core)
         let rest = stripped.rest
         var result = Analysis(verdict: .unsure, question: question)
         result.vocative = Self.startsWithVocative(raw)
-        result.correction = Self.starts(rest, withAnyOf: OpenMicTables.correctionOpeners)
+        result.correction = Self.starts(rest, withAnyOf: OpenMicTables.correctionOpeners) || OpenMicEnglish.corrects(rest)
         result.long = words.count > OpenMicTables.longSentenceWords
         let inner = Self.withoutLeadIns(stripped)
         result.said = inner.rest
         result.imperative = !question && !result.long && Self.isClearImperative(raw, core: core)
-        result.weighty = result.imperative && Self.stripRequestPrefixes(core, OpenMicTables.easedPrefixes).rest.contains(where: OpenMicTables.weightyVerbs.contains)
+        let order = Self.stripRequestPrefixes(core, OpenMicTables.easedPrefixes).rest
+        result.weighty = result.imperative && (order.contains(where: OpenMicTables.weightyVerbs.contains) || OpenMicEnglish.isWeighty(order))
         result.certainInConversation = result.imperative && (Self.isSurelyForOnlySky(raw, core: core) || grammar.opensKnownApp(transcript))
         result.opensAppFirst = result.imperative && opensKnownAppFirst(raw, core: core)
-        let requested = result.imperative || Self.hasRequestSign(stripped, core: core, within: words.count)
+        result.told = !stripped.modal && OpenMicEnglish.tells(rest)
+        let requested = result.imperative
+            || (result.told ? OpenMicEnglish.asks(rest, raw: raw, within: words.count) : Self.hasRequestSign(stripped, core: core, within: words.count))
         let talk = Self.talk(rest: inner.rest, core: core, clitic: inner.clitic, question: question, requested: requested)
         result.callsPerson = Self.callsPerson(raw, rest: inner.rest, talk: talk)
         (result.verdict, result.talk) = Self.classify(
-            words: words, core: core, stripped: stripped, said: inner.rest, talk: talk, requested: requested, sentence: result
+            raw: raw, words: words, core: core, stripped: stripped, said: inner.rest, talk: talk, requested: requested, sentence: result
         )
         result.named = stripped.named && !rest.isEmpty
         result.softOnly = rest.isEmpty && !stripped.greeted
@@ -288,7 +294,7 @@ public struct OpenMicFilter: Sendable {
     /// The verdict, with no flag set, of a sentence that is not noise, a stop or a grammar command, and the talk it is
     /// (`talk`, or nil / `.other` where the verdict's rule says better).
     private static func classify(
-        words: [String], core: ArraySlice<String>, stripped: Stripped, said: ArraySlice<String>, talk: Talk?, requested: Bool,
+        raw: String, words: [String], core: ArraySlice<String>, stripped: Stripped, said: ArraySlice<String>, talk: Talk?, requested: Bool,
         sentence: Analysis
     ) -> (OpenMicVerdict, Talk?) {
         let rest = stripped.rest
@@ -335,8 +341,10 @@ public struct OpenMicFilter: Sendable {
                 return (.ignore(.notARequest), .statement)
             }
         }
-        if sentence.long, !hasRequestSign(stripped, core: core, within: OpenMicTables.requestWindow) {
-            return (.ignore(.notARequest), requested ? nil : .other)
+        if sentence.long {
+            let window = OpenMicTables.requestWindow
+            let asked = sentence.told ? OpenMicEnglish.asks(rest, raw: raw, within: window) : hasRequestSign(stripped, core: core, within: window)
+            if !asked { return (.ignore(.notARequest), requested ? nil : .other) }
         }
         if !sentence.vocative, isAssistantQuestion(rest, question: question) { return (.likelyCommand, talk) }
         // "Ma perché parli solo in italiano?"; "ma perché?" alone stays doubtful.
@@ -465,7 +473,8 @@ public struct OpenMicFilter: Sendable {
         guard let end = raw.last, !",;:…".contains(end), !raw.hasSuffix("..") else { return false }
         let words = TextNormalizer.words(raw)
         // "Apri pure quella pagina, allora": it closes a sentence as often as it opens one.
-        guard words.count >= (answers ? 1 : 2), let last = words.last, last == "allora" || !OpenMicTables.leadsOn.contains(last) else { return false }
+        guard words.count >= (answers ? 1 : 2), let last = words.last, last == "allora" || !OpenMicTables.leadsOn.contains(last)
+                || OpenMicEnglish.mayEnd(words, question: end == "?") else { return false }
         return words.count == 1 || !(OpenMicTables.imperativeForms.contains(last) && OpenMicTables.conjunctions.contains(words[words.count - 2]))
     }
 
@@ -476,14 +485,17 @@ public struct OpenMicFilter: Sendable {
         let raw = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let end = raw.last, end.isLetter || end.isNumber, !raw.contains(where: ",;:.?!…".contains) else { return false }
         let words = TextNormalizer.words(raw)
-        guard OpenMicTables.wholeOrderWords.contains(words.count), let last = words.last, !OpenMicTables.leadsOn.contains(last),
+        guard OpenMicTables.wholeOrderWords.contains(words.count), let last = words.last,
+              !OpenMicTables.leadsOn.contains(last) || OpenMicEnglish.mayEnd(words, question: false),
               !(OpenMicTables.imperativeForms.contains(last) && OpenMicTables.conjunctions.contains(words[words.count - 2])) else { return false }
         let stripped = Self.stripRequestPrefixes(words[...], OpenMicTables.easedPrefixes).rest
         guard let verb = stripped.first,
-              Self.startsWithRequest(stripped, clitic: true) || OpenMicTables.imperativeForms.contains(verb) || OpenMicTables.roomVerbForms[verb] != nil,
+              Self.startsWithRequest(stripped, clitic: true) || OpenMicTables.imperativeForms.contains(verb) || OpenMicTables.roomVerbForms[verb] != nil
+                || Self.startsWithRoomVerbRequest(stripped, raw: raw),
               !OpenMicTables.openEndedVerbs.contains(where: verb.hasPrefix) else { return false }
         let object = stripped.dropFirst().drop { OpenMicTables.hereWords.contains($0) }
         guard let first = object.first else { return false }
+        if first == "a", OpenMicTables.englishVerbs.contains(verb) || OpenMicEnglish.objectVerbs.contains(verb) { return object.count > 1 }
         return !(OpenMicTables.connectors.contains(first) && !OpenMicTables.objectOpeners.contains(first) && object.count <= 2)
     }
 
@@ -496,7 +508,7 @@ public struct OpenMicFilter: Sendable {
             changed = false
             // "Mi senti?" is not a request for "mi".
             if result.rest.starts(with: ["mi", "senti"]) { break }
-            for prefix in prefixes where result.rest.starts(with: prefix.words) {
+            for prefix in prefixes where prefix.words.first == result.rest.first && result.rest.starts(with: prefix.words) {
                 result.rest = result.rest.dropFirst(prefix.words.count)
                 switch prefix.kind {
                 case .soft: break
@@ -515,9 +527,9 @@ public struct OpenMicFilter: Sendable {
 
     static func startsWithRequest(_ words: ArraySlice<String>, clitic: Bool) -> Bool {
         guard let first = words.first else { return false }
-        if OpenMicTables.verbForms.contains(first) { return true }
+        if OpenMicTables.verbForms.contains(first) { return !OpenMicEnglish.isNoOrder(words) }
         if clitic, OpenMicTables.secondPersonForms.contains(first) { return true }
-        return starts(words, withAnyOf: OpenMicTables.verbPhrases)
+        return starts(words, withAnyOf: OpenMicTables.verbPhrases) || OpenMicEnglish.startsWithOrder(words)
     }
 
     /// A polite ask, or a request sign within the first `limit` tokens, before or after the prefixes are dropped.
@@ -538,17 +550,20 @@ public struct OpenMicFilter: Sendable {
     private static func startsWithFirstPerson(_ words: ArraySlice<String>) -> Bool {
         guard let first = words.first else { return false }
         if OpenMicTables.firstPersonForms.contains(first) || starts(words, withAnyOf: OpenMicTables.firstPersonPhrases) { return true }
-        return OpenMicTables.englishVerbs.contains(first) && words.dropFirst().first == OpenMicTables.englishFirstPerson
+        guard OpenMicTables.englishVerbs.contains(first), words.dropFirst().first == OpenMicTables.englishFirstPerson else { return false }
+        // "Make me a coffee", as "fammi un caffè", is said to anyone.
+        return first != "make"
     }
 
     /// For a short question about the screen: true if it is second-person or screen-directed ("cosa vedi?",
     /// "what's on screen?"), false if it only names something on screen ("dove sono i miei file?"); nil if it
     /// is not a screen question.
     static func screenQuestion(_ words: ArraySlice<String>) -> Bool? {
-        guard words.count <= OpenMicTables.maxScreenQuestionWords,
-              starts(words, withAnyOf: OpenMicTables.screenQuestionOpeners),
-              words.contains(where: OpenMicTables.screenCues.contains) else { return nil }
-        return words.contains(where: OpenMicTables.directScreenCues.contains)
+        guard words.count <= OpenMicTables.maxScreenQuestionWords else { return nil }
+        if starts(words, withAnyOf: OpenMicEnglish.sayingOpeners) { return true }
+        let said = OpenMicEnglish.seesScreen(words) ? Array(words) : words.filter { $0 != "see" }
+        guard starts(words, withAnyOf: OpenMicTables.screenQuestionOpeners), said.contains(where: OpenMicTables.screenCues.contains) else { return nil }
+        return said.contains(where: OpenMicTables.directScreenCues.contains)
     }
 
     /// A short question or an opinion ask for an assistant: it starts with an opinion cue ("secondo te", "sai
@@ -556,13 +571,16 @@ public struct OpenMicFilter: Sendable {
     /// interrogative or a deictic ("che ore sono?", "questo è quello giusto?") and has nothing aimed at a person
     /// ("dove sei?") or telling the speaker's own story ("sai chi ho visto?").
     private static func isAssistantQuestion(_ words: ArraySlice<String>, question: Bool) -> Bool {
+        if OpenMicEnglish.isInvitation(words) { return false }
+        let english = OpenMicEnglish.opensQuestion(words)
         if starts(words, withAnyOf: OpenMicTables.opinionCues) {
+            if english { return !words.contains(where: OpenMicEnglish.othersWords.contains) && !OpenMicEnglish.tellsOwnStory(words) }
             return !words.contains(where: OpenMicTables.personQuestionWords.contains)
         }
         guard question, words.count <= OpenMicTables.maxAssistantQuestionWords,
               starts(words, withAnyOf: OpenMicTables.questionOpeners) || starts(words, withAnyOf: OpenMicTables.deicticOpeners),
               !OpenMicTables.personQuestions.contains(words.joined(separator: " ")),
-              !words.contains(where: OpenMicTables.personQuestionWords.contains) else { return false }
+              !(english ? OpenMicEnglish.asksPerson(words) : words.contains(where: OpenMicTables.personQuestionWords.contains)) else { return false }
         return !words.indices.contains { index in starts(words[index...], withAnyOf: OpenMicTables.personQuestionPhrases) }
     }
 
@@ -576,6 +594,7 @@ public struct OpenMicFilter: Sendable {
     }
 
     static func starts(_ words: ArraySlice<String>, withAnyOf phrases: [[String]]) -> Bool {
-        phrases.contains { !$0.isEmpty && words.starts(with: $0) }
+        guard let word = words.first else { return false }
+        return phrases.contains { $0.first == word && words.starts(with: $0) }
     }
 }

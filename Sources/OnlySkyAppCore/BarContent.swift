@@ -70,19 +70,19 @@ public struct BarContent: Equatable, Sendable {
         /// hidden from Accessibility; VoiceOver gets each final reply as an announcement).
         public var name: String {
             switch self {
-            case .resting: return "in ascolto"
-            case .listening: return "ascolto"
-            case .thinking: return "penso"
-            case .acting: return "agisco"
-            case .awaiting: return "in attesa di conferma"
-            case .background: return "in background"
-            case .reply: return "risposta"
-            case .question: return "domanda"
-            case .done: return "fatto"
-            case .warning: return "avviso"
-            case .error: return "errore"
-            case .ignored: return "ignorato"
-            case .yourTurn: return "tocca a te"
+            case .resting: return tr("in ascolto", "listening")
+            case .listening: return tr("ascolto", "listening")
+            case .thinking: return tr("penso", "thinking")
+            case .acting: return tr("agisco", "acting")
+            case .awaiting: return tr("in attesa di conferma", "waiting for confirmation")
+            case .background: return tr("in background", "in the background")
+            case .reply: return tr("risposta", "reply")
+            case .question: return tr("domanda", "question")
+            case .done: return tr("fatto", "done")
+            case .warning: return tr("avviso", "warning")
+            case .error: return tr("errore", "error")
+            case .ignored: return tr("ignorato", "ignored")
+            case .yourTurn: return tr("tocca a te", "your turn")
             }
         }
     }
@@ -100,7 +100,7 @@ public struct BarContent: Equatable, Sendable {
         case faint
     }
 
-    public static let restingText = "In ascolto"
+    public static var restingText: String { tr("In ascolto", "Listening") }
 
     public var mark: Mark
     public var utterance: String?
@@ -132,7 +132,7 @@ public struct BarContent: Equatable, Sendable {
     }
 
     /// The small pill shown while continuous listening is on and nothing else is going on.
-    public static let resting = BarContent(mark: .resting, text: restingText, emphasis: .quiet)
+    public static var resting: BarContent { BarContent(mark: .resting, text: restingText, emphasis: .quiet) }
 
     public var isResting: Bool { mark == .resting }
     public var isQuestion: Bool { mark == .question }
@@ -154,7 +154,7 @@ public struct BarContent: Equatable, Sendable {
         utterance = state.utterance
         // Said while a task runs: under its lines.
         let hearing = state.session == .idle || state.session == .listening ? nil : state.transcript
-        note = hearing.map { BarReducer.hearingPrefix + ItalianText.quoted($0, maxLength: BarReducer.maxQueuedNote) } ?? state.queuedNote
+        note = hearing.map { BarReducer.hearingPrefix + DisplayText.quoted($0, maxLength: BarReducer.maxQueuedNote) } ?? state.queuedNote
         if var waiting = Self.yourTurn(state) {
             waiting.asides = asides
             self = waiting

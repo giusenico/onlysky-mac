@@ -14,8 +14,8 @@ struct ModeNamesTests {
     func names() {
         #expect(ModeDisplay.name(of: .dryRun) == "Guida")
         #expect(ModeDisplay.name(of: .act) == "Azione")
-        #expect(ItalianText.modeName(.dryRun) == "Guida")
-        #expect(ItalianText.modeName(.act) == "Azione")
+        #expect(DisplayText.modeName(.dryRun) == "Guida")
+        #expect(DisplayText.modeName(.act) == "Azione")
         #expect(ModeTexts.menuTitle(.dryRun) == "Guida — indica dove cliccare, non tocca nulla")
         #expect(ModeTexts.menuTitle(.act) == "Azione — muove il puntatore, clicca e scrive davvero")
         #expect(SettingsTexts.dryRunOption == "Guida — indica dove cliccare, non tocca nulla")
@@ -52,7 +52,7 @@ struct ModeNamesTests {
     func noOldNames() {
         let shown: [String] = [
             ModeDisplay.name(of: .dryRun), ModeDisplay.name(of: .act),
-            ItalianText.modeName(.dryRun), ItalianText.modeName(.act),
+            DisplayText.modeName(.dryRun), DisplayText.modeName(.act),
             ModeTexts.menuTitle(.dryRun), ModeTexts.menuTitle(.act),
             SettingsTexts.dryRunOption, SettingsTexts.actOption, SettingsTexts.rememberAct, SettingsTexts.rememberCaption,
             StatusMenuLines.state(.listening, mode: .dryRun), BarReducer.dryRunNote, SessionCoordinator.actActivatedNotice,

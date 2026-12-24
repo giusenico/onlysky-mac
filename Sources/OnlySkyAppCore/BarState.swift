@@ -196,32 +196,39 @@ public struct BarState: Equatable {
 }
 
 public enum BarReducer {
-    public static let listeningText = "Ti ascolto…"
-    public static let thinkingText = "Ci penso…"
-    public static let awaitingText = "In attesa del tuo clic. Esc annulla"
-    public static let backgroundText = "In background"
+    public static var listeningText: String { tr("Ti ascolto…", "Listening…") }
+    public static var thinkingText: String { tr("Ci penso…", "Thinking…") }
+    public static var awaitingText: String { tr("In attesa del tuo clic. Esc annulla", "Waiting for your click. Esc cancels") }
+    public static var backgroundText: String { tr("In background", "In the background") }
     /// After a hold cancelled while a background task runs (the turn's own lines are gone).
-    public static let backgroundAfterHoldText = "Compito in background"
-    public static let queuedPrefix = "Aggiunto: "
-    public static let dryRunNote = "Guida: non tocco nulla"
-    public static let dryRunPrefix = "Farei: "
+    public static var backgroundAfterHoldText: String { tr("Compito in background", "Background task") }
+    public static var queuedPrefix: String { tr("Aggiunto: ", "Added: ") }
+    public static var dryRunNote: String { tr("Guida: non tocco nulla", "Guide: I’m not touching anything") }
+    public static var dryRunPrefix: String { tr("Farei: ", "I would ") }
     /// Guida: the owner's turn to do the step shown.
-    public static let yourTurnTitle = "Tocca a te"
+    public static var yourTurnTitle: String { tr("Tocca a te", "Your turn") }
     /// The note as kept for the bar and VoiceOver (Kit's is at most 200 characters).
     public static let maxGuidanceNote = 200
-    public static let deniedPrefix = "Negato: "
-    public static let failedPrefix = "Non riuscito: "
-    public static let voicePreparingTitle = "Voce in preparazione"
-    public static let voicePreparingDetail = "Intanto puoi scrivere i comandi dal menu di OnlySky."
+    public static var deniedPrefix: String { tr("Negato: ", "Denied: ") }
+    public static var failedPrefix: String { tr("Non riuscito: ", "Didn’t work: ") }
+    public static var voicePreparingTitle: String { tr("Voce in preparazione", "Getting voice ready") }
+    public static var voicePreparingDetail: String {
+        tr("Intanto puoi scrivere i comandi dal menu di OnlySky.", "Meanwhile, you can type commands in the OnlySky menu.")
+    }
     /// Kit says "preparing" whenever the voice is not ready; the model downloads only after a click, so
     /// when the app is not preparing it, the truth is that it is not downloaded.
-    public static let voiceMissingTitle = "Voce non scaricata"
-    public static let voiceMissingDetail = "Scaricala da «\(StatusMenuLabels.permissionsAndVoicePath)»; intanto scrivi i comandi dal menu."
-    public static let voiceUnavailableTitle = "Voce non disponibile"
-    public static let continuousFailedTitle = "Ascolto continuo non disponibile"
-    public static let ignoredPrefix = "Ignorato: "
+    public static var voiceMissingTitle: String { tr("Voce non scaricata", "Voice not downloaded") }
+    public static var voiceMissingDetail: String {
+        tr(
+            "Scaricala da «\(StatusMenuLabels.permissionsAndVoicePath)»; intanto scrivi i comandi dal menu.",
+            "Download it from “\(StatusMenuLabels.permissionsAndVoicePath)”; meanwhile, type commands in the menu."
+        )
+    }
+    public static var voiceUnavailableTitle: String { tr("Voce non disponibile", "Voice not available") }
+    public static var continuousFailedTitle: String { tr("Ascolto continuo non disponibile", "Continuous listening not available") }
+    public static var ignoredPrefix: String { tr("Ignorato: ", "Ignored: ") }
     /// The sentence being said, under the lines of a task.
-    public static let hearingPrefix = "Ti sento: "
+    public static var hearingPrefix: String { tr("Ti sento: ", "Hearing: ") }
 
     static let maxShown = 160
     /// Kit's ignored-speech line is already short (transcript clipped to 80, quoted, plus a reason).
@@ -264,9 +271,9 @@ public enum BarReducer {
             next.transcript = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : clean(text)
         case .heard(let text):
             startTurn(&next, keepingProtectedAsides: true)
-            next.utterance = ItalianText.quoted(text, maxLength: maxShown)
+            next.utterance = DisplayText.quoted(text, maxLength: maxShown)
         case .routed(let route):
-            next.routeNote = ItalianText.route(route)
+            next.routeNote = DisplayText.route(route)
             if case .element(let match) = route {
                 next.targets[match.element.id] = ActionTarget(label: match.element.label, role: match.element.role)
             }
@@ -334,7 +341,7 @@ public enum BarReducer {
             next.targetFrame = nil
             next.pendingTarget = nil
             next.currentAction = nil
-            next.message = BarMessage(kind: .error, text: ItalianText.clean(message, maxLength: maxMessage))
+            next.message = BarMessage(kind: .error, text: DisplayText.clean(message, maxLength: maxMessage))
         case .finished:
             next.targetFrame = nil
             next.pendingTarget = nil
@@ -366,7 +373,7 @@ public enum BarReducer {
         case .voiceNotice(let text):
             next.voiceNoticeCount += 1
             next.voiceNotice = BarVoiceNotice(
-                id: next.voiceNoticeCount, text: ItalianText.clean(text, maxLength: maxMessage), isChange: state.lastWasVoiceState
+                id: next.voiceNoticeCount, text: DisplayText.clean(text, maxLength: maxMessage), isChange: state.lastWasVoiceState
             )
             if next.message?.kind == .ignored { next.message = nil }
             next.lastWasVoiceNotice = true
@@ -390,7 +397,7 @@ public enum BarReducer {
             next.guidanceNote = nil
         case .instructionQueued(let text):
             // A one-line note under the sentence; the sentence itself stays the turn's.
-            next.queuedNote = queuedPrefix + ItalianText.quoted(text, maxLength: maxQueuedNote)
+            next.queuedNote = queuedPrefix + DisplayText.quoted(text, maxLength: maxQueuedNote)
         }
         return next
     }
@@ -403,10 +410,10 @@ public enum BarReducer {
         var next = state
         guard state.session == .idle, state.utterance == nil, state.actionLine == nil, state.aside == nil,
               state.message == nil || state.message?.kind == .ignored else {
-            next.queuedNote = ignoredPrefix + ItalianText.clean(text, maxLength: maxIgnored)
+            next.queuedNote = ignoredPrefix + DisplayText.clean(text, maxLength: maxIgnored)
             return next
         }
-        next.message = BarMessage(kind: .ignored, text: ignoredPrefix + ItalianText.clean(text, maxLength: maxIgnored))
+        next.message = BarMessage(kind: .ignored, text: ignoredPrefix + DisplayText.clean(text, maxLength: maxIgnored))
         next.targetFrame = nil
         return next
     }
@@ -415,7 +422,7 @@ public enum BarReducer {
     public static func continuousListening(_ status: ListeningSwitchStatus, in state: BarState) -> BarState {
         guard case .failed(let reason) = status else { return state }
         var next = state
-        next.message = BarMessage(kind: .error, text: continuousFailedTitle, detail: ItalianText.clean(reason, maxLength: maxMessage))
+        next.message = BarMessage(kind: .error, text: continuousFailedTitle, detail: DisplayText.clean(reason, maxLength: maxMessage))
         return next
     }
 
@@ -488,7 +495,7 @@ public enum BarReducer {
     }
 
     private static func clean(_ text: String) -> String {
-        ItalianText.clean(text, maxLength: maxShown)
+        DisplayText.clean(text, maxLength: maxShown)
     }
 
     /// The table id an action refers to, if any.

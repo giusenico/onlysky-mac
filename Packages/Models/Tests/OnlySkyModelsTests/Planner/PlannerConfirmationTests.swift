@@ -200,7 +200,7 @@ struct PlannerWrittenReplyTests {
             "means closing its tab with cmd+w, never quitting the browser",
             "The user has chosen to let you act without asking for ordinary things: do not ask before navigating, searching, opening, scrolling, typing queries or switching tabs and apps.",
             "You must call request_confirmation immediately before the single action that: pays, buys, orders, subscribes or donates; sends a message, mail, post, comment or form with personal data; deletes or overwrites what could not be got back, empties the Trash or uninstalls an app; drags or uploads the user's files to an app, a message, another person or an online or shared folder; grants a permission, or accepts terms or cookies beyond \"only necessary\"; signs in, signs out or changes an account or security setting; installs or runs something downloaded; or anything else you could not undo for the user.",
-            "Its summary is one plain Italian sentence saying what is about to happen and its consequence.",
+            "Its summary is one plain sentence in the user's language saying what is about to happen and its consequence.",
             // Clearing a drawing already saved is not worth a question.
             "Ask nothing else: the user wants as few confirmations as possible.",
             "Do not ask for what you can undo yourself (cmd+z, the Trash, a version history), for what you have just saved a copy of, or for the document, drawing or draft that the user told you in their own words to throw away: do it, and say in your reply what went and where the copy is.",

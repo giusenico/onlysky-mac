@@ -29,6 +29,10 @@ public struct SharedSettings: Equatable, Sendable {
         /// Bool: continuous listening reacts while the owner is still speaking (live partial transcripts: a stop
         /// word acts at once, a complete command closes its sentence early). Default true.
         public static let quickReaction = "listening.quickReaction"
+        /// String: "auto" (the system's language), "it" or "en" (`LanguageSettings`).
+        public static let interfaceLanguage = "language.interface"
+        /// String: a `SpokenLanguages` raw value.
+        public static let spokenLanguage = "language.spoken"
     }
 
     /// Replies are written on screen only unless the owner turns speech on.
@@ -142,36 +146,57 @@ public struct SharedSettings: Equatable, Sendable {
     /// The profile in words (`onlysky doctor`).
     public static func describe(_ profile: SafetyProfile) -> String {
         switch profile {
-        case .relaxed: return "rilassato (chiede conferma solo per le azioni con conseguenze: pagare, inviare, eliminare…)"
-        case .strict: return "rigoroso (tutte le regole di conferma)"
+        case .relaxed: return tr("rilassato (chiede conferma solo per le azioni con conseguenze: pagare, inviare, eliminare…)",
+            "relaxed (asks for approval only for actions with consequences: paying, sending, deleting…)")
+        case .strict: return tr("rigoroso (tutte le regole di conferma)", "strict (every approval rule)")
         }
     }
 
     /// The reply mode in words (`onlysky doctor`).
     public static func describeReplies(spoken: Bool) -> String {
-        spoken ? "scritte sullo schermo e lette ad alta voce" : "solo scritte sullo schermo"
+        spoken ? tr("scritte sullo schermo e lette ad alta voce", "written on the screen and read aloud")
+            : tr("solo scritte sullo schermo", "only written on the screen")
     }
 
     /// What is in effect whatever was stored (`onlysky doctor` prints these after `summary`).
     public var effectiveLines: [String] {
-        ["profilo di sicurezza: \(Self.describe(safetyProfile))", "risposte: \(Self.describeReplies(spoken: spokenReplies))"]
+        [
+            tr("profilo di sicurezza: \(Self.describe(safetyProfile))", "safety profile: \(Self.describe(safetyProfile))"),
+            tr("risposte: \(Self.describeReplies(spoken: spokenReplies))", "replies: \(Self.describeReplies(spoken: spokenReplies))"),
+        ]
     }
 
     /// What `onlysky doctor` shows: each value taken from the app's settings, or that defaults apply.
     public var summary: [String] {
-        guard !pickedUp.isEmpty else { return ["nessuna impostazione dell'app trovata: valori predefiniti"] }
+        guard !pickedUp.isEmpty else {
+            return [tr("nessuna impostazione dell'app trovata: valori predefiniti", "no app settings found: default values")]
+        }
         var lines: [String] = []
-        if pickedUp.contains(Key.maxSeconds) { lines.append("secondi per turno: \(Int(limits.maxSeconds))") }
-        if pickedUp.contains(Key.monthlyCapUSD) { lines.append("tetto mensile: $\(String(format: "%.2f", monthlyCapUSD))") }
+        if pickedUp.contains(Key.maxSeconds) {
+            lines.append(tr("secondi per turno: \(Int(limits.maxSeconds))", "seconds per turn: \(Int(limits.maxSeconds))"))
+        }
+        if pickedUp.contains(Key.monthlyCapUSD) {
+            let cap = String(format: "%.2f", monthlyCapUSD)
+            lines.append(tr("tetto mensile: $\(cap)", "monthly cap: $\(cap)"))
+        }
         if pickedUp.contains(Key.excludedAdditions) {
-            lines.append("app escluse aggiunte: \(excludedAdditions.sorted().joined(separator: ", "))")
+            let apps = excludedAdditions.sorted().joined(separator: ", ")
+            lines.append(tr("app escluse aggiunte: \(apps)", "excluded apps added: \(apps)"))
         }
         if pickedUp.contains(Key.sensitiveAdditions) {
-            lines.append("app sensibili aggiunte: \(sensitiveAdditions.sorted().joined(separator: ", "))")
+            let apps = sensitiveAdditions.sorted().joined(separator: ", ")
+            lines.append(tr("app sensibili aggiunte: \(apps)", "sensitive apps added: \(apps)"))
         }
-        if pickedUp.contains(Key.safetyProfile) { lines.append("profilo di sicurezza scelto: \(safetyProfile.rawValue)") }
-        if pickedUp.contains(Key.spokenReplies) { lines.append("risposte lette ad alta voce: \(spokenReplies ? "sì" : "no")") }
-        if pickedUp.contains(Key.quickReaction) { lines.append("reazione mentre parli: \(quickReaction ? "sì" : "no")") }
+        func answer(_ isOn: Bool) -> String { isOn ? tr("sì", "yes") : "no" }
+        if pickedUp.contains(Key.safetyProfile) {
+            lines.append(tr("profilo di sicurezza scelto: \(safetyProfile.rawValue)", "safety profile chosen: \(safetyProfile.rawValue)"))
+        }
+        if pickedUp.contains(Key.spokenReplies) {
+            lines.append(tr("risposte lette ad alta voce: \(answer(spokenReplies))", "replies read aloud: \(answer(spokenReplies))"))
+        }
+        if pickedUp.contains(Key.quickReaction) {
+            lines.append(tr("reazione mentre parli: \(answer(quickReaction))", "reaction while you speak: \(answer(quickReaction))"))
+        }
         return lines
     }
 

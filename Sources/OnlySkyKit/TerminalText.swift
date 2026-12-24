@@ -14,7 +14,7 @@ public enum TerminalText {
         var result = text.replacingOccurrences(of: "\u{1B}\\[[0-?]*[ -/]*[@-~]", with: "", options: .regularExpression)
         result = result.replacingOccurrences(of: "\u{1B}\\][^\u{07}\u{1B}]*(\u{07}|\u{1B}\\\\)?", with: "", options: .regularExpression)
         result = result.replacingOccurrences(of: "\u{1B}.?", with: "", options: .regularExpression)
-        result = result.replacingOccurrences(of: #"sk-ant-[A-Za-z0-9_\-]+"#, with: "[redatto]", options: .regularExpression)
+        result = result.replacingOccurrences(of: #"sk-ant-[A-Za-z0-9_\-]+"#, with: tr("[redatto]", "[redacted]"), options: .regularExpression)
         result = String(String.UnicodeScalarView(result.unicodeScalars.map { scalar in
             let category = scalar.properties.generalCategory
             let unsafe = category == .control || category == .format || category == .lineSeparator
@@ -35,21 +35,28 @@ public enum TerminalText {
         if let summary = PlannerConfirmationText.summary(in: request) {
             let app = request.appName.isEmpty ? "" : " (\(clean(request.appName, maxLength: 80)))"
             guard PlannerConfirmationText.isBound(request) else {
-                return "\(PlannerConfirmationText.heading)\(app): \(clean(summary, maxLength: 300))\nConfermi? [s/N] "
+                return "\(PlannerConfirmationText.heading)\(app): \(clean(summary, maxLength: 300))\n\(question)"
             }
             // The control first (what is approved), then the model's sentence as OnlySky's description.
             let label = request.targetLabel.map { clean($0) } ?? ""
-            let control = label.isEmpty ? "un \(ClickTarget.roleName(request.targetRole ?? ""))" : "«\(label)»"
-            return "\(PlannerConfirmationText.heading)\(app): \(control) — descrizione di OnlySky: \(clean(summary, maxLength: 300))\nConfermi? [s/N] "
+            let role = ClickTarget.roleName(request.targetRole ?? "")
+            let control = label.isEmpty ? tr("un \(role)", ActionWords.indefinite(role)) : tr("«\(label)»", "“\(label)”")
+            let description = clean(summary, maxLength: 300)
+            return "\(PlannerConfirmationText.heading)\(app): \(control) — "
+                + tr("descrizione di OnlySky: \(description)", "OnlySky’s description: \(description)") + "\n\(question)"
         }
         var action = clean(ActionParser.render(request.action), maxLength: actionMaxLength)
         if case .type(_, let text) = request.action {
-            action += " (\(text.count) caratteri)"
+            action += tr(" (\(text.count) caratteri)", text.count == 1 ? " (1 character)" : " (\(text.count) characters)")
         }
-        let target = request.targetLabel.map { " su «\(clean($0))»" } ?? ""
+        let target = request.targetLabel.map { tr(" su «\(clean($0))»", " on “\(clean($0))”") } ?? ""
         let app = request.appName.isEmpty ? "" : " in \(clean(request.appName, maxLength: 80))"
-        return "conferma richiesta: \(action)\(target)\(app) — \(clean(request.reason, maxLength: 300))\nConfermi? [s/N] "
+        let reason = clean(request.reason, maxLength: 300)
+        return tr("conferma richiesta: \(action)\(target)\(app) — \(reason)", "approval needed: \(action)\(target)\(app) — \(reason)") + "\n\(question)"
     }
+
+    /// Either language's yes is taken as an answer (`TerminalConfirmer`); anything else is a no.
+    private static var question: String { tr("Confermi? [s/N] ", "Go ahead? [y/N] ") }
 
     /// `onlysky ax dump` with an excluded app in front (`policy` plus OnlySky itself): one line instead of
     /// the table, so its labels and values are never printed. Nil when the dump may be shown.

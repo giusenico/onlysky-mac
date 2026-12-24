@@ -23,7 +23,7 @@ import OnlySkyCore
 import OnlySkyModels
 import OnlySkySpeech
 
-/// This session cannot tell voices apart. `message` is readable Italian.
+/// This session cannot tell voices apart. `message` is readable.
 public struct VoiceRecognitionUnavailable: Error, Equatable, LocalizedError {
     public let message: String
 

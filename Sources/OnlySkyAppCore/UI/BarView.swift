@@ -9,6 +9,7 @@
 // (VoiceOver hears each final reply as an announcement instead). Movement (`animates`): words form, the orb changes
 // hour; the window glides (`BarGlide`). At rest nothing moves.
 import AppKit
+import OnlySkyContract
 import SwiftUI
 
 /// For still pictures: one moment of the bar's movements.
@@ -254,7 +255,9 @@ public enum BarLayout {
     /// The task's running narration while an aside is up: the aside is what the owner is reading.
     static let narrationLinesBesideAside = 2
     /// Under a reply cut at 6 lines.
-    static let restText = "Il resto è nel menu di OnlySky: «\(StatusMenuLabels.lastReply)»"
+    static var restText: String {
+        tr("Il resto è nel menu di OnlySky: «\(StatusMenuLabels.lastReply)»", "The rest is in the OnlySky menu: “\(StatusMenuLabels.lastReply)”")
+    }
 
     /// The task is only a strip above what OnlySky says beside it: while it runs, not when it has something to say itself.
     static func isStrip(_ content: BarContent) -> Bool {

@@ -16,11 +16,14 @@ public struct CheckedTranscript: Sendable, Equatable {
     /// The decoded letters were predominantly in a script that none of the expected languages uses (for
     /// example Italian written in Cyrillic).
     public let scriptMismatch: Bool
+    /// How sure of the text the engine that wrote it was, from 0 to 1; `nil` if it did not say.
+    public internal(set) var confidence: Double?
 
-    public init(transcript: Transcript, originalText: String, scriptMismatch: Bool) {
+    public init(transcript: Transcript, originalText: String, scriptMismatch: Bool, confidence: Double? = nil) {
         self.transcript = transcript
         self.originalText = originalText
         self.scriptMismatch = scriptMismatch
+        self.confidence = confidence
     }
 }
 

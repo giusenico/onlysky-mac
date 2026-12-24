@@ -8,6 +8,11 @@ extension InstantGrammar {
     /// What to search the web for, as spoken and on one line, if the whole utterance asks only for that; otherwise nil. Core
     /// does not know which browser to use: the session opens it, a new tab, and types the text.
     public func webSearch(_ utterance: String) -> String? {
+        englishWebSearch(utterance) ?? sharedWebSearch(utterance)
+    }
+
+    /// Italian, and the English that is built the same way.
+    private func sharedWebSearch(_ utterance: String) -> String? {
         var cursor = UtteranceCursor(utterance)
         var opening = cursor.takeOpening()
         var placed = false
@@ -31,9 +36,16 @@ extension InstantGrammar {
         } else if !placed, cursor.take(EverydayTables.webPlaces) {
             guard !cursor.isAtEnd, !EverydayTables.googleProducts.contains(cursor.texts[cursor.index]) else { return nil }
             cursor.skip(EverydayTables.queryFillers)
+            // "Search on Google for…".
+            cursor.take([["for"]])
             placed = true
         }
-        guard let end = Self.queryEnd(cursor, placed: placed), Self.isOneQuery(cursor, end: end) else { return nil }
+        return Self.query(cursor, placed: placed)
+    }
+
+    /// What the words from the cursor on search for, if that is all they do.
+    static func query(_ cursor: UtteranceCursor, placed: Bool) -> String? {
+        guard let end = queryEnd(cursor, placed: placed), isOneQuery(cursor, end: end) else { return nil }
         let tokens = cursor.tokens
         let range = tokens.tokenRanges[tokens.words[cursor.index].token].lowerBound..<tokens.tokenRanges[tokens.words[end - 1].token].upperBound
         let query = tokens.original[range].split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -66,6 +78,8 @@ extension InstantGrammar {
         let tokens = cursor.tokens
         let words = cursor.texts[cursor.index..<end]
         guard let first = words.first, !EverydayTables.queryRefusedFirstWords.contains(first) else { return false }
+        // "Search for it on Google".
+        if EnglishWebTables.pronouns.contains(first), words.count == 1 || UtteranceCursor.isLowercase(tokens, cursor.index..<cursor.index + 1) { return false }
         // "Cerca su internet, Marco".
         if OpenMicTables.givenNames.contains(first), cursor.index > 0, tokens.endsClause(afterWord: cursor.index - 1) { return false }
         for index in words.indices {

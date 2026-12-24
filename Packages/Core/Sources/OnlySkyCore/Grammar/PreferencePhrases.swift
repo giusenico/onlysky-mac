@@ -18,6 +18,7 @@ public enum PreferenceCommand: Equatable, Sendable {
 public enum PreferencePhrases {
     /// What `utterance` asks; nil when it is about anything else.
     public static func command(_ utterance: String) -> PreferenceCommand? {
+        if let english = EnglishPreferences.command(utterance) { return english }
         let all = TextNormalizer.words(utterance)
         let words = BoardPhrases.withoutCourtesy(all)
         guard !words.isEmpty, let start = all.indices.first(where: { all[$0...].starts(with: words) }) else { return nil }
@@ -91,19 +92,22 @@ public enum PreferencePhrases {
 
     /// It asks for no more confirmations: that is not a preference.
     public static func dropsConfirmations(_ line: String) -> Bool {
+        if EnglishPreferences.asksForThem(line) { return false }
+        if EnglishPreferences.dropsConfirmations(line) { return true }
         let words = TextNormalizer.words(line)
         return words.contains { word in approvals.contains(where: word.hasPrefix) } && !denials.isDisjoint(with: words)
     }
 
     /// «Tieni presente che…», «non dimenticare che…»: said while something is being done, it is about that; «ricorda che…», «d'ora in poi…» are for good.
     public static func isForWhatIsDone(_ utterance: String) -> Bool {
+        if EnglishPreferences.isForWhatIsDone(utterance) { return true }
         let words = BoardPhrases.withoutCourtesy(TextNormalizer.words(utterance))
-        return lead(of: words, in: remembers).map { _ in !["ricorda", "ricordati", "memorizza", "remember"].contains(words.first ?? "") } ?? false
+        return lead(of: words, in: remembers).map { _ in !["ricorda", "ricordati", "memorizza"].contains(words.first ?? "") } ?? false
     }
 
     /// «Dimentica tutto di me», «dimentica le mie preferenze»; not «dimentica tutto» alone.
     public static func namesTheOwner(_ utterance: String) -> Bool {
-        !Set(TextNormalizer.words(utterance)).isDisjoint(with: ["me", "preferenze", "preferences", "ricordare"])
+        !Set(TextNormalizer.words(utterance)).isDisjoint(with: ["me", "preferenze", "preferences", "ricordare", "remember"])
     }
 
     // MARK: - Pieces
@@ -117,7 +121,7 @@ public enum PreferencePhrases {
     }
 
     /// `utterance` as written between two of its normalized words, without the punctuation around; nil when one of them ends inside a token.
-    private static func written(_ utterance: String, words range: Range<Int>) -> String? {
+    static func written(_ utterance: String, words range: Range<Int>) -> String? {
         var kept: [Substring] = []
         var index = 0
         for token in utterance.split(whereSeparator: \.isWhitespace) {
@@ -134,7 +138,7 @@ public enum PreferencePhrases {
     }
 
     /// «iCloud» stays as it is.
-    private static func capitalised(_ line: String) -> String {
+    static func capitalised(_ line: String) -> String {
         let first = line.prefix { !$0.isWhitespace }
         return first.contains(where: \.isUppercase) ? line : line.prefix(1).uppercased() + line.dropFirst()
     }
@@ -171,7 +175,9 @@ public enum PreferencePhrases {
 
     /// The words that say something, without their last vowels («apro», «apri»).
     private static func roots(_ text: String) -> Set<String> {
-        Set(TextNormalizer.words(text).filter { !fillers.contains($0) }.map { word in
+        Set(TextNormalizer.words(text).filter { !fillers.contains($0) }.map { spoken in
+            // An English plural ("links", "drafts").
+            let word = spoken.count > 3 && spoken.hasSuffix("s") && !spoken.hasSuffix("ss") ? String(spoken.dropLast()) : spoken
             let root = word.reversed().drop { "aeiou".contains($0) }.reversed()
             return root.count > 1 ? String(root) : word
         })
@@ -183,14 +189,13 @@ public enum PreferencePhrases {
 
     private static let fromNowOn = split([
         "d ora in poi", "d ora in avanti", "da ora in poi", "da ora in avanti", "da adesso in poi", "da adesso in avanti", "da oggi in poi", "da oggi in avanti", "da questo momento in poi",
-        "from now on",
     ])
     private static let remembers = split([
         "ricorda che", "ricordati che", "tieni a mente che", "tieni presente che", "tieni conto che", "memorizza che", "non dimenticare che", "non dimenticarti che", "non ti dimenticare che",
-        "non scordare che", "non scordarti che", "non ti scordare che", "remember that",
+        "non scordare che", "non scordarti che", "non ti scordare che",
     ])
-    private static let remembersTo = split(["ricorda di", "ricordati di", "remember to"])
-    private static let rememberIt = split(["ricordatelo", "ricordalo", "tienilo a mente", "memorizzalo", "remember it", "remember that"])
+    private static let remembersTo = split(["ricorda di", "ricordati di"])
+    private static let rememberIt = split(["ricordatelo", "ricordalo", "tienilo a mente", "memorizzalo"])
     private static let habitual: Set<String> = ["sempre", "mai", "usa", "usare", "uso", "always", "never", "use"]
     private static let writingDown: Set<String> = ["scrivi", "aggiungi", "segna", "annota", "inserisci", "metti", "appunta", "write", "add", "put"]
     private static let toSomeone: Set<String> = ["a", "ad", "al", "allo", "alla", "all", "ai", "agli", "alle", "to"]
@@ -200,12 +205,12 @@ public enum PreferencePhrases {
     private static let habits: Set<String> = ["usare", "rispondere", "rispondermi", "parlarmi", "chiamarmi", "darmi", "use", "answer"]
     private static let recalls: Set<String> = Set([
         "cosa ti ricordi di me", "cosa ricordi di me", "cosa sai di me", "cosa sai su di me", "cosa ti ho chiesto di ricordare", "cosa ti ho detto di ricordare", "cosa hai memorizzato",
-        "cosa hai memorizzato di me", "quali sono le mie preferenze", "quali preferenze ricordi", "le mie preferenze che ricordi", "what do you remember about me", "what do you know about me",
+        "cosa hai memorizzato di me", "quali sono le mie preferenze", "quali preferenze ricordi", "le mie preferenze che ricordi",
     ] + ["leggimi", "ripetimi", "ricordami", "mostrami"].map { "\($0) le mie preferenze" })
     /// «Dimmi cosa…», «(mi) dici cosa…».
     private static let telling: Set<String> = ["dimmi", "dici", "dirmi"]
     private static let forgets = split([
-        "dimentica che", "dimenticati che", "scorda che", "scordati che", "non ricordare piu che", "non ricordarti piu che", "non tenere piu a mente che", "forget that",
+        "dimentica che", "dimenticati che", "scorda che", "scordati che", "non ricordare piu che", "non ricordarti piu che", "non tenere piu a mente che",
     ] + ["dimentica", "dimenticati", "scorda", "scordati"].flatMap { verb in
         ["su", "sul", "sulla", "sullo", "sui", "sulle", "sugli", "di", "del", "della", "dei", "delle"].map { "\(verb) quello che ti ho detto \($0)" }
     })
@@ -214,14 +219,14 @@ public enum PreferencePhrases {
             "tutto", "di tutto", "tutto di me", "tutto su di me", "tutto quello che sai di me", "quello che sai di me", "tutto quello che ricordi di me", "tutto quello che ti ho detto di ricordare",
             "le mie preferenze", "tutte le mie preferenze",
         ].map { "\(verb) \($0)" }
-    } + ["cancella le mie preferenze", "cancella tutte le mie preferenze", "forget everything", "forget everything about me", "forget my preferences"])
+    } + ["cancella le mie preferenze", "cancella tutte le mie preferenze"])
 
     /// Things done in one app or another, each by all its names; the web first.
     private static let kinds: [Set<String>] = [
-        ["browser", "internet", "web", "sito", "siti", "link", "links", "pagina", "pagine", "ricerca", "ricerche"], ["posta", "mail", "email", "mails"],
-        ["nota", "note", "appunti", "notes"], ["musica", "canzoni", "canzone", "music"], ["foto", "immagini", "photos"], ["mappe", "mappa", "maps"],
-        ["messaggi", "messaggio", "messages"], ["calendario", "agenda", "calendar"], ["promemoria", "reminders"], ["contatti", "rubrica", "contacts"],
-        ["documento", "documenti", "bozza", "bozze", "testi"], ["terminale", "terminal"], ["video"], ["podcast", "podcasts"], ["libri"],
+        ["browser", "internet", "web", "sito", "siti", "link", "links", "pagina", "pagine", "ricerca", "ricerche", "website", "websites", "site", "sites", "webpage", "webpages"], ["posta", "mail", "email", "mails", "emails", "inbox"],
+        ["nota", "note", "appunti", "notes"], ["musica", "canzoni", "canzone", "music", "song", "songs", "playlist", "playlists"], ["foto", "immagini", "photos", "photo", "picture", "pictures"], ["mappe", "mappa", "maps", "map", "directions"],
+        ["messaggi", "messaggio", "messages", "message", "texts"], ["calendario", "agenda", "calendar", "schedule"], ["promemoria", "reminders", "reminder"], ["contatti", "rubrica", "contacts", "contact"],
+        ["documento", "documenti", "bozza", "bozze", "testi", "document", "documents", "draft", "drafts"], ["terminale", "terminal"], ["video", "videos"], ["podcast", "podcasts"], ["libri", "books"],
     ]
     /// Who may command has its own words (`SpeakerMode`).
     private static let commanding: Set<String> = ["ascolta", "ascoltare", "ascoltarmi", "ascolti", "obbedisci", "obbedire", "retta"]
@@ -248,5 +253,7 @@ public enum PreferencePhrases {
         "sul", "sulla", "con", "col", "per", "e", "ed", "o", "che", "chi", "mi", "ti", "me", "te", "si", "se", "quello", "quella", "questo", "questa", "come", "sempre", "mai", "non", "piu",
         "uso", "usa", "usi", "usare", "usiamo", "voglio", "vorrei", "preferisco", "sono", "vanno", "va", "ho", "hai", "mio", "mia", "miei", "mie", "tutto", "tutti", "tutte", "fai", "falle", "falli",
         "fare", "the", "use", "my", "for", "to", "and",
+        "is", "are", "am", "m", "s", "t", "on", "of", "an", "at", "with", "that", "this", "it", "what", "about", "you", "your", "when", "always", "never", "not", "don", "dont", "do", "prefer", "like", "want", "using", "uses", "used", "we", "our",
+        "opening", "open", "everything", "all", "from",
     ]
 }

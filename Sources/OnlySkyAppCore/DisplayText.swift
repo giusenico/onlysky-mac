@@ -1,10 +1,11 @@
-// OnlySkyAppCore — plain Italian texts for actions, chords, routes and modes (bar, approval panel, menu).
+// OnlySkyAppCore — plain words for actions, chords, routes and modes (bar, approval panel, menu), in the interface's language.
+// Each language is written as it is spoken, not word for word: «premere «Invia»», “press “Send””.
 //
 // Text that comes from the screen or the model is sanitised before it is shown: every line break is a
 // visible ⏎ (so nothing can start a new line that looks like the panel's own rows), control characters are
 // spaces, format characters (bidi overrides and isolates, zero-width characters, soft hyphens) are removed,
-// combining marks are capped per character, every run of whitespace is one space, guillemets inside a quoted
-// text cannot close the quote, and everything is clipped.
+// combining marks are capped per character, every run of whitespace is one space, quotation marks inside a quoted
+// text cannot close the quote (« » in Italian, “ ” in English), and everything is clipped.
 //
 // Text a `type` action would write is shown whole for its approval (`typedForApproval`): same rules, but
 // spaces are kept exactly and what is invisible is named instead of dropped — control characters as their
@@ -13,19 +14,19 @@ import Foundation
 import OnlySkyContract
 import OnlySkyCore
 
-public enum ItalianText {
+public enum DisplayText {
     static let maxLabelLength = 60
     static let maxTypedLength = 100
     /// Combining marks (and other extending scalars) kept per character; the rest of a "Zalgo" flood goes.
     static let maxMarksPerCharacter = 2
 
     /// The element it lands on when there is no label or role (never an id).
-    static let unnamedElement = "questo elemento"
+    static var unnamedElement: String { tr("questo elemento", "this item") }
     /// The point it lands on when there is no label or role (never coordinates).
-    static let unnamedPoint = "questo punto"
+    static var unnamedPoint: String { tr("questo punto", "this point") }
 
     /// "premere «Invia»", "scorrere giù di 3", "premere ⌘S"… The target is named by its label, else by its
-    /// role in plain Italian (`targetRole`), else as «questo elemento» / «questo punto»: never an id or
+    /// role in plain words (`targetRole`), else as «questo elemento» / «questo punto»: never an id or
     /// coordinates. `redactingText` hides what a `type` would write.
     public static func describe(
         _ action: Action, targetLabel: String?, targetRole: String? = nil, redactingText: Bool = false
@@ -34,43 +35,48 @@ public enum ItalianText {
         let named = label ?? targetRole.flatMap(ActionLine.roleName)
         switch action {
         case .press:
-            return "premere \(named ?? unnamedElement)"
+            return tr("premere \(named ?? unnamedElement)", "press \(named ?? unnamedElement)")
         case .clickElement:
-            return "fare clic su \(named ?? unnamedElement)"
+            return tr("fare clic su \(named ?? unnamedElement)", "click \(named ?? unnamedElement)")
         case .clickPoint:
-            return "fare clic su \(named ?? unnamedPoint)"
+            return tr("fare clic su \(named ?? unnamedPoint)", "click \(named ?? unnamedPoint)")
         case .pointerClick(_, _, let button, let count, let modifiers):
-            return "fare \(ActionLine.clickName(button: button, count: count, modifiers: modifiers)) su \(named ?? unnamedPoint)"
+            let click = ActionLine.clickName(button: button, count: count, modifiers: modifiers)
+            return tr("fare \(click) su \(named ?? unnamedPoint)", "\(click) \(named ?? unnamedPoint)")
         case .drag(_, _, _, _, let modifiers):
-            let held = modifiers.isEmpty ? "" : " tenendo premuto \(ActionLine.modifierSymbols(modifiers))"
-            return "trascinare \(named ?? unnamedElement)\(held)"
+            let keys = ActionLine.modifierSymbols(modifiers)
+            let held = modifiers.isEmpty ? "" : tr(" tenendo premuto \(keys)", " while holding \(keys)")
+            return tr("trascinare \(named ?? unnamedElement)\(held)", "drag \(named ?? unnamedElement)\(held)")
         case .movePointer:
-            return "portare il puntatore su \(named ?? unnamedPoint)"
+            return tr("portare il puntatore su \(named ?? unnamedPoint)", "move the pointer to \(named ?? unnamedPoint)")
         case .type(let element, let text):
-            let what = redactingText ? "un testo" : quoted(text, maxLength: maxTypedLength)
-            if let named { return "scrivere \(what) in \(named)" }
-            if element != nil { return "scrivere \(what) in \(unnamedElement)" }
-            return "scrivere \(what)"
+            let what = redactingText ? tr("un testo", "some text") : quoted(text, maxLength: maxTypedLength)
+            if let named { return tr("scrivere \(what) in \(named)", "type \(what) in \(named)") }
+            if element != nil { return tr("scrivere \(what) in \(unnamedElement)", "type \(what) in \(unnamedElement)") }
+            return tr("scrivere \(what)", "type \(what)")
         case .key(let chord):
-            return "premere \(chordText(chord))"
+            return tr("premere \(chordText(chord))", "press \(chordText(chord))")
         case .scroll(let direction, let amount):
-            return "scorrere \(directionText(direction)) di \(amount)"
+            return tr("scorrere \(directionText(direction)) di \(amount)", "scroll \(directionText(direction)) by \(amount)")
         case .open(let app):
-            return "aprire \(quoted(app, maxLength: maxLabelLength))"
+            let name = quoted(app, maxLength: maxLabelLength)
+            return tr("aprire \(name)", "open \(name)")
         case .wait(let ms):
-            return "attendere \(ms) ms"
+            return tr("attendere \(ms) ms", "wait \(ms) ms")
         case .say(let text):
-            return "dire \(quoted(text, maxLength: maxTypedLength))"
+            let words = quoted(text, maxLength: maxTypedLength)
+            return tr("dire \(words)", "say \(words)")
         case .ask(let text):
-            return "chiedere \(quoted(text, maxLength: maxTypedLength))"
+            let words = quoted(text, maxLength: maxTypedLength)
+            return tr("chiedere \(words)", "ask \(words)")
         case .escalate:
-            return "passare al planner con visione"
+            return tr("passare al planner con visione", "hand over to the planner, which sees the screen")
         case .done:
-            return "concludere"
+            return tr("concludere", "finish")
         }
     }
 
-    /// Mac symbols in Apple's order (⌃⌥⇧⌘), then the key: "⇧⌘S", "⌃⌥Tab", "Invio".
+    /// Mac symbols in Apple's order (⌃⌥⇧⌘), then the key: "⇧⌘S", "⌃⌥Tab", «Invio» / “Return”.
     public static func chordText(_ chord: KeyChord) -> String {
         let order: [(Modifier, String)] = [(.fn, "fn "), (.ctrl, "⌃"), (.alt, "⌥"), (.shift, "⇧"), (.cmd, "⌘")]
         let modifiers = order.filter { chord.modifiers.contains($0.0) }.map(\.1).joined()
@@ -79,9 +85,10 @@ public enum ItalianText {
 
     static func keyName(_ key: String) -> String {
         let names: [String: String] = [
-            "return": "Invio", "enter": "Invio", "tab": "Tab", "space": "Spazio", "delete": "Cancella",
-            "forwarddelete": "Cancella avanti", "escape": "Esc", "esc": "Esc", "left": "←", "right": "→",
-            "up": "↑", "down": "↓", "home": "Inizio", "end": "Fine", "pageup": "Pagina su", "pagedown": "Pagina giù",
+            "return": tr("Invio", "Return"), "enter": tr("Invio", "Enter"), "tab": "Tab", "space": tr("Spazio", "Space"),
+            "delete": tr("Cancella", "Delete"), "forwarddelete": tr("Cancella avanti", "Forward Delete"), "escape": "Esc", "esc": "Esc",
+            "left": "←", "right": "→", "up": "↑", "down": "↓", "home": tr("Inizio", "Home"), "end": tr("Fine", "End"),
+            "pageup": tr("Pagina su", "Page Up"), "pagedown": tr("Pagina giù", "Page Down"),
         ]
         let lowered = key.lowercased()
         if let name = names[lowered] { return name }
@@ -91,30 +98,36 @@ public enum ItalianText {
 
     static func directionText(_ direction: ScrollDirection) -> String {
         switch direction {
-        case .up: return "su"
-        case .down: return "giù"
-        case .left: return "a sinistra"
-        case .right: return "a destra"
+        case .up: return tr("su", "up")
+        case .down: return tr("giù", "down")
+        case .left: return tr("a sinistra", "left")
+        case .right: return tr("a destra", "right")
         }
     }
 
     /// The bar's note for a route.
     public static func route(_ route: Route) -> String {
         switch route {
-        case .stop: return "Stop: fermo tutto"
-        case .instant: return "Comando istantaneo"
-        case .webSearch(let query): return "Cerco sul web: \(quoted(query, maxLength: maxTypedLength))"
-        case .element(let match): return "Elemento \(quoted(match.element.label, maxLength: maxLabelLength))"
-        case .executor: return "Chiedo al modello…"
-        case .planner: return "Serve la visione dello schermo"
-        case .background(let task): return "In background: \(quoted(task, maxLength: maxTypedLength))"
+        case .stop: return tr("Stop: fermo tutto", "Stop: everything stops")
+        case .instant: return tr("Comando istantaneo", "Instant command")
+        case .webSearch(let query):
+            let words = quoted(query, maxLength: maxTypedLength)
+            return tr("Cerco sul web: \(words)", "Searching the web: \(words)")
+        case .element(let match):
+            let label = quoted(match.element.label, maxLength: maxLabelLength)
+            return tr("Elemento \(label)", "Item \(label)")
+        case .executor: return tr("Chiedo al modello…", "Asking the model…")
+        case .planner: return tr("Serve la visione dello schermo", "I need to see the screen")
+        case .background(let task):
+            let words = quoted(task, maxLength: maxTypedLength)
+            return tr("In background: \(words)", "In the background: \(words)")
         }
     }
 
     public static func modeName(_ mode: ExecutionMode) -> String {
         switch mode {
-        case .dryRun: return "Guida"
-        case .act: return "Azione"
+        case .dryRun: return tr("Guida", "Guide")
+        case .act: return tr("Azione", "Act")
         }
     }
 
@@ -124,13 +137,19 @@ public enum ItalianText {
         return first.uppercased() + text.dropFirst()
     }
 
-    /// «text», sanitised and clipped, with any « » inside it replaced by ‹ › so it cannot close the quote.
+    /// «text» (“text” in English), sanitised and clipped, with any mark inside it that could close the quote replaced: « » by ‹ › in
+    /// Italian; in English every kind of double quotation mark by a single one, since “ ” and " look alike.
     public static func quoted(_ text: String, maxLength: Int) -> String {
-        let inner = clean(text, maxLength: maxLength)
-            .replacingOccurrences(of: "«", with: "‹")
-            .replacingOccurrences(of: "»", with: "›")
-        return "«\(inner)»"
+        let shown = clean(text, maxLength: maxLength)
+        return switch AppLanguage.current {
+        case .italian: "«\(shown.replacingOccurrences(of: "«", with: "‹").replacingOccurrences(of: "»", with: "›"))»"
+        case .english: "“\(String(shown.map { singleQuotes[$0] ?? $0 }))”"
+        }
     }
+
+    private static let singleQuotes: [Character: Character] = [
+        "“": "‘", "”": "’", "„": "‚", "‟": "‛", "\"": "'", "″": "′", "‶": "‵", "〝": "‘", "〞": "’", "〟": "‚", "＂": "＇",
+    ]
 
     /// `quoted`, or nil when nothing in `text` would be visible (blank, or only characters that draw nothing,
     /// such as the Hangul fillers and the empty Braille cell): the caller then names it another way.
@@ -172,7 +191,7 @@ public enum ItalianText {
         for character in text {
             guard shown < cap else {
                 let rest = text.count - shown
-                return result + "… (altri \(grouped(rest)) caratteri non mostrati)"
+                return result + tr("… (altri \(grouped(rest)) caratteri non mostrati)", "… (\(grouped(rest)) more characters not shown)")
             }
             result += visible(character)
             shown += 1
@@ -180,7 +199,7 @@ public enum ItalianText {
         return result
     }
 
-    /// "1.234": dots between thousands, as Italian writes them.
+    /// «1.234» / “1,234”: the thousands as the interface's language writes them.
     public static func grouped(_ value: Int) -> String {
         var digits = String(abs(value))
         var groups: [String] = []
@@ -189,7 +208,7 @@ public enum ItalianText {
             digits.removeLast(3)
         }
         groups.insert(digits, at: 0)
-        return (value < 0 ? "-" : "") + groups.joined(separator: ".")
+        return (value < 0 ? "-" : "") + groups.joined(separator: tr(".", ","))
     }
 
     /// One character of typed text, nothing hidden: ⏎ for a line break; ␀…␟ / ␡ for control characters;

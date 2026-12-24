@@ -12,7 +12,7 @@ enum SendingWords {
             if let sends = words.indices.first(where: { saysSending(words, at: $0) }) {
                 let before = words[..<sends]
                 isAboutAnother = isAboutAnother || before.contains { word in otherDeeds.contains(where: word.hasPrefix) }
-                return !isAboutAnother && negations.isDisjoint(with: before) && before.last != "da"
+                return !isAboutAnother && negations.isDisjoint(with: before) && before.last != "da" && !isStillToSend(before)
             }
             isAboutAnother = isAboutAnother || words.contains { word in otherDeeds.contains(where: word.hasPrefix) }
         }
@@ -22,12 +22,23 @@ enum SendingWords {
     private static func saysSending(_ words: [String], at index: Int) -> Bool {
         let word = words[index]
         let before = index > 0 ? words[index - 1] : nil
+        // «The send button», «Send Later»: the name of a thing.
+        if word == "send" { return !(before.map(nounMarks.contains) ?? false) && !(index + 1 < words.count && things.contains(words[index + 1])) }
         if verbs.contains(word) { return true }
         if participles.contains(word) { return words[..<index].suffix(3).contains(where: passives.contains) }
         // «Invio il messaggio», "reply to Marta": the same words also name the key and the thing.
         guard alsoNouns.contains(word), before == nil || openers.contains(before ?? "") else { return false }
         return index + 1 < words.count && objects.contains(words[index + 1])
     }
+
+    /// «The email to send», as «la mail da inviare»; not «about to send», «press Return to send».
+    private static func isStillToSend(_ before: ArraySlice<String>) -> Bool {
+        before.last == "to" && before.dropLast().last.map(messages.contains) ?? false
+    }
+
+    private static let messages: Set<String> = ["email", "emails", "mail", "message", "messages", "draft", "drafts", "reply", "text", "file", "files", "one", "ones", "it", "them"]
+    private static let nounMarks: Set<String> = ["the", "a", "this", "that", "of"]
+    private static let things: Set<String> = ["button", "key", "later", "option", "command", "shortcut"]
 
     private static let quotes: [Character: Character] = ["«": "»", "“": "”", "\"": "\""]
 
@@ -73,6 +84,7 @@ enum SendingWords {
     ]
     /// What is done instead of sending, by the beginnings of its words.
     private static let otherDeeds = [
-        "elimin", "cancell", "annull", "scart", "rimuov", "blocc", "archivi", "salv", "programm", "pianific", "delet", "discard", "cancel", "remov", "block", "archiv", "sav", "schedul",
+        "elimin", "cancell", "annull", "scart", "rimuov", "blocc", "archivi", "salv", "programm", "pianific", "delet", "discard", "cancel", "remov", "block", "archiv", "sav", "schedul", "stopp",
+        "prevent", "undo", "unsend", "eras", "disabl",
     ]
 }

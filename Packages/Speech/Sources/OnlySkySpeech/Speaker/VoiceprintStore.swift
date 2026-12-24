@@ -1,4 +1,5 @@
 import Foundation
+import OnlySkyContract
 import Synchronization
 
 /// Why `VoiceprintStore` failed. Never says anything about the voice itself.
@@ -8,8 +9,8 @@ public enum VoiceprintStoreError: Error, Sendable, Equatable, LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .cannotWrite: "non riesco a salvare la voce su questo Mac"
-        case .cannotDelete: "non riesco a cancellare la voce da questo Mac"
+        case .cannotWrite: tr("non riesco a salvare la voce su questo Mac", "I can’t save the voice on this Mac")
+        case .cannotDelete: tr("non riesco a cancellare la voce da questo Mac", "I can’t delete the voice from this Mac")
         }
     }
 }

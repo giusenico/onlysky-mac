@@ -26,7 +26,7 @@ public final class CommandFieldView: NSView, NSTextFieldDelegate {
     public init(model: CommandFieldModel) {
         self.model = model
         super.init(frame: NSRect(x: 0, y: 0, width: MenuLayout.width, height: 54))
-        field.placeholderString = StatusMenuLabels.commandPlaceholder
+        languageChanged()
         field.bezelStyle = .roundedBezel
         field.controlSize = .large
         field.font = SkyType.menuField
@@ -55,6 +55,10 @@ public final class CommandFieldView: NSView, NSTextFieldDelegate {
 
     public required init?(coder: NSCoder) {
         nil
+    }
+
+    public func languageChanged() {
+        field.placeholderString = StatusMenuLabels.commandPlaceholder
     }
 
     public func focus() {

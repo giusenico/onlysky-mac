@@ -6,7 +6,7 @@
 import Foundation
 import OnlySkyContract
 
-/// Errors thrown by the platform adapters. Messages are Italian and never contain secret values.
+/// Errors thrown by the platform adapters. Messages are in the interface's language and never contain secret values.
 public enum PlatformError: Error, Equatable, LocalizedError, Sendable {
     /// A macOS privacy permission is missing. Nothing in this package prompts for it: see `Permissions`.
     case permissionMissing(PermissionKind)
@@ -19,24 +19,30 @@ public enum PlatformError: Error, Equatable, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .permissionMissing(.accessibility):
-            return "Permesso Accessibilità mancante (Impostazioni di Sistema › Privacy e sicurezza › Accessibilità)."
+            return tr("Permesso Accessibilità mancante (Impostazioni di Sistema › Privacy e sicurezza › Accessibilità).",
+                "Accessibility permission missing (System Settings › Privacy & Security › Accessibility).")
         case .permissionMissing(.screenRecording):
-            return "Permesso Registrazione schermo mancante (Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo)."
+            return tr("Permesso Registrazione schermo mancante (Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo).",
+                "Screen Recording permission missing (System Settings › Privacy & Security › Screen & System Audio Recording).")
         case .permissionMissing(.microphone):
-            return "Permesso Microfono mancante (Impostazioni di Sistema › Privacy e sicurezza › Microfono)."
+            return tr("Permesso Microfono mancante (Impostazioni di Sistema › Privacy e sicurezza › Microfono).",
+                "Microphone permission missing (System Settings › Privacy & Security › Microphone).")
         case .permissionMissing(.inputMonitoring):
-            return "Permesso Monitoraggio input mancante (Impostazioni di Sistema › Privacy e sicurezza › Monitoraggio input)."
+            return tr("Permesso Monitoraggio input mancante (Impostazioni di Sistema › Privacy e sicurezza › Monitoraggio input).",
+                "Input Monitoring permission missing (System Settings › Privacy & Security › Input Monitoring).")
         case .noFrontmostApplication:
-            return "Nessuna app in primo piano."
+            return tr("Nessuna app in primo piano.", "No app is in front.")
         case .eventTapUnavailable:
-            return "Impossibile ascoltare tastiera e mouse: concedi Accessibilità (o Monitoraggio input) a OnlySky "
-                + "in Impostazioni di Sistema › Privacy e sicurezza, poi riavvia l'app."
+            return tr("Impossibile ascoltare tastiera e mouse: concedi Accessibilità (o Monitoraggio input) a OnlySky "
+                    + "in Impostazioni di Sistema › Privacy e sicurezza, poi riavvia l'app.",
+                "I can’t listen for the keyboard and mouse: allow Accessibility (or Input Monitoring) for OnlySky in System Settings › Privacy & "
+                    + "Security, then restart the app.")
         case .noDisplay:
-            return "Nessuno schermo disponibile per la cattura."
+            return tr("Nessuno schermo disponibile per la cattura.", "No display to capture.")
         case .captureFailed(let detail):
-            return "Cattura dello schermo non riuscita: \(detail)"
+            return tr("Cattura dello schermo non riuscita: \(detail)", "Couldn’t capture the screen: \(detail)")
         case .audioUnavailable(let detail):
-            return "Microfono non disponibile: \(detail)"
+            return tr("Microfono non disponibile: \(detail)", "Microphone unavailable: \(detail)")
         }
     }
 }

@@ -24,22 +24,26 @@ enum ObservationText {
         let app = TurnMemory.clip(table.appName, maxItemLength)
         let window = table.windowTitle.map { TurnMemory.clip($0, maxItemLength) } ?? ""
         if !app.isEmpty || !window.isEmpty {
-            let place = front == .noWindow ? " — nessuna finestra aperta: sullo schermo si vedono le altre app"
-                : window.isEmpty ? "" : " — finestra: «\(window)»"
-            lines.append("App: «\(app)»" + place)
+            let place = front == .noWindow
+                ? tr(" — nessuna finestra aperta: sullo schermo si vedono le altre app", " — no window open: the screen shows the other apps")
+                : window.isEmpty ? "" : tr(" — finestra: «\(window)»", " — window: “\(window)”")
+            lines.append(tr("App: «\(app)»", "App: “\(app)”") + place)
         }
         var seen: Set<String> = [app]
         let others = openApps.map { TurnMemory.clip($0, maxAppNameLength) }.filter { !$0.isEmpty && seen.insert($0).inserted }
-        if !others.isEmpty { lines.append("Altre app aperte: " + others.prefix(maxOpenApps).map { "«\($0)»" }.joined(separator: ", ")) }
+        if !others.isEmpty {
+            lines.append(tr("Altre app aperte: ", "Other apps open: ")
+                + others.prefix(maxOpenApps).map { tr("«\($0)»", "“\($0)”") }.joined(separator: ", "))
+        }
         for element in table.elements {
             let label = TurnMemory.clip(element.label, maxItemLength)
             let value = element.secure ? "" : TurnMemory.clip(element.value ?? "", maxItemLength)
             guard !label.isEmpty || !value.isEmpty else { continue }
             var line = "- \(ClickTarget.roleName(element.role))"
-            if !label.isEmpty { line += " «\(label)»" }
-            if !value.isEmpty { line += ": «\(value)»" }
-            if !element.enabled { line += " (disattivato)" }
-            if element.focused { line += " (attivo)" }
+            if !label.isEmpty { line += tr(" «\(label)»", " “\(label)”") }
+            if !value.isEmpty { line += tr(": «\(value)»", ": “\(value)”") }
+            if !element.enabled { line += tr(" (disattivato)", " (disabled)") }
+            if element.focused { line += tr(" (attivo)", " (active)") }
             lines.append(line)
         }
         guard !lines.isEmpty else { return nil }

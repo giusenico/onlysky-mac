@@ -19,7 +19,7 @@ the map.
 ## Modules
 
 ```
-Packages/Contract   OnlySkyContract   shared types and protocols, the action language; depends on nothing
+Packages/Contract   OnlySkyContract   shared types and protocols, the action language, the two languages (`tr`); depends on nothing
 Packages/Core       OnlySkyCore       pure logic: grammar, router, safety gate, open-microphone filter, board layout, journal
 Packages/Models     OnlySkyModels     Anthropic client (URLSession, streaming), prompts, executor, planner, judge, prices
 Packages/Platform   OnlySkyPlatform   macOS: Accessibility, pointer and keys, screen capture, microphone, Keychain, Claude Code
@@ -42,7 +42,8 @@ typed text, command line ──────────────────�
 ```
 
 1. **Listening.** Holding the talk key records a sentence. With continuous listening on, `VADContinuousListener` cuts the stream into sentences.
-2. **Transcription.** `BlendedTranscriber` runs Parakeet and, if its language is installed, Apple's recogniser side by side, and keeps one text.
+2. **Transcription.** `BlendedTranscriber` runs Parakeet and, for each language you speak that macOS has installed, Apple's recogniser side by side, and keeps one text. With
+   two languages on, `Hearing` decides at every sentence which one it was.
 3. **Was it for OnlySky?** Only with continuous listening. `OpenMicFilter` decides on the Mac: a command, noise, or doubtful. Doubtful sentences are put to
    a small model (`AddresseeJudge`), a limited number of times a minute.
 4. **Routing.** `Router` picks the cheapest level that can do it.
@@ -108,7 +109,7 @@ the cap; instant commands go on working. `TurnWatchdog` ends a turn some time af
 ## Tests
 
 More than 4,000 tests in Swift Testing, with fakes for the network, Accessibility, the clock and the microphone. The tests of the prompts and of the grammar work on
-real-looking Italian sentences: that is the language the tables are richest in. Some tests pin the exact Italian texts of the interface.
+real-looking sentences, in Italian and in English. The language in tests is Italian unless a test asks for English with `AppLanguage.$forced`.
 
 ## If you want to…
 

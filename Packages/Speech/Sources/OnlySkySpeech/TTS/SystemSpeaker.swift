@@ -16,7 +16,8 @@ protocol InterruptibleSpeaker: Sendable {
 /// `KokoroSpeaker`.
 ///
 /// The language is detected per utterance with `SpeechLanguage.detect` (or fixed with `language:`) and
-/// mapped to an `it-IT` / `en-US` voice, preferring an enhanced or premium voice if the user installed one.
+/// mapped to an `it-IT` / `en-US` voice, preferring an enhanced or premium voice if the user installed one. On a Mac
+/// without a voice for that locale, one of the same language from elsewhere; without any, the system's own choice reads it.
 /// No model download. `speak` returns when the utterance has been spoken or `stop()` was called; a newer
 /// `speak` interrupts the one in progress.
 public final class SystemSpeaker: SpeechSynthesizing, InterruptibleSpeaker {
@@ -91,27 +92,42 @@ public final class SystemSpeaker: SpeechSynthesizing, InterruptibleSpeaker {
 
     private static let voiceIdentifiers = Mutex<[SpeechLanguage: String]>([:])
 
-    /// Best installed voice for `language`: enhanced or premium if present, otherwise the system default
-    /// for the locale. Novelty and Personal Voice voices are never chosen.
+    /// What choosing among the installed voices needs to know of one.
+    struct InstalledVoice {
+        let identifier: String
+        /// BCP 47, as in "it-IT".
+        let language: String
+        /// `AVSpeechSynthesisVoiceQuality`: 1 is the plain one every Mac has.
+        let quality: Int
+        /// Neither a novelty voice nor somebody's Personal Voice: those are never chosen.
+        let isOrdinary: Bool
+    }
+
+    /// Best installed voice for `language`: enhanced or premium if present, otherwise `usual`, the system default for
+    /// the locale. Only if the locale has none, one of the same language spoken elsewhere (en-GB, it-CH). `nil`: none.
+    static func bestVoice(for language: SpeechLanguage, among voices: [InstalledVoice], usual: String?) -> String? {
+        let ordinary = voices.filter(\.isOrdinary)
+        let exact = ordinary.filter { $0.language == language.voiceLocale }
+        func finest(_ voices: [InstalledVoice]) -> InstalledVoice? { voices.max { $0.quality < $1.quality } }
+        return finest(exact.filter { $0.quality > 1 })?.identifier ?? usual ?? exact.first?.identifier
+            ?? finest(ordinary.filter { $0.language.hasPrefix(language.rawValue + "-") })?.identifier
+    }
+
     static func voice(for language: SpeechLanguage) -> AVSpeechSynthesisVoice? {
         if let identifier = voiceIdentifiers.withLock({ $0[language] }),
             let voice = AVSpeechSynthesisVoice(identifier: identifier)
         {
             return voice
         }
-        let candidates = AVSpeechSynthesisVoice.speechVoices().filter { voice in
-            voice.language == language.voiceLocale
-                && !voice.voiceTraits.contains(.isNoveltyVoice)
-                && !voice.voiceTraits.contains(.isPersonalVoice)
+        let voices = AVSpeechSynthesisVoice.speechVoices().map { voice in
+            InstalledVoice(
+                identifier: voice.identifier, language: voice.language, quality: voice.quality.rawValue,
+                isOrdinary: voice.voiceTraits.isDisjoint(with: [.isNoveltyVoice, .isPersonalVoice]))
         }
-        let best =
-            candidates.filter { $0.quality != .default }.max { $0.quality.rawValue < $1.quality.rawValue }
-            ?? AVSpeechSynthesisVoice(language: language.voiceLocale)
-            ?? candidates.first
-        if let identifier = best?.identifier {
-            voiceIdentifiers.withLock { $0[language] = identifier }
-        }
-        return best
+        let usual = AVSpeechSynthesisVoice(language: language.voiceLocale)?.identifier
+        guard let identifier = bestVoice(for: language, among: voices, usual: usual) else { return nil }
+        voiceIdentifiers.withLock { $0[language] = identifier }
+        return AVSpeechSynthesisVoice(identifier: identifier)
     }
 }
 

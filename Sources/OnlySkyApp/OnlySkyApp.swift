@@ -8,8 +8,10 @@ import OnlySkyAppCore
 enum OnlySkyAppMain {
     @MainActor
     static func main() {
+        // First of all: every text read from here on is in the right language, and no setting is written before.
+        let language = LanguageModel.atLaunch(in: AppPreferences.live())
         let app = NSApplication.shared
-        let delegate = AppDelegate()
+        let delegate = AppDelegate(language: language)
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
         // NSApplication.delegate is weak: keep the delegate alive for the whole run loop.
@@ -21,12 +23,17 @@ enum OnlySkyAppMain {
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let language: LanguageModel
     private var composition: AppComposition?
+
+    init(language: LanguageModel) {
+        self.language = language
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.applicationIconImage = AppIcon.image()
         MainMenu.install()
-        let composition = AppComposition()
+        let composition = AppComposition(language: language)
         self.composition = composition
         composition.launch()
     }

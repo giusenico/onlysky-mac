@@ -1,6 +1,7 @@
 @preconcurrency import CoreML
 import FluidAudio
 import Foundation
+import OnlySkyContract
 
 /// Why `SpeakerRecognizer` gave no voiceprint. Before `prepare()` it is `SpeechModelError.notPrepared`.
 public enum SpeakerRecognizerError: Error, Sendable, Equatable, LocalizedError {
@@ -11,12 +12,12 @@ public enum SpeakerRecognizerError: Error, Sendable, Equatable, LocalizedError {
     /// The model's answer is no voice (silence, for example).
     case noVoiceFound
 
-    /// Short Italian reasons, as in `ContinuousListeningError` (the app adds context).
+    /// Short reasons, as in `ContinuousListeningError` (the app adds context).
     public var errorDescription: String? {
         switch self {
-        case .modelNotDownloaded: "modello per riconoscere chi parla non scaricato"
-        case .tooLittleSpeech: "troppo poco parlato per riconoscere la voce"
-        case .noVoiceFound: "nessuna voce riconoscibile"
+        case .modelNotDownloaded: tr("modello per riconoscere chi parla non scaricato", "model for recognizing who is speaking not downloaded")
+        case .tooLittleSpeech: tr("troppo poco parlato per riconoscere la voce", "too little speech to recognize the voice")
+        case .noVoiceFound: tr("nessuna voce riconoscibile", "no recognizable voice")
         }
     }
 }
@@ -48,9 +49,13 @@ public final class SpeakerRecognizer: SpeechPreparing {
     public static var isModelCached: Bool { FluidCampPlusEngine.isComplete(modelDirectory) }
 
     /// For the app's download prompt: what `downloadModel(progress:)` fetches, its size and its source.
-    public static let modelDownloadDescription =
-        "Modello per riconoscere chi parla (CAM++): circa 29 MB da Hugging Face "
-        + "(FluidInference/campplus-coreml), scaricato una sola volta e poi caricato dal disco."
+    public static var modelDownloadDescription: String {
+        tr(
+            "Modello per riconoscere chi parla (CAM++): circa 29 MB da Hugging Face "
+                + "(FluidInference/campplus-coreml), scaricato una sola volta e poi caricato dal disco.",
+            "Model for recognizing who is speaking (CAM++): about 29 MB from Hugging Face "
+                + "(FluidInference/campplus-coreml), downloaded once and then loaded from disk.")
+    }
 
     private let engine: any SpeakerEmbeddingEngine
     private let decodes = PrioritySerialQueue()

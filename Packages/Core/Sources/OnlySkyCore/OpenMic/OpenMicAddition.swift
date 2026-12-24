@@ -9,7 +9,7 @@ extension OpenMicFilter {
     /// step in progress stays right.
     public func isAddition(_ transcript: String) -> Bool {
         let said = TextNormalizer.words(transcript)
-        guard let opener = Self.additionOpeners.first(where: { said.starts(with: $0) }), said.allSatisfy({ !Self.additionDoubts.contains($0) && !OpenMicTables.leaningForms.contains($0) }) else { return false }
+        guard let opener = Self.additionOpeners.first(where: { said.starts(with: $0) }), said.dropFirst(opener.count).allSatisfy({ !Self.additionDoubts.contains($0) && !OpenMicTables.leaningForms.contains($0) }) else { return false }
         // "È aperta la pagina?" is normalised to an "e" too.
         guard transcript.first(where: \.isLetter).map({ !"èÈ".contains($0) }) == true else { return false }
         // The same words without the opener, as written: the tokens are the ones between spaces.
@@ -38,6 +38,7 @@ extension OpenMicFilter {
 
     private static let additionOpeners = OpenMicTables.longestFirst([
         "e", "ed", "poi", "e poi", "e dopo", "dopo", "e anche", "e pure", "e intanto", "intanto", "nel frattempo", "e nel frattempo", "inoltre", "and", "and then", "then", "also", "and also",
+        "after that", "and after that", "afterwards", "meanwhile", "and meanwhile", "in the meantime", "and in the meantime", "while you re at it",
     ])
     /// Somewhere in the sentence, these say that what is being done may not be right as it is: a denial, a way back ("e torna
     /// indietro"), a word for what is there now. The same for a pronoun on the verb ("e chiudila": `leaningForms`).
@@ -46,5 +47,6 @@ extension OpenMicFilter {
         "torna", "indietro", "riprova", "ripeti", "rifai", "cambia", "cambiami", "modifica", "correggi", "togli", "togliti", "tutto", "tutti", "tutte", "posto", "anziche",
         "fallo", "falla", "falli", "falle", "se", "quello", "quella", "quelli", "quelle", "questo", "questa", "questi", "queste", "altro", "altra",
         "not", "don", "instead", "rather", "wait", "stop", "cancel", "before", "first", "but", "only", "without", "except", "back", "undo", "redo", "retry", "again", "change", "all", "everything", "it", "if", "that", "this", "other",
+        "never", "leave", "forget", "actually", "better", "repeat", "edit", "modify", "fix", "correct", "remove", "them", "these", "those", "unless", "doesn", "didn", "isn",
     ]
 }

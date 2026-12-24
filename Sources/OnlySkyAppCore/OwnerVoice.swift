@@ -37,7 +37,8 @@ public final class OwnerVoiceModel: ObservableObject {
     /// Forgetting the voice failed: one plain line.
     @Published public private(set) var problem: String?
     /// Kit's description of the download: what, how big, from where.
-    public let downloadDescription: String
+    public var downloadDescription: String { describeDownload() }
+    private let describeDownload: () -> String
 
     /// It can be turned on with a voice learned and its recogniser there; off, always.
     public var canSwitchOnlyOwner: Bool { state.onlyOwner || (state.isVoiceLearned && state.isModelOnDisk) }
@@ -48,9 +49,12 @@ public final class OwnerVoiceModel: ObservableObject {
     private var downloadTask: Task<Void, Never>?
 
     /// `session`: the current session (the coordinator's), if any.
-    public init(store: PreferenceStoring, downloadDescription: String, session: @escaping @MainActor () -> OwnerVoiceDriving?) {
+    public init(
+        store: PreferenceStoring, downloadDescription: @autoclosure @escaping () -> String,
+        session: @escaping @MainActor () -> OwnerVoiceDriving?
+    ) {
         self.store = store
-        self.downloadDescription = downloadDescription
+        describeDownload = downloadDescription
         self.session = session
     }
 

@@ -4,7 +4,7 @@
 // - `actionMs`: one whole number per entry of `actions`, the milliseconds from the end of speech (0 in `marks`) to when its outcome
 //   was recorded, skipped and denied ones too, so that a long run shows where its time went; absent when there were no actions;
 // - `confirmations`: one entry per entry of `actions`, null where no confirmation was asked
-//   (`JournalConfirmation`: the gate's reason code, the Italian reason, the wait, the result);
+//   (`JournalConfirmation`: the gate's reason code, the reason in words, the wait, the result);
 // - `confirmationWaitMs`: the turn's total time in confirmation panels, also in `marks.confirmationWait`
 //   (a panel answered before the first action delays `marks.executed` by its wait);
 // - `reply`: the turn's last reply shown to the owner (at most 300 characters), absent when there was none;
@@ -65,7 +65,7 @@ public struct JournalConfirmation: Codable, Equatable, Sendable {
     /// (a coordinate click on a point nothing identifies, strict profile or sensitive app), or
     /// `planner-requested` (the planner's `request_confirmation`).
     public var code: String
-    /// The Italian reason the owner saw, at most `OutcomeReason.maxMessageLength` (200) characters.
+    /// The reason the owner saw, at most `OutcomeReason.maxMessageLength` (200) characters.
     public var reason: String
     /// How long the panel was up, in milliseconds (0 when nothing was shown).
     public var waitMs: Int

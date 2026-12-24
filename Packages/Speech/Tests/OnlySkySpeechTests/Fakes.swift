@@ -113,13 +113,15 @@ func collect<T>(_ stream: AsyncStream<T>) async -> [T] {
 final class FakeRecognitionEngine: SpeechRecognitionEngine, Sendable {
     private let state = Mutex((prepareCount: 0, calls: [[Float]](), hints: [String?](), inFlight: 0, maxInFlight: 0))
     private let text: String
+    private let confidence: Double?
     private let gate: Gate?
     private let prepareGate: Gate?
 
     /// With a gate, every call blocks until it opens, then (like FluidAudio before its encoder) throws
     /// `CancellationError` if its task was cancelled meanwhile.
-    init(text: String = "apri safari", gate: Gate? = nil, prepareGate: Gate? = nil) {
+    init(text: String = "apri safari", confidence: Double? = nil, gate: Gate? = nil, prepareGate: Gate? = nil) {
         self.text = text
+        self.confidence = confidence
         self.gate = gate
         self.prepareGate = prepareGate
     }
@@ -149,7 +151,7 @@ final class FakeRecognitionEngine: SpeechRecognitionEngine, Sendable {
             await gate.wait()
             try Task.checkCancellation()
         }
-        return RecognizedSpeech(text: text, language: nil)
+        return RecognizedSpeech(text: text, language: nil, confidence: confidence)
     }
 }
 
@@ -163,7 +165,7 @@ final class FakeParakeetDecoder: ParakeetDecoding, Sendable {
     var sawCancellation: Bool { state.withLock { $0.sawCancellation } }
     var hints: [String?] { state.withLock { $0.hints } }
 
-    func decode(_ samples: [Float], languageHint: String?) async throws -> String {
+    func decode(_ samples: [Float], languageHint: String?) async throws -> RecognizedSpeech {
         state.withLock {
             $0.calls += 1
             $0.hints.append(languageHint)
@@ -173,7 +175,7 @@ final class FakeParakeetDecoder: ParakeetDecoding, Sendable {
             state.withLock { $0.sawCancellation = true }
             throw CancellationError()
         }
-        return "apri safari"
+        return RecognizedSpeech(text: "apri safari", confidence: 0.9)
     }
 }
 

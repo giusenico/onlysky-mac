@@ -63,80 +63,84 @@ public struct ApprovalPrompt: Equatable, Sendable {
     /// The app the action is for, shown in its own row (first, with the app's icon) — never as a text line
     /// that a label could imitate.
     public var appName: String {
-        let name = ItalianText.clean(request.appName, maxLength: ItalianText.maxLabelLength)
-        return name.trimmingCharacters(in: .whitespaces).isEmpty ? "sconosciuta" : name
+        let name = DisplayText.clean(request.appName, maxLength: DisplayText.maxLabelLength)
+        return name.trimmingCharacters(in: .whitespaces).isEmpty ? tr("sconosciuta", "unknown") : name
     }
 
     /// "Premere «Invia»", "Premere un pulsante", "Premere questo elemento"; for a `type`, where it goes and a
     /// pointer to the box with the whole text. Never an id or coordinates.
     public var actionText: String {
         guard case .type(let element, _) = request.action else {
-            return ItalianText.capitalized(ItalianText.describe(request.action, targetLabel: request.targetLabel, targetRole: request.targetRole))
+            return DisplayText.capitalized(DisplayText.describe(request.action, targetLabel: request.targetLabel, targetRole: request.targetRole))
         }
-        if let named = quotedLabel ?? request.targetRole.flatMap(ActionLine.roleName) { return "Scrivere il testo qui sotto in \(named)" }
-        if element != nil { return "Scrivere il testo qui sotto in \(ItalianText.unnamedElement)" }
-        return "Scrivere il testo qui sotto"
+        let named = quotedLabel ?? request.targetRole.flatMap(ActionLine.roleName) ?? (element == nil ? nil : DisplayText.unnamedElement)
+        guard let named else { return tr("Scrivere il testo qui sotto", "Type the text below") }
+        return tr("Scrivere il testo qui sotto in \(named)", "Type the text below in \(named)")
     }
 
     /// The target's label, sanitised, clipped and quoted; nil when there is nothing visible in it.
     private var quotedLabel: String? {
-        request.targetLabel.flatMap { ItalianText.quotedIfVisible($0, maxLength: ItalianText.maxLabelLength) }
+        request.targetLabel.flatMap { DisplayText.quotedIfVisible($0, maxLength: DisplayText.maxLabelLength) }
     }
 
     /// The DSL's own cap on typed text; anything beyond it is cut visibly (never silently).
     public static let typedTextCap = 2000
-    public static let typedHeader = "Testo da scrivere"
+    public static var typedHeader: String { tr("Testo da scrivere", "Text to type") }
 
-    /// The whole text a `type` would write, made visible (`ItalianText.typedForApproval`); nil otherwise.
+    /// The whole text a `type` would write, made visible (`DisplayText.typedForApproval`); nil otherwise.
     public var typedText: String? {
         guard case .type(_, let text) = request.action else { return nil }
-        return ItalianText.typedForApproval(text, cap: Self.typedTextCap)
+        return DisplayText.typedForApproval(text, cap: Self.typedTextCap)
     }
 
     /// «412 caratteri» / «1 carattere»: the text's real length; nil for other actions.
     public var typedCountText: String? {
         guard case .type(_, let text) = request.action else { return nil }
-        let count = text.count
-        return count == 1 ? "1 carattere" : "\(ItalianText.grouped(count)) caratteri"
+        guard text.count != 1 else { return tr("1 carattere", "1 character") }
+        let count = DisplayText.grouped(text.count)
+        return tr("\(count) caratteri", "\(count) characters")
     }
 
     /// "Elemento: «Invia»"; nil without a label.
     public var targetText: String? {
-        quotedLabel.map { "Elemento: \($0)" }
+        quotedLabel.map { tr("Elemento: \($0)", "Item: \($0)") }
     }
 
     public var reasonText: String {
-        "Motivo: \(ItalianText.clean(request.reason, maxLength: 200))"
+        let reason = DisplayText.clean(request.reason, maxLength: 200)
+        return tr("Motivo: \(reason)", "Reason: \(reason)")
     }
 
     // MARK: - The planner's own confirmation (`request_confirmation`)
 
     /// The title of an action's confirmation.
-    public static let actionHeading = "Confermi questa azione?"
+    public static var actionHeading: String { tr("Confermi questa azione?", "Confirm this action?") }
     /// Kit keeps the summary to one line of at most 200 characters; past that the cut is visible.
     public static let plannerSummaryCap = 200
-    public static let plannerEmptySummary = "Nessun dettaglio."
+    public static var plannerEmptySummary: String { tr("Nessun dettaglio.", "No details.") }
 
     /// Above the control, and above the model's words: which is which.
-    public static let controlCaption = "Elemento sullo schermo"
-    public static let descriptionCaption = "Descrizione di OnlySky"
+    public static var controlCaption: String { tr("Elemento sullo schermo", "Item on the screen") }
+    public static var descriptionCaption: String { tr("Descrizione di OnlySky", "OnlySky’s description") }
     /// The control's label is what gets approved and has two lines to itself: longer than other labels, so an
     /// amount or a name further in is not cut off.
     static let maxControlLabelLength = 85
     /// A control with no label and no role that says anything.
-    static let unnamedControl = "un elemento"
+    static var unnamedControl: String { tr("un elemento", "an item") }
     /// Unbound: approving lets the planner go on, and covers no action.
-    public static let askedAgain = "Se la prossima azione è rischiosa, te lo chiedo di nuovo."
+    public static var askedAgain: String {
+        tr("Se la prossima azione è rischiosa, te lo chiedo di nuovo.", "If the next action is risky, I’ll ask you again.")
+    }
 
     /// Bound planner request: the control on screen that the approval covers — its label («Acquista ora»), else
     /// its role in words («Un pulsante»). Never the model's words; nil for the other requests.
     public var controlText: String? {
-        controlName.map(ItalianText.capitalized)
+        controlName.map(DisplayText.capitalized)
     }
 
     private var controlName: String? {
         guard kind == .boundPlanner else { return nil }
-        let label = request.targetLabel.flatMap { ItalianText.quotedIfVisible($0, maxLength: Self.maxControlLabelLength) }
+        let label = request.targetLabel.flatMap { DisplayText.quotedIfVisible($0, maxLength: Self.maxControlLabelLength) }
         return label ?? request.targetRole.flatMap(ActionLine.roleName) ?? Self.unnamedControl
     }
 
@@ -151,36 +155,45 @@ public struct ApprovalPrompt: Equatable, Sendable {
     public var plannerSummary: String? {
         guard let summary = PlannerConfirmationText.summary(in: request) else { return nil }
         let words = summary.split { $0.isWhitespace && !$0.isNewline }.joined(separator: " ")
-        let shown = ItalianText.typedForApproval(words, cap: Self.plannerSummaryCap)
+        let shown = DisplayText.typedForApproval(words, cap: Self.plannerSummaryCap)
         return shown.isEmpty ? Self.plannerEmptySummary : shown
     }
 
-    /// The panel's title: Kit's heading for the planner's request, «Confermi questa azione?» otherwise.
+    /// The panel's title: Kit's heading for the planner's request, `actionHeading` otherwise.
     public var headingText: String {
         kind == .action ? Self.actionHeading : PlannerConfirmationText.heading
     }
 
-    public static let sendTitle = "Invia"
-    public static let confirmTitle = "Conferma"
+    public static var sendTitle: String { tr("Invia", "Send") }
+    public static var confirmTitle: String { tr("Conferma", "Confirm") }
 
     /// The button's title: «Invia» when what is approved sends something, else «Conferma». One of two fixed words, never text from the
-    /// screen or the model.
+    /// screen or the model. It only names what is approved: whether it is asked at all is Core's.
     public var approveTitle: String {
         let said: String
         switch kind {
         case .action:
-            let quoted = request.reason.split(separator: "«", maxSplits: 1).dropFirst().first
-            said = request.reason.hasPrefix("invio di ") ? request.reason : quoted.map(String.init) ?? request.targetLabel ?? ""
+            let quoted = request.reason.split(maxSplits: 1, whereSeparator: { "«“".contains($0) }).dropFirst().first
+            let saysSending = Self.sendingPrefixes.contains { request.reason.lowercased().hasPrefix($0) }
+            said = saysSending ? request.reason : quoted.map(String.init) ?? request.targetLabel ?? ""
         case .boundPlanner: said = request.targetLabel ?? ""
         case .unboundPlanner: said = plannerSummary ?? ""
         }
-        let first = TextNormalizer.normalize(said).split(separator: " ").first { !["sto", "per", "ora", "adesso"].contains($0) }
+        let first = TextNormalizer.normalize(said).split(separator: " ").first { !Self.wordsBeforeTheVerb.contains(String($0)) }
         return first.map { Self.sendWords.contains(String($0)) } == true ? Self.sendTitle : Self.confirmTitle
     }
 
+    /// Words read in what is asked, not shown: in both languages whatever the interface's is, since a button on the screen speaks its
+    /// app's language and a request already waiting keeps the language it was made in.
     private static let sendWords: Set<String> = [
         "invia", "invio", "inviare", "invialo", "inviala", "inoltra", "inoltro", "inoltrare", "manda", "mando", "mandare", "spedisci",
-        "spedisco", "spedire", "send", "sending",
+        "spedisco", "spedire", "send", "sending", "forward", "forwarding",
+    ]
+    /// Core's reasons for sending with no quoted button: «invio di …», “sending …”.
+    private static let sendingPrefixes = ["invio di ", "sending "]
+    /// «Sto per inviare…», “I’m about to send…”: what may stand before the verb.
+    private static let wordsBeforeTheVerb: Set<String> = [
+        "sto", "per", "ora", "adesso", "i", "m", "am", "ll", "will", "now", "about", "going", "to",
     ]
 
     /// The action, its element and the gate's reason: not for the planner's request (it has no action of its
@@ -203,8 +216,8 @@ public struct ApprovalPrompt: Equatable, Sendable {
         text.last.map { ".?!…".contains($0) } ?? true ? text : text + "."
     }
 
-    public static let locationShownText = "Posizione: riquadro tratteggiato sullo schermo"
-    public static let locationUnavailableText = "Posizione non disponibile"
+    public static var locationShownText: String { tr("Posizione: riquadro tratteggiato sullo schermo", "Location: the dashed box on the screen") }
+    public static var locationUnavailableText: String { tr("Posizione non disponibile", "Location not available") }
 
     /// Where the action will land (top-left screen points): the request's frame when it is usable.
     public var targetFrame: CGRect? {
@@ -233,11 +246,17 @@ public final class ApprovalModel: ObservableObject {
     public static let maxReadingTime: TimeInterval = 110
     /// A click begun less than this after the panel appeared (by the event's timestamp) is ignored; Esc works at once.
     public static let armingDelay: TimeInterval = 0.7
-    public static let clickToFocusText = "Clicca qui per usare Esc"
-    public static let untrustedKeyText = "Tasto non accettato: l'input non risulta dalla tastiera fisica"
-    public static let untrustedClickText = "Clic non accettato: non risulta dal mouse o dal trackpad"
-    public static let scrollToReadText = "Scorri per leggere tutto"
-    public static let mustScrollText = "Per approvare, scorri prima fino alla fine del testo"
+    public static var clickToFocusText: String { tr("Clicca qui per usare Esc", "Click here to use Esc") }
+    public static var untrustedKeyText: String {
+        tr("Tasto non accettato: l'input non risulta dalla tastiera fisica", "Key not accepted: it didn’t come from the physical keyboard")
+    }
+    public static var untrustedClickText: String {
+        tr("Clic non accettato: non risulta dal mouse o dal trackpad", "Click not accepted: it didn’t come from the mouse or trackpad")
+    }
+    public static var scrollToReadText: String { tr("Scorri per leggere tutto", "Scroll to read it all") }
+    public static var mustScrollText: String {
+        tr("Per approvare, scorri prima fino alla fine del testo", "To approve, scroll to the end of the text first")
+    }
     /// ↓ and Page Down page through the typed text; End jumps to its end (trusted key-downs only).
     static let pageDownKeys: Set<UInt16> = [125, 121]
     static let endKey: UInt16 = 119
@@ -393,9 +412,12 @@ public final class ApprovalModel: ObservableObject {
     }
 
     /// The panel's last line.
-    public static let onlyClickText = "Vale solo il tuo clic: la voce non approva mai."
+    public static var onlyClickText: String {
+        tr("Vale solo il tuo clic: la voce non approva mai.", "Only your click counts: your voice never approves.")
+    }
     public static func heardText(_ said: String) -> String {
-        "Vale solo il tuo clic. Ho sentito: «\(ItalianText.clean(said, maxLength: ItalianText.maxLabelLength))»"
+        let words = DisplayText.clean(said, maxLength: DisplayText.maxLabelLength)
+        return tr("Vale solo il tuo clic. Ho sentito: «\(words)»", "Only your click counts. I heard: “\(words)”")
     }
 
     /// The owner's words were kept for the task (`SessionEvent.instructionQueued`).
@@ -403,6 +425,9 @@ public final class ApprovalModel: ObservableObject {
         guard prompt != nil else { return }
         heard = text
     }
+
+    /// The panel writes its own words again.
+    public func languageChanged() { objectWillChange.send() }
 
     /// Answers a pending request "denied" and dismisses the panel (the session is being replaced).
     public func denyPending() {
@@ -413,8 +438,8 @@ public final class ApprovalModel: ObservableObject {
     /// Logged publicly (ids and a flag only, nothing typed) so a live test can tell why keys are refused.
     private func reportUntrusted(_ event: ApprovalKeyEvent, _ notice: String) {
         let diagnostic = ApprovalKeyDiagnostic(event)
-        let state = diagnostic.sourceStateID.map(String.init) ?? "illeggibile"
-        let pid = diagnostic.sourcePID.map(String.init) ?? "illeggibile"
+        let state = diagnostic.sourceStateID.map(String.init) ?? "unreadable"
+        let pid = diagnostic.sourcePID.map(String.init) ?? "unreadable"
         Self.logger.notice(
             "approval key refused: keyCode=\(diagnostic.keyCode, privacy: .public) stateID=\(state, privacy: .public) sourcePID=\(pid, privacy: .public) marker=\(diagnostic.markerMatched, privacy: .public)"
         )

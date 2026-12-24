@@ -16,7 +16,7 @@ public enum VoiceStatus: Equatable, Sendable {
     /// `prepare()` of the transcriber has not finished yet ("voce in preparazione").
     case preparing
     case ready
-    /// `prepare()` failed; carries a readable Italian message. Text input keeps working.
+    /// `prepare()` failed; carries a readable message. Text input keeps working.
     case unavailable(String)
 }
 
@@ -58,7 +58,7 @@ public enum SessionEvent: Equatable, Sendable {
     /// Never the turn's reply: the running turn's `.replyPartial`, `.spoke`, state and actions are untouched, so the
     /// app shows it without hiding what the task is doing.
     case aside(String, done: Bool)
-    /// The turn (or the voice input) ended with a readable Italian error.
+    /// The turn (or the voice input) ended with a readable error.
     case failed(String)
     case finished(TurnRecord)
     /// The push-to-talk readiness changed, or the talk key was pressed while the voice is not ready.
@@ -81,7 +81,7 @@ public enum SessionEvent: Equatable, Sendable {
     /// at its next request, or it becomes the next turn when the running route cannot take it.
     case instructionQueued(String)
     /// The planner points at where the owner should act: in guide mode («Guida»), or asked to show or teach. `point` is in global screen
-    /// points (origin top-left of the main display, as `CGEvent` uses them); `note` is a short Italian
+    /// points (origin top-left of the main display, as `CGEvent` uses them); `note` is a short
     /// instruction written by the model (plain text, at most 200 characters). Each point replaces the
     /// previous mark.
     case guidancePoint(point: CGPoint, note: String)
@@ -130,7 +130,7 @@ public struct OwnerVoiceState: Equatable, Sendable {
     }
 }
 
-/// What happens while the owner's voice is learned (`Session.beginVoiceEnrolment`). The texts are readable Italian lines.
+/// What happens while the owner's voice is learned (`Session.beginVoiceEnrolment`). The texts are readable lines.
 /// `learned` and `failed` are the last.
 public enum VoiceEnrolmentEvent: Equatable, Sendable {
     /// OnlySky hears: the owner may say the first sentence. After each `accepted` or `refused` it is ready for the next one.
@@ -146,7 +146,7 @@ public enum VoiceEnrolmentEvent: Equatable, Sendable {
     case failed(String)
 }
 
-/// Where continuous listening stands. `failed` carries a readable Italian message; the microphone is
+/// Where continuous listening stands. `failed` carries a readable message; the microphone is
 /// released in every state but `starting` and `on`.
 public enum ContinuousListeningStatus: Equatable, Sendable {
     case off, starting, on

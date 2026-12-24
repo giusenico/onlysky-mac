@@ -146,9 +146,10 @@ public final class ParakeetTranscriber: SpeechTranscribing, SpeechPreparing, Spe
         let recognized = try await decodes.run(priority) { [engine, decoderHint] in
             try await engine.transcribe(samples, languageHint: decoderHint)
         }
-        let checked = ScriptGuard.check(
+        var checked = ScriptGuard.check(
             Transcript(text: recognized.text, language: recognized.language, isFinal: true),
             expectedLanguages: expectedLanguages)
+        checked.confidence = recognized.confidence
         if checked.scriptMismatch {
             speechLog.info("Transcript decoded in an unexpected script; returned transliterated to Latin")
         }
@@ -182,7 +183,9 @@ extension ParakeetTranscriber: PartialTranscribing {}
 
 struct RecognizedSpeech: Sendable, Equatable {
     var text: String
-    var language: String?
+    var language: String? = nil
+    /// From 0 to 1; `nil` if the engine does not say.
+    var confidence: Double? = nil
 }
 
 /// The model behind `ParakeetTranscriber`; faked in tests.
@@ -198,16 +201,17 @@ protocol SpeechRecognitionEngine: Sendable {
 /// engine's own wrapping, cancellation included, is tested without the model).
 protocol ParakeetDecoding: Sendable {
     /// `languageHint`: a FluidAudio `Language` raw value, or `nil`.
-    func decode(_ samples: [Float], languageHint: String?) async throws -> String
+    func decode(_ samples: [Float], languageHint: String?) async throws -> RecognizedSpeech
 }
 
 extension AsrManager: ParakeetDecoding {
-    func decode(_ samples: [Float], languageHint: String?) async throws -> String {
+    func decode(_ samples: [Float], languageHint: String?) async throws -> RecognizedSpeech {
         // FluidAudio's script filter (`Shared/TokenLanguageFilter.swift`, applied by the v3 TDT decoder).
         let language = languageHint.flatMap(Language.init(rawValue:))
         // A fresh decoder state per call: each call is a whole, independent utterance.
         var decoderState = try TdtDecoderState(decoderLayers: decoderLayerCount)
-        return try await transcribe(samples, decoderState: &decoderState, language: language).text
+        let result = try await transcribe(samples, decoderState: &decoderState, language: language)
+        return RecognizedSpeech(text: result.text, confidence: Double(result.confidence))
     }
 }
 
@@ -247,7 +251,6 @@ final class FluidParakeetEngine: SpeechRecognitionEngine {
 
     func transcribe(_ samples: [Float], languageHint: String?) async throws -> RecognizedSpeech {
         guard let decoder = loader.loadedValue else { throw SpeechModelError.notPrepared }
-        let text = try await queue.run(.high) { try await decoder.decode(samples, languageHint: languageHint) }
-        return RecognizedSpeech(text: text, language: nil)
+        return try await queue.run(.high) { try await decoder.decode(samples, languageHint: languageHint) }
     }
 }

@@ -67,7 +67,7 @@ private struct MenuStage: View {
                 Spacer()
                 Image(systemName: "wifi")
                 Image(nsImage: StatusIcon.image(state: .idle, continuousListening: true)).renderingMode(.template)
-                Text(verbatim: "gio 12 mar  10:24").font(.system(size: 13, weight: .medium))
+                Text(verbatim: tr("gio 12 mar  10:24", "Thu Mar 12  10:24 AM")).font(.system(size: 13, weight: .medium))
             }
             .padding(.horizontal, 14)
             .frame(width: 420, height: 30)
@@ -148,8 +148,8 @@ private struct IconStage: View {
 
     var body: some View {
         let states: [(SessionState, Bool, String)] = [
-            (.idle, false, "pronto"), (.idle, true, "in ascolto"), (.listening, false, "ascolto"), (.thinking, false, "penso"), (.acting, false, "agisco"),
-            (.awaitingConfirmation, false, "attesa conferma"), (.background, false, "in background"),
+            (.idle, false, tr("pronto", "ready")), (.idle, true, tr("in ascolto", "listening")), (.listening, false, tr("ascolto", "hearing")), (.thinking, false, tr("penso", "thinking")), (.acting, false, tr("agisco", "acting")),
+            (.awaitingConfirmation, false, tr("attesa conferma", "waiting")), (.background, false, tr("in background", "background")),
         ]
         HStack(spacing: 0) {
             ForEach(Array(states.enumerated()), id: \.offset) { _, item in
@@ -186,7 +186,7 @@ private struct RingStage: View {
         let strips = OverlayGeometry.ringStrips(around: target, thickness: RingDisplay.thickness(.awaitingConfirmation), gap: RingDisplay.gap)
         ZStack(alignment: .topLeading) {
             PlainBackdrop(dark: dark)
-            Text(verbatim: "Acquista ora").font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
+            Text(verbatim: tr("Acquista ora", "Buy Now")).font(.system(size: 13, weight: .medium)).foregroundStyle(.white)
                 .frame(width: target.width, height: target.height)
                 .background(Color.blue, in: RoundedRectangle(cornerRadius: 7))
                 .offset(x: target.minX, y: target.minY)
@@ -260,15 +260,15 @@ private final class SilentPresenter: ApprovalPresenting {
     func dismiss() {}
 }
 
-@Suite("UI previews of the new look (opt-in)", .enabled(if: PreviewOutput.isEnabled))
+@Suite("UI previews of the new look (opt-in)", .enabled(if: PreviewOutput.isEnabled), .inEachLanguage)
 @MainActor
 struct UIPreviewNewLookTests {
     @Test("Moments of the bar's movements: opening from rest, thinking, a reply forming, a slab growing")
     func moments() throws {
         let resting = try #require(BarScenes.content(continuous: true, []))
-        let listening = try #require(BarScenes.content(continuous: true, [.partial("apri le impostazioni del")]))
+        let listening = try #require(BarScenes.content(continuous: true, [.partial(tr("apri le impostazioni del", "open Wi-Fi set"))]))
         let thinking = try #require(BarScenes.content([.heard(BarScenes.sentence), .state(.thinking)]))
-        let reply = try #require(BarScenes.content([.heard("che tempo fa domani?"), .state(.idle), .spoke(AsideScenes.short)]))
+        let reply = try #require(BarScenes.content([.heard(tr("che tempo fa domani?", "what’s the weather tomorrow?")), .state(.idle), .spoke(AsideScenes.short)]))
         func size(_ content: BarContent) -> CGSize { NSHostingView(rootView: BarView(content: content)).fittingSize }
         func frame(_ size: CGSize) -> CGRect { CGRect(x: -size.width / 2, y: 0, width: size.width, height: size.height) }
         let opening = BarGlide(from: frame(size(resting)), to: frame(size(listening)))
@@ -276,16 +276,16 @@ struct UIPreviewNewLookTests {
         for dark in [false, true] {
             let look = dark ? "dark" : "light"
             let times = [0, 0.05, 0.12, SkyMotion.glide]
-            try OffscreenRenderer.picture(MomentsStage(title: "Da riposo ad ascolto (0,32 s)", moments: ["riposo"] + times.dropFirst().map(Self.milliseconds), dark: dark) { index in
+            try OffscreenRenderer.picture(MomentsStage(title: tr("Da riposo ad ascolto (0,32 s)", "From rest to listening (0.32 s)"), moments: [tr("riposo", "rest")] + times.dropFirst().map(Self.milliseconds), dark: dark) { index in
                 index == 0 ? AnyView(BarOnStage(content: resting)) : AnyView(GlidingBar(content: listening, size: opening.frame(at: times[index]).size))
             }, name: "movimento-1-riposo-ascolto-\(look)", dark: dark)
-            try OffscreenRenderer.picture(MomentsStage(title: "Mentre pensa: le nuvole passano (un giro in 4,2 s)", moments: ["0,3 s", "1,4 s", "2,3 s", "3,4 s"], dark: dark) { index in
+            try OffscreenRenderer.picture(MomentsStage(title: tr("Mentre pensa: le nuvole passano (un giro in 4,2 s)", "While it thinks: the clouds go by (one turn in 4.2 s)"), moments: ["0,3 s", "1,4 s", "2,3 s", "3,4 s"], dark: dark) { index in
                 BarOnStage(content: thinking, moment: BarMoment(time: [0.3, 1.4, 2.3, 3.4][index]))
             }, name: "movimento-2-pensa-\(look)", dark: dark)
-            try OffscreenRenderer.picture(MomentsStage(title: "La risposta si forma (al massimo 0,55 s)", moments: ["60 ms", "180 ms", "350 ms", "550 ms"], dark: dark) { index in
+            try OffscreenRenderer.picture(MomentsStage(title: tr("La risposta si forma (al massimo 0,55 s)", "The reply forms (0.55 s at most)"), moments: ["60 ms", "180 ms", "350 ms", "550 ms"], dark: dark) { index in
                 BarOnStage(content: reply, moment: BarMoment(formed: [0.12, 0.4, 0.75, 1][index]))
             }, name: "movimento-3-risposta-\(look)", dark: dark)
-            try OffscreenRenderer.picture(MomentsStage(title: "La barra cresce con quello che dice (0,32 s)", moments: times.map(Self.milliseconds), dark: dark) { index in
+            try OffscreenRenderer.picture(MomentsStage(title: tr("La barra cresce con quello che dice (0,32 s)", "The bar grows with what it says (0.32 s)"), moments: times.map(Self.milliseconds), dark: dark) { index in
                 GlidingBar(content: thinking, size: growing.frame(at: times[index]).size)
             }, name: "movimento-4-cresce-\(look)", dark: dark)
         }
@@ -295,8 +295,8 @@ struct UIPreviewNewLookTests {
 
     @Test("The reply at each size the owner may choose")
     func sizes() throws {
-        let long = "Ho letto la pagina: parla di tre offerte per Parigi. La più economica parte da Malpensa venerdì alle 7:10 e costa 84 euro, con un solo bagaglio a mano; le altre due partono la sera e costano di più."
-        let reply = try #require(BarScenes.content([.heard("riassumi questa pagina"), .state(.idle), .spoke(long)]))
+        let long = tr("Ho letto la pagina: parla di tre offerte per Parigi. La più economica parte da Malpensa venerdì alle 7:10 e costa 84 euro, con un solo bagaglio a mano; le altre due partono la sera e costano di più.", "I read the page: it has three offers for Paris. The cheapest leaves on Friday at 7:10 AM and costs $84, with one carry-on bag; the other two leave in the evening and cost more.")
+        let reply = try #require(BarScenes.content([.heard(tr("riassumi questa pagina", "summarize this page")), .state(.idle), .spoke(long)]))
         let step = try #require(BarScenes.content([.heard(BarScenes.sentence), .state(.thinking)]))
         for dark in [false, true] {
             let stage = VStack(alignment: .leading, spacing: 18) {
@@ -314,8 +314,8 @@ struct UIPreviewNewLookTests {
     @Test("Reduce Transparency and Increase Contrast: the slab is solid, the edges are strong")
     func accessibility() throws {
         let contents = [
-            BarScenes.content(continuous: true, []), BarScenes.content([.state(.listening), .partial("apri le impostazioni del")]),
-            BarScenes.content([.heard("manda il file a Marco"), .state(.idle), .spoke("Quale Marco: Rossi o Bianchi?")]),
+            BarScenes.content(continuous: true, []), BarScenes.content([.state(.listening), .partial(tr("apri le impostazioni del", "open Wi-Fi set"))]),
+            BarScenes.content([.heard(tr("manda il file a Marco", "send the file to Alex")), .state(.idle), .spoke(tr("Quale Marco: Rossi o Bianchi?", "Which Alex: Reed or Stone?"))]),
             BarScenes.content(AsideScenes.task + [.performed(.press(4), .ok), .aside(AsideScenes.short, done: true)]),
         ].compactMap { $0 }
         for dark in [false, true] {
@@ -385,10 +385,10 @@ struct UIPreviewNewLookTests {
             while !model.isPending { await Task.yield() }
             model.typedTextOverflows(height != nil)
             model.panelKeyStatusChanged(isKey: isKey)
-            if isKey { model.ownerSaid("no aspetta, scrivi che ci vediamo domani alle dieci davanti alla stazione, non oggi") }
+            if isKey { model.ownerSaid(tr("no aspetta, scrivi che ci vediamo domani alle dieci davanti alla stazione, non oggi", "no wait, say we’ll meet tomorrow at ten in front of the station, not today")) }
             let prompt = try #require(model.prompt)
             let view = ApprovalView(
-                prompt: prompt, identity: ApprovalAppIdentity(bundleID: "com.example.app"), location: prompt.locationText(highlighted: true),
+                prompt: prompt, identity: ApprovalAppIdentity(bundleID: "com.example.app"), isLocated: true,
                 textBoxHeight: height ?? ApprovalView.naturalTextHeight(of: prompt.typedText ?? ""), model: model
             )
             for dark in [false, true] {

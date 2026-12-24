@@ -27,22 +27,23 @@ private final class LearningRig {
 
 @Suite("The sentences to read")
 struct EnrolmentSentenceTests {
-    private let sentences = VoiceEnrolmentModel.sentences
+    private let sentences = VoiceEnrolmentModel.sentences(in: .italian)
 
-    @Test("Five and a few spare ones, all different, each 4 to 6 seconds read aloud")
-    func lengths() {
+    @Test("Five and a few spare ones, all different, each 4 to 6 seconds read aloud", arguments: AppLanguage.allCases)
+    func lengths(language: AppLanguage) {
+        let sentences = VoiceEnrolmentModel.sentences(in: language)
         #expect(sentences.count >= 8)
         #expect(Set(sentences).count == sentences.count)
         for sentence in sentences {
-            // Read calmly, Italian goes at about 15 characters a second.
+            // Read calmly, both languages go at about 15 characters a second.
             #expect((62...92).contains(sentence.count), "\(sentence.count): \(sentence)")
             #expect(sentence.hasSuffix("."))
         }
     }
 
-    @Test("None is a command for OnlySky, nor stops it")
-    func noCommands() {
-        for sentence in sentences {
+    @Test("None is a command for OnlySky, nor stops it", arguments: AppLanguage.allCases)
+    func noCommands(language: AppLanguage) {
+        for sentence in VoiceEnrolmentModel.sentences(in: language) {
             for text in [sentence] + sentence.split(separator: ",").map(String.init) {
                 #expect(Router().route(text, snapshot: nil, whileRunning: true) == .planner, "\(text)")
             }
@@ -56,6 +57,29 @@ struct EnrolmentSentenceTests {
             #expect(first.contains(sound), "\(sound)")
         }
     }
+
+    @Test("In English too")
+    func englishSounds() {
+        let first = VoiceEnrolmentModel.sentences(in: .english).prefix(5).joined(separator: " ").lowercased()
+        for sound in ["th", "sh", "ch", "ng", "w", "wh", "r", "s", "v", "f", "b", "p", "d", "g", "k", "oo", "ay"] {
+            #expect(first.contains(sound), "\(sound)")
+        }
+    }
+
+    @Test("They are in the language the owner speaks, not the interface's, from the moment the window opens")
+    @MainActor
+    func spokenLanguage() {
+        var spoken = AppLanguage.english
+        let session = FakeOwnerVoice(OwnerVoiceState(isModelOnDisk: true))
+        let model = VoiceEnrolmentModel(language: { spoken }) { session }
+        #expect(model.sentence == VoiceEnrolmentModel.sentences(in: .english)[0])
+        spoken = .italian
+        model.begin()
+        #expect(model.sentence == VoiceEnrolmentModel.sentences(in: .italian)[0])
+        spoken = .english
+        #expect(model.sentence == VoiceEnrolmentModel.sentences(in: .italian)[0])
+        model.end()
+    }
 }
 
 @Suite("Learning the owner's voice")
@@ -68,10 +92,10 @@ struct VoiceEnrolmentTests {
         #expect(rig.model.phase == .starting)
         #expect(await rig.send(.ready) { rig.model.phase == .hearing })
         #expect(rig.model.progress == "Frase 1 di 5")
-        #expect(rig.model.sentence == VoiceEnrolmentModel.sentences[0])
+        #expect(rig.model.sentence == VoiceEnrolmentModel.sentences(in: .italian)[0])
         for count in 1...4 {
             #expect(await rig.send(.accepted(count, of: 5)) { rig.model.progress == "Frase \(count + 1) di 5" })
-            #expect(rig.model.sentence == VoiceEnrolmentModel.sentences[count])
+            #expect(rig.model.sentence == VoiceEnrolmentModel.sentences(in: .italian)[count])
             #expect(rig.model.phase == .hearing)
         }
         #expect(await rig.send(.accepted(5, of: 5)) { rig.model.phase == .checking })

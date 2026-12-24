@@ -275,7 +275,7 @@ public final class BarModel: ObservableObject, HitTestClearing {
     /// A one-line message from the host (not from the session), shown as a warning.
     public func showNotice(_ text: String) {
         var next = state
-        next.message = BarMessage(kind: .warning, text: ItalianText.clean(text, maxLength: BarReducer.maxMessage))
+        next.message = BarMessage(kind: .warning, text: DisplayText.clean(text, maxLength: BarReducer.maxMessage))
         commit(next)
     }
 
@@ -310,6 +310,9 @@ public final class BarModel: ObservableObject, HitTestClearing {
             self.commit(next)
         }
     }
+
+    /// The bar's own words («In ascolto», «Ci penso…») again, in the new language. What was said in the old one goes as it was said.
+    public func languageChanged() { publish() }
 
     private func publish() {
         let next = computeDisplay()

@@ -32,13 +32,11 @@ extension InstantGrammar {
     private static func openVerb(_ command: UtteranceTokens, _ words: [String], _ opening: UtteranceCursor.Opening) -> (Int, firstPerson: Bool)? {
         for phrase in opening.modal ? EverydayTables.switchAfterModal : EverydayTables.switchPhrases
         where words.starts(with: phrase) && command.words[phrase.count - 1].endsToken { return (phrase.count, false) }
-        guard command.words[0].endsToken, let forms = EverydayTables.openForms[words[0]] else { return nil }
-        // English has one form for both ("can you open…").
-        let english = words[0] == "open" || words[0] == "launch"
+        // English has its own rules (`EnglishCommands`): one form for all, and other things that "open" does.
+        guard command.words[0].endsToken, words[0] != "open", words[0] != "launch", let forms = EverydayTables.openForms[words[0]] else { return nil }
         let allowed = forms.contains { form in
             switch form {
-            case .plain: return (!opening.modal && !opening.clitic) || (opening.modal && english)
-            case .firstPerson: return !opening.modal && !opening.clitic
+            case .plain, .firstPerson: return !opening.modal && !opening.clitic
             case .afterModal: return opening.modal
             case .afterClitic: return opening.clitic && !opening.modal
             }
@@ -153,7 +151,7 @@ struct UtteranceCursor {
         while !isAtEnd {
             // "Mi senti?".
             if texts[index...].starts(with: ["mi", "senti"]) { break }
-            if let prefix = OpenMicTables.easedPrefixes.first(where: { Self.end(of: [$0.words], in: tokens, at: index) != nil }) {
+            if let prefix = OpenMicTables.easedPrefixes.first(where: { $0.words.first == texts[index] && Self.end(of: [$0.words], in: tokens, at: index) != nil }) {
                 take([prefix.words])
                 switch prefix.kind {
                 case .modal: opening.modal = true
@@ -193,7 +191,9 @@ struct UtteranceCursor {
     /// The end of the first of `phrases` found at word `index`, from the start of a token to the end of one.
     static func end(of phrases: [[String]], in tokens: UtteranceTokens, at index: Int) -> Int? {
         guard index < tokens.words.count, index == 0 || tokens.words[index - 1].endsToken else { return nil }
-        for phrase in phrases where index + phrase.count <= tokens.words.count {
+        let word = tokens.words[index].text
+        // The first word alone rules out nearly every phrase.
+        for phrase in phrases where phrase.first == word && index + phrase.count <= tokens.words.count {
             guard tokens.words[index + phrase.count - 1].endsToken, zip(tokens.words[index...], phrase).allSatisfy({ $0.text == $1 }) else { continue }
             return index + phrase.count
         }

@@ -35,12 +35,13 @@ enum ReplyClosing: Equatable, Sendable {
 
     private static func isOffer(_ sentence: String) -> Bool {
         let words = " \(TextNormalizer.normalize(sentence)) "
-        return offers.contains { words.contains(" \($0) ") }
+        return offers.contains { words.contains(" \($0) ") } || words.hasPrefix(" happy to ")
     }
 
     private static let offers = [
         "se vuoi", "se preferisci", "se ti serve", "se ti va", "se intendevi", "fammi sapere", "dimmelo", "dimmi se", "basta dirlo", "basta che me lo dici",
-        "posso anche", "if you want", "if you d like", "if you like", "let me know", "just say", "i can also",
+        "posso anche", "if you want", "if you d like", "if you like", "if you d rather", "if you prefer", "if you meant", "if you need", "let me know",
+        "just say", "just tell me", "just ask", "tell me if", "say the word", "i can also", "i could also", "i d be happy to", "i m happy to", "feel free to",
     ]
 
     private struct Sentence {
@@ -128,13 +129,15 @@ extension Conversation {
         let saidYes = opensWithYes(utterance)
         while let first = words.first, yes.contains(first) { words.removeFirst() }
         let rest = words.joined(separator: " ")
-        return goAheads.contains(rest) || (saidYes && (rest.isEmpty || courtesies.contains(rest)))
+        return goAheads.contains(rest) || EnglishPhrases.goAheads.contains(rest) || EnglishPhrases.isPleaseDo(rest, in: utterance)
+            || (saidYes && (rest.isEmpty || courtesies.contains(rest) || EnglishPhrases.warmth.contains(rest)))
     }
 
-    /// «Sì, aggiungilo». The unaccented «si» only before a pause: «si salva da solo» is no yes.
+    /// «Sì, aggiungilo». The unaccented «si» only before a pause: «si salva da solo» is no yes; nor is «sure enough…».
     static func opensWithYes(_ utterance: String) -> Bool {
         guard let first = plainWords(utterance).first, yes.contains(first) else { return false }
-        return first != "si" || utterance.range(of: #"(?i)(^|\W)(sì|si\s*([,.;:!]|$))"#, options: .regularExpression) != nil
+        return !["si", "sure"].contains(first)
+            || utterance.range(of: #"(?i)(^|\W)(sì|(si|sure)(\s+(please|thanks|thank you))?\s*([,.;:!]|$))"#, options: .regularExpression) != nil
     }
 
     /// Neither a no, nor noise, nor a thank you, nor «capito»: something that can be the answer to a question.
@@ -149,16 +152,15 @@ extension Conversation {
 
     private static func plainWords(_ utterance: String) -> [String] {
         var said = " \(TextNormalizer.normalize(utterance)) "
-        for extra in ["only sky", "open sky", "onlysky", "per favore", "per piacere", "grazie", "please", "thanks", "thank you"] {
+        for extra in ["only sky", "open sky", "onlysky", "per favore", "per piacere", "grazie"] + EnglishPhrases.courtesies {
             said = said.replacingOccurrences(of: " \(extra) ", with: " ")
         }
         return said.split(separator: " ").map(String.init)
     }
 
-    private static let yes: Set<String> = ["si", "yes", "yeah", "yep"]
-    private static let courtesies: Set<String> = ["certo", "dai", "ok", "va bene", "perfetto", "assolutamente", "sure"]
+    private static let yes: Set<String> = ["si", "yes", "yeah", "yep", "yup", "sure"]
+    private static let courtesies: Set<String> = ["certo", "dai", "ok", "va bene", "perfetto", "assolutamente"]
     private static let goAheads: Set<String> = [
-        "procedi", "procedi pure", "vai", "vai pure", "fallo", "fallo pure", "fai pure", "falla", "volentieri", "magari", "do it", "go ahead",
-        "proceed",
+        "procedi", "procedi pure", "vai", "vai pure", "fallo", "fallo pure", "fai pure", "falla", "volentieri", "magari",
     ]
 }

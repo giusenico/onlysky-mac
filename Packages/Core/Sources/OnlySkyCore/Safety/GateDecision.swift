@@ -17,7 +17,7 @@ public enum SafetyProfile: String, Sendable, CaseIterable {
     public var riskThreshold: Double { self == .strict ? 0.6 : 0.85 }
 }
 
-/// Short stable codes for every confirm and deny reason, for the journal (the Italian text may change).
+/// Short stable codes for every confirm and deny reason, for the journal (the text may change, and follows the language).
 public enum GateReasonCode: String, Sendable, CaseIterable {
     case excludedApp = "excluded_app", deniedCommand = "denied_command", typedTextTooLong = "typed_text_too_long"
     case secureFieldTyping = "secure_field_typing", secureFieldKey = "secure_field_key", deniedLabel = "denied_label"

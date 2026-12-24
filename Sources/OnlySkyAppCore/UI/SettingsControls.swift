@@ -1,13 +1,14 @@
 // OnlySkyAppCore — the settings' compound controls: the monthly cap field, the app lists (by name and icon,
 // «Scegli app…» or a bundle ID), and the API key section (also in the onboarding window).
 import AppKit
+import OnlySkyContract
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The monthly API spend cap, in dollars with the Italian decimal comma. The value is applied when the field
+/// The monthly API spend cap, in dollars, with the decimal mark of the interface's language. The value is applied when the field
 /// is committed (Return or leaving it); a value outside 1…1000 is refused and the line under it says so.
 public struct MonthlyCapField: View {
-    static let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "it_IT"))
+    static var format: FloatingPointFormatStyle<Double> { .number.precision(.fractionLength(0...2)).locale(AppLanguage.current.locale) }
 
     @ObservedObject var settings: SettingsModel
     @State private var rejected = false

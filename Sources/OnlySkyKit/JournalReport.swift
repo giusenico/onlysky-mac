@@ -2,6 +2,7 @@
 // journal, groups turns by route, and gives count, median and p95 of the recorded clocks plus the cost.
 // Local files only, no network; nothing of the utterances is printed.
 import Foundation
+import OnlySkyContract
 import OnlySkyCore
 
 public struct JournalReport: Equatable, Sendable {
@@ -123,24 +124,33 @@ public struct JournalReport: Equatable, Sendable {
 
     /// The report as printed by `onlysky bench journal`.
     public func rendered(days: Int) -> [String] {
-        var lines = ["Diario degli ultimi \(days) giorni: \(turns) turni, costo totale \(Self.dollars(costUSD))"]
-        if turns == 0 { lines.append("  nessun turno registrato in questo periodo") }
+        let cost = Self.dollars(costUSD)
+        let english = "Journal of the last \(days == 1 ? "day" : "\(days) days"): \(turns) \(turns == 1 ? "turn" : "turns"), total cost \(cost)"
+        var lines = [tr("Diario degli ultimi \(days) giorni: \(turns) turni, costo totale \(cost)", english)]
+        if turns == 0 { lines.append(tr("  nessun turno registrato in questo periodo", "  no turn recorded in this period")) }
         for route in routes {
-            lines.append("\(route.route): \(route.turns) turni, costo \(Self.dollars(route.costUSD))")
-            lines.append("  prima azione:   \(Self.describe(route.firstAction))")
-            lines.append("  primo token:    \(Self.describe(route.firstToken))")
-            if let firstWords = route.firstWords { lines.append("  prime parole:   \(Self.describe(firstWords))") }
-            lines.append("  totale (ultimo segno registrato): \(Self.describe(route.total))")
+            lines.append(tr("\(route.route): \(route.turns) turni, costo \(Self.dollars(route.costUSD))",
+                "\(route.route): \(route.turns) \(route.turns == 1 ? "turn" : "turns"), cost \(Self.dollars(route.costUSD))"))
+            lines.append(tr("  prima azione:   \(Self.describe(route.firstAction))", "  first action:   \(Self.describe(route.firstAction))"))
+            lines.append(tr("  primo token:    \(Self.describe(route.firstToken))", "  first token:    \(Self.describe(route.firstToken))"))
+            if let firstWords = route.firstWords {
+                lines.append(tr("  prime parole:   \(Self.describe(firstWords))", "  first words:    \(Self.describe(firstWords))"))
+            }
+            lines.append(tr("  totale (ultimo segno registrato): \(Self.describe(route.total))",
+                "  total (last mark recorded): \(Self.describe(route.total))"))
         }
-        if waitsCut > 0 { lines.append("attese interrotte dalle tue parole: \(waitsCut)") }
-        if holds > 0 { lines.append("pause mentre parlavi: \(holds) (\(holdMs) ms in tutto)") }
-        if malformedLines > 0 { lines.append("righe non leggibili saltate: \(malformedLines)") }
+        if waitsCut > 0 { lines.append(tr("attese interrotte dalle tue parole: \(waitsCut)", "waits cut short by your words: \(waitsCut)")) }
+        if holds > 0 {
+            lines.append(tr("pause mentre parlavi: \(holds) (\(holdMs) ms in tutto)", "pauses while you were speaking: \(holds) (\(holdMs) ms in all)"))
+        }
+        if malformedLines > 0 { lines.append(tr("righe non leggibili saltate: \(malformedLines)", "unreadable lines skipped: \(malformedLines)")) }
         return lines
     }
 
     private static func describe(_ stats: Stats?) -> String {
         guard let stats else { return "—" }
-        return "mediana \(stats.median) ms, p95 \(stats.p95) ms (\(stats.count) misure)"
+        return tr("mediana \(stats.median) ms, p95 \(stats.p95) ms (\(stats.count) misure)",
+            "median \(stats.median) ms, p95 \(stats.p95) ms (\(stats.count) \(stats.count == 1 ? "sample" : "samples"))")
     }
 
     private static func dollars(_ amount: Double) -> String {

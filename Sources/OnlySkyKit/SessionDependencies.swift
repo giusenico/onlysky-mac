@@ -32,7 +32,12 @@ public struct SessionDependencies: Sendable {
     var escalation: (any SessionEscalationHandling)?
     /// What model routes say when there is no model: the key is missing (default), or it exists but could
     /// not be read (`LiveComposition` sets that).
-    var modelUnavailableMessage = Messages.missingKey
+    var modelUnavailableMessage: String {
+        get { modelUnavailable() }
+        set { modelUnavailable = { newValue } }
+    }
+    /// Asked each time: the owner may change the interface's language meanwhile.
+    var modelUnavailable: @Sendable () -> String = { Messages.missingKey }
     /// What a model route says when its request found no key: the key is read lazily, at the first request,
     /// so «missing» (absent or blank) or «unreadable» is known only then (`LiveComposition` sets it). nil:
     /// `modelUnavailableMessage`.

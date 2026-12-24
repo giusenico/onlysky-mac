@@ -287,7 +287,7 @@ public struct PlannerReport: Equatable, Sendable {
     /// Model requests sent during the run, a request the API rejected included.
     public let modelRequests: Int
     /// When the API rejected the first request because of the initial observation (HTTP 400) and the run
-    /// started again once without it: the error as shown to the user (Italian, with the API's scrubbed
+    /// started again once without it: the error as shown to the user (with the API's scrubbed
     /// detail), for the journal. nil otherwise.
     public let observationRejection: String?
     /// Marks shown to the owner (`point(at:note:)` calls).
@@ -302,7 +302,7 @@ public struct PlannerReport: Equatable, Sendable {
     public let undeliveredInstructions: [String]
     /// The model had already replied when the extra round for the owner's late words could not complete:
     /// `mayRequest` refused it (the reason, as given), or its request failed before anything of it was done (the
-    /// error, Italian; afterwards the run ends as `.failed` instead). The
+    /// error; afterwards the run ends as `.failed` instead). The
     /// outcome stays that reply (`.done`, `.replied` or `.endedWithoutReply`) and the words are in
     /// `undeliveredInstructions`. nil otherwise.
     public let stopAfterReply: String?
@@ -341,7 +341,7 @@ public struct PlannerReport: Equatable, Sendable {
     }
 }
 
-/// How a planner run ended. Every text is Italian and ready to be shown to the user.
+/// How a planner run ended. Every text is ready to be shown to the user.
 public enum PlannerOutcome: Equatable, Sendable {
     /// The model finished; `summary` is its closing sentence, if it wrote one.
     case done(summary: String?)

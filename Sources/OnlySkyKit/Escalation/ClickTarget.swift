@@ -40,30 +40,33 @@ enum ClickTarget {
     /// The role in words, for the confirmation panel.
     static func roleName(_ role: String) -> String {
         switch canonical(role) {
-        case "button": return "pulsante"
+        case "button": return tr("pulsante", "button")
         case "link": return "link"
-        case "checkbox": return "casella"
-        case "radiobutton": return "pulsante di opzione"
-        case "menuitem": return "voce di menu"
+        case "checkbox": return tr("casella", "checkbox")
+        case "radiobutton": return tr("pulsante di opzione", "radio button")
+        case "menuitem": return tr("voce di menu", "menu item")
         case "menubutton", "popupbutton": return "menu"
-        case "textfield", "textarea", "securetextfield", "searchfield", "combobox": return "campo di testo"
-        case "statictext": return "testo"
-        case "image": return "immagine"
-        case "tab": return "pannello"
-        case "slider": return "cursore"
-        case "disclosuretriangle": return "triangolo di espansione"
-        case "cell": return "cella"
-        case "row": return "riga"
-        case "group": return "gruppo"
-        case "outline", "list": return "elenco"
-        case "table": return "tabella"
-        case "scrollarea": return "area scorrevole"
-        case "webarea": return "pagina web"
-        case "toolbar": return "barra strumenti"
+        case "textfield", "textarea", "securetextfield", "searchfield", "combobox": return tr("campo di testo", "text field")
+        case "statictext": return tr("testo", "text")
+        case "image": return tr("immagine", "image")
+        case "tab": return tr("pannello", "tab")
+        case "slider": return tr("cursore", "slider")
+        case "disclosuretriangle": return tr("triangolo di espansione", "disclosure triangle")
+        case "cell": return tr("cella", "cell")
+        case "row": return tr("riga", "row")
+        case "group": return tr("gruppo", "group")
+        case "outline", "list": return tr("elenco", "list")
+        case "table": return tr("tabella", "table")
+        case "scrollarea": return tr("area scorrevole", "scroll area")
+        case "webarea": return tr("pagina web", "web page")
+        case "toolbar": return tr("barra strumenti", "toolbar")
         case "splitgroup", "layoutarea": return "area"
-        case "tabgroup": return "gruppo di pannelli"
-        case "window": return "finestra"
-        default: return "elemento"
+        case "tabgroup": return tr("gruppo di pannelli", "tab group")
+        case "window": return tr("finestra", "window")
+        default: return unknownRole
         }
     }
+
+    /// `roleName` of a role not listed above.
+    static var unknownRole: String { tr("elemento", "element") }
 }

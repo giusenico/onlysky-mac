@@ -7,10 +7,15 @@ import OnlySkyModels
 import OnlySkyPlatform
 
 enum BenchCommand {
-    static let usage = """
-    uso: onlysky bench ttft [--model <id>] [--samples <n>]   (predefiniti: claude-haiku-5-5, 5)
-         onlysky bench journal [--days <n>]                   (predefinito: 7)
-    """
+    static var usage: String {
+        tr("""
+        uso: onlysky bench ttft [--model <id>] [--samples <n>]   (predefiniti: claude-haiku-5-5, 5)
+             onlysky bench journal [--days <n>]                   (predefinito: 7)
+        """, """
+        usage: onlysky bench ttft [--model <id>] [--samples <n>]   (defaults: claude-haiku-5-5, 5)
+               onlysky bench journal [--days <n>]                   (default: 7)
+        """)
+    }
 
     static func run(_ arguments: [String]) -> Never {
         if arguments.first == "journal" { journal(Array(arguments.dropFirst())) }
@@ -25,11 +30,11 @@ enum BenchCommand {
                 model = value
             case "--samples":
                 guard let value = rest.popFirst(), let count = Int(value), (1...50).contains(count) else {
-                    CLI.usageError("--samples vuole un numero da 1 a 50\n\(usage)")
+                    CLI.usageError(tr("--samples vuole un numero da 1 a 50\n\(usage)", "--samples takes a number from 1 to 50\n\(usage)"))
                 }
                 samples = count
             default:
-                CLI.usageError("opzione sconosciuta '\(option)'\n\(usage)")
+                CLI.usageError(tr("opzione sconosciuta '\(option)'\n\(usage)", "unknown option '\(option)'\n\(usage)"))
             }
         }
 
@@ -51,18 +56,21 @@ enum BenchCommand {
             defer {
                 if let note = LiveComposition.recordLiveMonthlySpend(meter.totalUSD, capUSD: capUSD) { print(note) }
             }
-            print("misuro il tempo al primo token: \(chosenModel), \(sampleCount) richieste in sequenza…")
+            print(tr("misuro il tempo al primo token: \(chosenModel), \(sampleCount) richieste in sequenza…",
+                "measuring the time to first token: \(chosenModel), \(sampleCount) requests in a row…"))
             do {
                 let result = try await TTFTBench(client: client).run(model: chosenModel, samples: sampleCount)
-                print("mediana: \(format(result.p50)) ms")
+                print(tr("mediana: \(format(result.p50)) ms", "median:  \(format(result.p50)) ms"))
                 print("p95:     \(format(result.p95)) ms")
-                print("costo:   $\(String(format: "%.4f", meter.totalUSD))")
+                print(tr("costo:   $\(String(format: "%.4f", meter.totalUSD))", "cost:    $\(String(format: "%.4f", meter.totalUSD))"))
                 return 0
             } catch TTFTBenchError.noTextReceived {
-                CLI.printError("bench non riuscito: una risposta è arrivata senza testo (rifiuto o token esauriti)")
+                CLI.printError(tr("bench non riuscito: una risposta è arrivata senza testo (rifiuto o token esauriti)",
+                    "the bench failed: a response arrived with no text (a refusal, or it ran out of tokens)"))
                 return 1
             } catch {
-                CLI.printError("bench non riuscito: \(ModelErrorText.message(for: error))")
+                CLI.printError(tr("bench non riuscito: \(ModelErrorText.message(for: error))",
+                    "the bench failed: \(ModelErrorText.message(for: error))"))
                 return 1
             }
         }
@@ -80,11 +88,11 @@ enum BenchCommand {
             switch option {
             case "--days":
                 guard let value = rest.popFirst(), let count = Int(value), (1...365).contains(count) else {
-                    CLI.usageError("--days vuole un numero da 1 a 365\n\(usage)")
+                    CLI.usageError(tr("--days vuole un numero da 1 a 365\n\(usage)", "--days takes a number from 1 to 365\n\(usage)"))
                 }
                 days = count
             default:
-                CLI.usageError("opzione sconosciuta '\(option)'\n\(usage)")
+                CLI.usageError(tr("opzione sconosciuta '\(option)'\n\(usage)", "unknown option '\(option)'\n\(usage)"))
             }
         }
         let report = JournalReport.load(days: days)

@@ -2,19 +2,20 @@
 // `ONLYSKY_UI_PREVIEWS=<folder> swift test --filter UIPreview`.
 import CoreGraphics
 import Foundation
+import OnlySkyContract
 import OnlySkyKit
 import SwiftUI
 import Testing
 @testable import OnlySkyAppCore
 
-@Suite("UIPreview: the owner's voice", .enabled(if: PreviewOutput.folder != nil))
+@Suite("UIPreview: the owner's voice", .enabled(if: PreviewOutput.folder != nil), .inEachLanguage)
 @MainActor
 struct UIPreviewVoice {
     private func voice(_ state: OwnerVoiceState) -> OwnerVoiceModel {
         let session = FakeOwnerVoice(state)
         let model = OwnerVoiceModel(
             store: InMemoryPreferences(),
-            downloadDescription: "Modello per riconoscere chi parla (CAM++): circa 29 MB da Hugging Face (FluidInference/campplus-coreml), scaricato una sola volta e poi caricato dal disco."
+            downloadDescription: tr("Modello per riconoscere chi parla (CAM++): circa 29 MB da Hugging Face (FluidInference/campplus-coreml), scaricato una sola volta e poi caricato dal disco.", "Model that tells who is speaking (CAM++): about 29 MB from Hugging Face (FluidInference/campplus-coreml), downloaded once and then loaded from disk.")
         ) { session }
         model.refresh()
         return model
@@ -26,12 +27,12 @@ struct UIPreviewVoice {
         let listening = ContinuousListeningModel(
             store: InMemoryPreferences(), preparer: PreviewListeningModel(), scheduler: ManualScheduler(), session: { nil }
         )
-        let size = CGSize(width: SettingsTexts.windowWidth, height: 740)
+        let size = CGSize(width: SettingsTexts.windowWidth, height: 800)
         for (name, state) in [
             ("senza-riconoscitore", OwnerVoiceState()), ("senza-voce", OwnerVoiceState(isModelOnDisk: true)),
             ("imparata", OwnerVoiceState(isModelOnDisk: true, isVoiceLearned: true, onlyOwner: true)),
         ] {
-            let view = VoiceSettingsTab(settings: settings, continuousListening: listening, voice: voice(state), learn: {}, forget: {})
+            let view = VoiceSettingsTab(language: .preview(), settings: settings, continuousListening: listening, voice: voice(state), learn: {}, forget: {})
                 .frame(width: size.width, height: size.height)
                 .background(SkyColor.window)
                 .tint(SkyColor.control)
@@ -46,15 +47,15 @@ struct UIPreviewVoice {
         let owner = voice(OwnerVoiceState(isModelOnDisk: true, isVoiceLearned: true))
         for (name, events) in [
             ("lettura", [VoiceEnrolmentEvent.ready, .accepted(1, of: 5)]),
-            ("rifiutata", [.ready, .accepted(1, of: 5), .refused("Ti sento poco: avvicinati al microfono o parla più forte.")]),
+            ("rifiutata", [.ready, .accepted(1, of: 5), .refused(tr("Ti sento poco: avvicinati al microfono o parla più forte.", "I can barely hear you: move closer to the microphone or speak up."))]),
             ("fatto", [.ready, .learned]),
         ] {
             let session = FakeOwnerVoice()
             let model = VoiceEnrolmentModel { session }
             model.begin()
-            _ = await eventually { session.enrolment != nil }
+            #expect(await eventually(timeout: 60) { session.enrolment != nil })
             events.forEach { session.enrolment?.yield($0) }
-            _ = await eventually { events.count == 3 ? model.note != nil : model.phase == .learned || model.progress == "Frase 2 di 5" }
+            #expect(await eventually(timeout: 60) { events.count == 3 ? model.note != nil : model.phase == .learned || model.progress == tr("Frase 2 di 5", "Sentence 2 of 5") })
             for dark in [false, true] {
                 let view = VoiceLearningView(model: model, voice: owner, animates: false) {}
                 try OffscreenRenderer.render(view, name: "impara-\(name)-\(dark ? "dark" : "light")", dark: dark)

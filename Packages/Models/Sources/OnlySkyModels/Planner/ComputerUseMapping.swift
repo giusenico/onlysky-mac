@@ -186,7 +186,7 @@ public enum ComputerUseMapping {
     ) throws -> Call {
         let modifiers = try modifiers(fields, member: member)
         guard let point = try point(fields["coordinate"], geometry: geometry) else {
-            throw ComputerUseMappingError.unsupported("\(member) senza coordinate")
+            throw ComputerUseMappingError.unsupported(tr("\(member) senza coordinate", "\(member) without coordinates"))
         }
         if button == .left, count == 1, modifiers.isEmpty {
             return .actions([.clickPoint(x: point.x, y: point.y)], note: nil)
@@ -281,7 +281,7 @@ public enum ComputerUseMapping {
 
     /// With a coordinate: the pointer moves there, then the scroll happens under it. Modifiers refused.
     private static func scroll(_ fields: [String: JSONValue], geometry: Geometry) throws -> Call {
-        if hasModifiers(fields) { throw ComputerUseMappingError.unsupported("scroll con tasti modificatori") }
+        if hasModifiers(fields) { throw ComputerUseMappingError.unsupported(tr("scroll con tasti modificatori", "scroll with modifier keys")) }
         guard case .string(let name) = fields["scroll_direction"], let direction = ScrollDirection(rawValue: name),
               let amount = fields["scroll_amount"].flatMap(integer), amount >= 1 else {
             throw ComputerUseMappingError.invalidInput("scroll")
@@ -292,7 +292,8 @@ public enum ComputerUseMapping {
             actions.append(.movePointer(x: point.x, y: point.y))
         }
         actions.append(.scroll(direction, amount: min(amount, maxScrollAmount)))
-        return .actions(actions, note: amount > maxScrollAmount ? "Scorrimento limitato a \(maxScrollAmount) scatti." : nil)
+        return .actions(actions, note: amount > maxScrollAmount ? tr("Scorrimento limitato a \(maxScrollAmount) scatti.",
+            "Scrolling limited to \(maxScrollAmount) notches.") : nil)
     }
 
     private static func wait(_ fields: [String: JSONValue]) throws -> Call {
@@ -301,7 +302,7 @@ public enum ComputerUseMapping {
         }
         let requested = (seconds * 1000).rounded()
         guard requested <= Double(maxWaitMilliseconds) else {
-            return .actions([.wait(ms: maxWaitMilliseconds)], note: "Attesa limitata a 5 secondi.")
+            return .actions([.wait(ms: maxWaitMilliseconds)], note: tr("Attesa limitata a 5 secondi.", "Wait limited to 5 seconds."))
         }
         return .actions([.wait(ms: Int(requested))], note: nil)
     }
@@ -352,26 +353,37 @@ public enum ComputerUseMappingError: Error, Equatable, Sendable {
     public var message: String {
         switch self {
         case .textTooLong(let max):
-            "Testo troppo lungo (più di \(max) caratteri). Nessuna azione eseguita: dividilo in più azioni type."
+            tr("Testo troppo lungo (più di \(max) caratteri). Nessuna azione eseguita: dividilo in più azioni type.",
+                "Text too long (more than \(max) characters). No action was performed: split it into several type actions.")
         case .tooManyLines(let max):
-            "Testo con più di \(max) righe. Nessuna azione eseguita: dividilo in più azioni type."
+            tr("Testo con più di \(max) righe. Nessuna azione eseguita: dividilo in più azioni type.",
+                "Text with more than \(max) lines. No action was performed: split it into several type actions.")
         case .textWithControlCharacters:
-            "Il testo contiene un tab o caratteri di controllo non ammessi. Nessuna azione eseguita: per Tab usa "
-                + "l'azione key con Tab, come azione separata."
+            tr("Il testo contiene un tab o caratteri di controllo non ammessi. Nessuna azione eseguita: per Tab usa "
+                    + "l'azione key con Tab, come azione separata.",
+                "The text contains a tab or control characters that are not allowed. No action was performed: for Tab use the key action with "
+                    + "Tab, as a separate action.")
         case .dragTooShort(let minPixels):
-            "Trascinamento troppo corto (estremi a meno di \(minPixels) pixel): non è un trascinamento. Nessuna azione "
-                + "eseguita: per cliccare usa left_click (con text per i tasti modificatori); per piccoli spostamenti usa i tasti freccia."
+            tr("Trascinamento troppo corto (estremi a meno di \(minPixels) pixel): non è un trascinamento. Nessuna azione "
+                    + "eseguita: per cliccare usa left_click (con text per i tasti modificatori); per piccoli spostamenti usa i tasti freccia.",
+                "Drag too short (ends less than \(minPixels) pixels apart): it is not a drag. No action was performed: to click use left_click "
+                    + "(with text for the modifier keys); for small movements use the arrow keys.")
         case .repeatTooLarge(let max):
-            "repeat può essere al massimo \(max). Nessuna azione eseguita: ripeti l'azione key se serve."
+            tr("repeat può essere al massimo \(max). Nessuna azione eseguita: ripeti l'azione key se serve.",
+                "repeat can be at most \(max). No action was performed: repeat the key action if needed.")
         case .unsupported(let what):
-            "azione non supportata: \(what). Usa left_click, right_click, middle_click, double_click o triple_click con "
-                + "una coordinata, left_click_drag, mouse_move, type, key, scroll, wait, zoom o screenshot."
+            tr("azione non supportata: \(what). Usa left_click, right_click, middle_click, double_click o triple_click con "
+                    + "una coordinata, left_click_drag, mouse_move, type, key, scroll, wait, zoom o screenshot.",
+                "action not supported: \(what). Use left_click, right_click, middle_click, double_click or triple_click with a coordinate, "
+                    + "left_click_drag, mouse_move, type, key, scroll, wait, zoom or screenshot.")
         case .unknownKey(let text):
-            "Tasto sconosciuto: \"\(String(text.prefix(40)))\". Nessuna azione eseguita. Usa nomi come Return, Tab, BackSpace, cmd+s."
+            tr("Tasto sconosciuto: \"\(String(text.prefix(40)))\". Nessuna azione eseguita. Usa nomi come Return, Tab, BackSpace, cmd+s.",
+                "Unknown key: \"\(String(text.prefix(40)))\". No action was performed. Use names such as Return, Tab, BackSpace, cmd+s.")
         case .outOfBounds:
-            "Coordinata fuori dallo screenshot. Nessuna azione eseguita: usa i pixel dello screenshot più recente."
+            tr("Coordinata fuori dallo screenshot. Nessuna azione eseguita: usa i pixel dello screenshot più recente.",
+                "Coordinate outside the screenshot. No action was performed: use pixels of the latest screenshot.")
         case .invalidInput(let member):
-            "Input non valido per \(member). Nessuna azione eseguita."
+            tr("Input non valido per \(member). Nessuna azione eseguita.", "Invalid input for \(member). No action was performed.")
         }
     }
 }

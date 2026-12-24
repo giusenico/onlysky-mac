@@ -27,7 +27,7 @@ enum EverydayTables {
         "aprire": [.afterModal], "aprirmi": [.afterModal], "avviare": [.afterModal], "avviarmi": [.afterModal], "lanciare": [.afterModal], "lanciarmi": [.afterModal],
         "avvii": [.afterClitic], "avvi": [.afterClitic], "lanci": [.afterClitic],
     ]
-    static let switchPhrases = phrases(["passa a", "switch to"])
+    static let switchPhrases = phrases(["passa a"])
     static let switchAfterModal = phrases(["passare a"])
 
     static let newArticles: Set<String> = ["un", "una", "a", "an"]
@@ -92,13 +92,14 @@ enum EverydayTables {
     // MARK: A command at the end of a sentence
 
     /// After a comma these open a clause of their own; they are dropped.
-    static let clauseJoiners: Set<String> = ["pero", "ma", "quindi", "allora", "but", "so"]
+    static let clauseJoiners: Set<String> = ["pero", "ma", "quindi", "allora", "but", "so", "however", "anyway"]
     /// "If …, then …".
     static let thenJoiners: Set<String> = ["allora", "so"]
     /// Orders, waits and answers that no other table lists. "Il volume è troppo alto" asks to lower it.
     static let otherOrders: Set<String> = [
         "aspetta", "wait", "aiuto", "help", "ricorda", "ricordami", "ricordati", "remind", "smetti", "lascia", "lasciami", "evita", "conferma", "confermo", "confermalo",
         "approva", "approvo", "procedi", "fallo", "falla", "confirm", "approve", "proceed", "troppo", "troppa", "troppi", "troppe", "too",
+        "remember", "forget", "hold", "avoid", "stay",
     ]
     /// Asks of more than one word, anywhere in what comes before.
     static let askPhrases: [[String]] = OpenMicTables.requestCues + OpenMicTables.talkAsks + looseModals + phrases(["mi servono", "mi servirebbero"])
@@ -134,7 +135,7 @@ enum EverydayTables {
     /// The words that follow are, or may be, somebody else's, or said to somebody else.
     static let reportingWords: Set<String> = [
         "detto", "dice", "dicono", "diceva", "dicevano", "disse", "dico", "dicevo", "chiesto", "chiede", "risposto", "risponde", "ripete", "ripeto", "ripeteva", "urla", "grida",
-        "said", "says", "say", "told", "asked",
+        "said", "says", "say", "told", "asked", "asks", "tells", "wrote", "writes", "texted", "texts", "messaged", "emailed", "replied", "mentioned", "yelled", "shouted", "whispered",
     ]
     static let reportingPhrases = phrases(["c era scritto", "c e scritto", "ha scritto", "hanno scritto", "mi fa", "gli fa", "le fa", "ci fa", "mi fanno"])
     static let quotes: Set<Character> = ["«", "»", "\"", "“", "”", "„", "‹", "›"]

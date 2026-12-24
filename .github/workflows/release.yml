@@ -1,0 +1,39 @@
+name: Release
+
+# A tag such as v0.2.0 builds the app from this source, on GitHub's Mac, and prepares a draft release with it.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the download
+    runs-on: xcode-27
+    timeout-minutes: 40
+    permissions:
+      contents: write # the draft release
+      id-token: write # the attestation is signed by GitHub, with no key of ours
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build, open and package the app
+        env:
+          TAG: ${{ github.ref_name }}
+        run: ONLYSKY_VERSION="${TAG#v}" ./scripts/package.sh --launch
+
+      # Anyone can check that the file was built here from this commit: gh attestation verify OnlySky.dmg -R giusenico/onlysky-mac
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: build/OnlySky.dmg
+
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "OnlySky ${TAG#v}" --notes-file docs/release-notes.md build/OnlySky.dmg build/OnlySky.dmg.sha256

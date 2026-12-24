@@ -387,7 +387,11 @@ extension TurnRun {
         let text = try? await reader.windowText(of: bundleID, maxCharacters: Self.maxWindowText)
         let found = text.flatMap { $0.text.isEmpty ? nil : $0 }
         recorder.record.actions.append(Self.readTextLine)
-        recorder.record.outcomes.append(found.map { "ok: \($0.text.count) caratteri" + ($0.isComplete ? "" : ", non tutto") } ?? "nessun testo")
+        let read = found.map { found in
+            tr("ok: \(found.text.count) caratteri", found.text.count == 1 ? "ok: 1 character" : "ok: \(found.text.count) characters")
+                + (found.isComplete ? "" : tr(", non tutto", ", not all of it"))
+        }
+        recorder.record.outcomes.append(read ?? tr("nessun testo", "no text"))
         return found
     }
 
@@ -515,5 +519,5 @@ extension TurnRun {
 
 /// Stands in for the reason when the table is not live but no read error was kept.
 private struct EscalationTableMissing: Error, LocalizedError {
-    var errorDescription: String? { "tabella degli elementi non disponibile" }
+    var errorDescription: String? { tr("tabella degli elementi non disponibile", "the element table isn’t available") }
 }

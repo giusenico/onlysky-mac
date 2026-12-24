@@ -1,6 +1,6 @@
 // OnlySkyAppCore — the API key field of the settings. The key goes straight from the secure field to the
 // Keychain (service and account as Platform and Kit define them) and the field is emptied at once, whatever
-// the outcome. The UI only ever shows "presente" / "assente", from `contains` (attributes only): the stored
+// the outcome. The UI only ever shows «presente» / «assente», from `contains` (attributes only): the stored
 // value is never read here. Messages never carry the value.
 import Combine
 import Foundation
@@ -21,8 +21,25 @@ public final class APIKeyModel: ObservableObject {
     /// Bound to the `SecureField`; emptied by `save()`.
     @Published public var draft = ""
     @Published public private(set) var status: Status = .absent
-    /// The outcome of the last save/remove, in Italian.
-    @Published public private(set) var message: String?
+    @Published private var outcome: Outcome?
+
+    /// What the last save or removal came to. Kept instead of its text, which follows the interface's language.
+    private enum Outcome {
+        case emptyField, saved, removed
+        case notSaved(String), notRemoved(String)
+    }
+
+    /// The outcome of the last save or removal, in words.
+    public var message: String? {
+        switch outcome {
+        case nil: nil
+        case .emptyField: tr("Incolla la chiave nel campo, poi premi «Salva».", "Paste your key in the field, then click “Save”.")
+        case .saved: tr("Chiave salvata nel Portachiavi.", "Key saved in your Keychain.")
+        case .removed: tr("Chiave rimossa dal Portachiavi.", "Key removed from your Keychain.")
+        case .notSaved(let reason): tr("Salvataggio non riuscito: \(reason)", "Couldn’t save the key: \(reason)")
+        case .notRemoved(let reason): tr("Rimozione non riuscita: \(reason)", "Couldn’t remove the key: \(reason)")
+        }
+    }
 
     /// Called after the stored key changed (saved or removed): the session must be rebuilt.
     public var onChange: (() -> Void)?
@@ -43,7 +60,7 @@ public final class APIKeyModel: ObservableObject {
         refresh()
     }
 
-    public var statusText: String { status == .present ? "presente" : "assente" }
+    public var statusText: String { status == .present ? tr("presente", "saved") : tr("assente", "not set") }
 
     public func refresh() {
         status = store.contains(keyName) ? .present : .absent
@@ -53,15 +70,15 @@ public final class APIKeyModel: ObservableObject {
         let value = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         draft = ""
         guard !value.isEmpty else {
-            message = "Incolla la chiave nel campo, poi premi «Salva»."
+            outcome = .emptyField
             return
         }
         do {
             try store.write(keyName, value: value)
             forgetCachedKey()
-            message = "Chiave salvata nel Portachiavi."
+            outcome = .saved
         } catch {
-            message = "Salvataggio non riuscito: \(Self.describe(error, hiding: value))"
+            outcome = .notSaved(Self.describe(error, hiding: value))
         }
         refresh()
         onChange?()
@@ -72,9 +89,9 @@ public final class APIKeyModel: ObservableObject {
         do {
             try store.delete(keyName)
             forgetCachedKey()
-            message = "Chiave rimossa dal Portachiavi."
+            outcome = .removed
         } catch {
-            message = "Rimozione non riuscita: \(Self.describe(error, hiding: nil))"
+            outcome = .notRemoved(Self.describe(error, hiding: nil))
         }
         refresh()
         onChange?()
@@ -83,8 +100,9 @@ public final class APIKeyModel: ObservableObject {
     /// The error's text without the key and without anything shaped like an Anthropic key.
     static func describe(_ error: Error, hiding secret: String?) -> String {
         var text = (error as? LocalizedError)?.errorDescription ?? (error as NSError).localizedDescription
-        if let secret, !secret.isEmpty { text = text.replacingOccurrences(of: secret, with: "[redatto]") }
-        text = text.replacingOccurrences(of: #"sk-ant-[A-Za-z0-9_\-]+"#, with: "[redatto]", options: .regularExpression)
-        return ItalianText.clean(text, maxLength: 200)
+        let redacted = tr("[redatto]", "[redacted]")
+        if let secret, !secret.isEmpty { text = text.replacingOccurrences(of: secret, with: redacted) }
+        text = text.replacingOccurrences(of: #"sk-ant-[A-Za-z0-9_\-]+"#, with: redacted, options: .regularExpression)
+        return DisplayText.clean(text, maxLength: 200)
     }
 }

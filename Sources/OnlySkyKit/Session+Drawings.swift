@@ -178,9 +178,12 @@ extension TurnRun {
         let answer = await session.draw(change, for: control)
         recorder.record.actions.append(Self.drawLine)
         switch answer {
-        case .shown(let scene): recorder.record.outcomes.append("ok: \(scene.marks.count) segni, \(scene.card == nil ? "nessuna scheda" : "una scheda")")
-        case .tooMany: recorder.record.outcomes.append("troppi segni")
-        case .unavailable: recorder.record.outcomes.append("non disponibile")
+        case .shown(let scene):
+            let marks = scene.marks.count
+            recorder.record.outcomes.append(tr("ok: \(marks) segni, \(scene.card == nil ? "nessuna scheda" : "una scheda")",
+                "ok: \(marks) \(marks == 1 ? "mark" : "marks"), \(scene.card == nil ? "no card" : "one card")"))
+        case .tooMany: recorder.record.outcomes.append(tr("troppi segni", "too many marks"))
+        case .unavailable: recorder.record.outcomes.append(tr("non disponibile", "not available"))
         }
         return answer
     }
@@ -191,10 +194,11 @@ extension TurnRun {
 extension Messages {
     /// What is on the screen now, for the planner's note. Model text, flattened when it was drawn; the planner cleans the note again.
     static func drawnNow(_ scene: ScreenDrawing) -> String {
-        var text = "Disegnato ora da OnlySky sullo schermo (draw_on_screen; gli screenshot non lo mostrano): \(scene.summary)."
+        var text = tr("Disegnato ora da OnlySky sullo schermo (draw_on_screen; gli screenshot non lo mostrano): \(scene.summary).",
+            "Drawn on the screen by OnlySky now (draw_on_screen; the screenshots don’t show it): \(scene.summary).")
         if let rows = scene.card?.rows, !rows.isEmpty {
             let lines = rows.map { row in (row.done.map { $0 ? "[x] " : "[ ] " } ?? "") + row.text }
-            text += " Righe della scheda: \(lines.joined(separator: "; "))."
+            text += tr(" Righe della scheda: \(lines.joined(separator: "; ")).", " Rows of the card: \(lines.joined(separator: "; ")).")
         }
         return text
     }

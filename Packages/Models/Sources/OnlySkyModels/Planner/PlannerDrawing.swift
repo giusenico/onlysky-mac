@@ -76,12 +76,13 @@ public struct ScreenDrawing: Equatable, Sendable {
     /// What is drawn, in a few words: for the call's result and for the note of the turns after it. The title is model text.
     public var summary: String {
         var parts: [String] = []
-        if !marks.isEmpty { parts.append(marks.count == 1 ? "1 segno" : "\(marks.count) segni") }
+        if !marks.isEmpty { parts.append(marks.count == 1 ? tr("1 segno", "1 mark") : tr("\(marks.count) segni", "\(marks.count) marks")) }
         if let card {
-            let rows = card.rows.isEmpty ? "" : card.rows.count == 1 ? " (1 riga)" : " (\(card.rows.count) righe)"
-            parts.append("scheda «\(card.title)»\(rows)")
+            let rows = card.rows.isEmpty ? "" : card.rows.count == 1 ? tr(" (1 riga)", " (1 row)")
+                : tr(" (\(card.rows.count) righe)", " (\(card.rows.count) rows)")
+            parts.append(tr("scheda «\(card.title)»\(rows)", "card “\(card.title)”\(rows)"))
         }
-        return parts.joined(separator: " e ")
+        return parts.joined(separator: tr(" e ", " and "))
     }
 
     /// What is up after `change`; nil when it would be more than `maxMarks` marks (nothing changes then).
@@ -209,21 +210,28 @@ extension PlannerPrompt {
     /// The call as a change in screen points. All of it is right or none of it is drawn: the error says what is wrong.
     static func drawingChange(_ input: JSONValue?, geometry: ComputerUseMapping.Geometry?) throws -> ScreenDrawingChange {
         let mode = input?["mode"]?.stringValue
-        guard mode == "add" || mode == "replace" || mode == "clear", let input else { throw PlannerDrawingError("mode deve essere add, replace o clear") }
+        guard mode == "add" || mode == "replace" || mode == "clear", let input else {
+            throw PlannerDrawingError(tr("mode deve essere add, replace o clear",
+                "mode must be add, replace or clear"))
+        }
         if mode == "clear" { return .clear }
         var drawing = ScreenDrawing()
         let given = try list(input["marks"], named: "marks")
-        guard given.count <= ScreenDrawing.maxMarks else { throw PlannerDrawingError("\(given.count) segni, al massimo \(ScreenDrawing.maxMarks)") }
+        guard given.count <= ScreenDrawing.maxMarks else {
+            throw PlannerDrawingError(tr("\(given.count) segni, al massimo \(ScreenDrawing.maxMarks)",
+                "\(given.count) marks, at most \(ScreenDrawing.maxMarks)"))
+        }
         for (index, mark) in given.enumerated() {
             do { drawing.marks += try marks(mark, geometry: geometry) } catch let error as PlannerDrawingError {
-                throw PlannerDrawingError("segno \(index + 1): \(error.reason)")
+                throw PlannerDrawingError(tr("segno \(index + 1): \(error.reason)", "mark \(index + 1): \(error.reason)"))
             }
         }
         guard drawing.marks.count <= ScreenDrawing.maxMarks else {
-            throw PlannerDrawingError("\(drawing.marks.count) segni contando le scritte accanto, al massimo \(ScreenDrawing.maxMarks)")
+            throw PlannerDrawingError(tr("\(drawing.marks.count) segni contando le scritte accanto, al massimo \(ScreenDrawing.maxMarks)",
+                "\(drawing.marks.count) marks counting the words beside them, at most \(ScreenDrawing.maxMarks)"))
         }
         if let card = input["card"], card != .null { drawing.card = try self.card(card) }
-        guard !drawing.isEmpty else { throw PlannerDrawingError("servono marks, card o tutti e due") }
+        guard !drawing.isEmpty else { throw PlannerDrawingError(tr("servono marks, card o tutti e due", "marks, card or both are needed")) }
         return mode == "add" ? .add(drawing) : .replace(drawing)
     }
 
@@ -231,7 +239,7 @@ extension PlannerPrompt {
         switch value {
         case nil, .null?: return []
         case .array(let items)?: return items
-        default: throw PlannerDrawingError("\(name) deve essere una lista")
+        default: throw PlannerDrawingError(tr("\(name) deve essere una lista", "\(name) must be a list"))
         }
     }
 
@@ -239,29 +247,34 @@ extension PlannerPrompt {
     private static func marks(_ input: JSONValue, geometry: ComputerUseMapping.Geometry?) throws -> [ScreenDrawing.Mark] {
         let name = input["shape"]?.stringValue ?? ""
         guard ["circle", "rectangle", "underline", "arrow", "label"].contains(name) else {
-            throw PlannerDrawingError("shape deve essere circle, rectangle, underline, arrow o label")
+            throw PlannerDrawingError(tr("shape deve essere circle, rectangle, underline, arrow o label",
+                "shape must be circle, rectangle, underline, arrow or label"))
         }
         let colour = try colour(input["color"])
         let words = words(input["text"], maxLength: ScreenDrawing.maxLabelLength)
-        guard let geometry else { throw PlannerDrawingError("manca lo screenshot") }
+        guard let geometry else { throw PlannerDrawingError(tr("manca lo screenshot", "the screenshot is missing")) }
         var at: [Double] = []
         if case .array(let values)? = input["at"] { at = values.compactMap(ComputerUseMapping.number) }
         guard at.count == (name == "label" ? 2 : 4) else {
-            throw PlannerDrawingError(name == "label" ? "at deve essere [x, y]" : "at deve essere [x0, y0, x1, y1]")
+            throw PlannerDrawingError(name == "label" ? tr("at deve essere [x, y]", "at must be [x, y]")
+                : tr("at deve essere [x0, y0, x1, y1]", "at must be [x0, y0, x1, y1]"))
         }
         let first = try place(at[0], at[1], in: geometry)
         if name == "label" {
-            guard let words else { throw PlannerDrawingError("manca text") }
+            guard let words else { throw PlannerDrawingError(tr("manca text", "text is missing")) }
             return [.init(.label(words, at: first), colour: colour)]
         }
         let second = try place(at[2], at[3], in: geometry)
         if name == "arrow" {
-            guard hypot(at[2] - at[0], at[3] - at[1]) >= 20 else { throw PlannerDrawingError("freccia troppo corta, almeno 20 pixel") }
+            guard hypot(at[2] - at[0], at[3] - at[1]) >= 20 else {
+                throw PlannerDrawingError(tr("freccia troppo corta, almeno 20 pixel",
+                    "arrow too short, at least 20 pixels"))
+            }
             return [.init(.arrow(from: first, to: second), colour: colour)] + (words.map { [.init(.label($0, at: first), colour: colour)] } ?? [])
         }
         let region = CGRect(x: min(first.x, second.x), y: min(first.y, second.y), width: abs(first.x - second.x), height: abs(first.y - second.y))
         guard abs(at[2] - at[0]) >= 8, name == "underline" || abs(at[3] - at[1]) >= 8 else {
-            throw PlannerDrawingError("troppo piccolo, almeno 8 pixel per lato")
+            throw PlannerDrawingError(tr("troppo piccolo, almeno 8 pixel per lato", "too small, at least 8 pixels a side"))
         }
         let shape: ScreenDrawing.Shape = name == "circle" ? .circle(region) : name == "rectangle" ? .rectangle(region) : .underline(region)
         guard let words else { return [.init(shape, colour: colour)] }
@@ -277,31 +290,39 @@ extension PlannerPrompt {
     private static func place(_ x: Double, _ y: Double, in geometry: ComputerUseMapping.Geometry) throws -> CGPoint {
         let (width, height) = (Double(geometry.pixelWidth), Double(geometry.pixelHeight))
         guard let point = try? ComputerUseMapping.screenPoint(x: x == width ? x - 1 : x, y: y == height ? y - 1 : y, in: geometry) else {
-            throw PlannerDrawingError("fuori dallo screenshot (\(geometry.pixelWidth) × \(geometry.pixelHeight) pixel)")
+            throw PlannerDrawingError(tr("fuori dallo screenshot (\(geometry.pixelWidth) × \(geometry.pixelHeight) pixel)",
+                "outside the screenshot (\(geometry.pixelWidth) × \(geometry.pixelHeight) pixels)"))
         }
         return CGPoint(x: point.x, y: point.y)
     }
 
     private static func card(_ input: JSONValue) throws -> ScreenDrawing.Card {
-        guard let title = words(input["title"], maxLength: ScreenDrawing.maxTitleLength) else { throw PlannerDrawingError("manca il title della scheda") }
+        guard let title = words(input["title"], maxLength: ScreenDrawing.maxTitleLength) else {
+            throw PlannerDrawingError(tr("manca il title della scheda",
+                "the card’s title is missing"))
+        }
         let given = try list(input["rows"], named: "rows")
         guard given.count <= ScreenDrawing.maxRows else {
-            throw PlannerDrawingError("\(given.count) righe nella scheda, al massimo \(ScreenDrawing.maxRows)")
+            throw PlannerDrawingError(tr("\(given.count) righe nella scheda, al massimo \(ScreenDrawing.maxRows)",
+                "\(given.count) rows in the card, at most \(ScreenDrawing.maxRows)"))
         }
         let rows = try given.enumerated().map { index, row in
-            guard let text = words(row["text"], maxLength: ScreenDrawing.maxRowLength) else { throw PlannerDrawingError("riga \(index + 1) della scheda: manca text") }
+            guard let text = words(row["text"], maxLength: ScreenDrawing.maxRowLength) else {
+                throw PlannerDrawingError(tr("riga \(index + 1) della scheda: manca text",
+                    "row \(index + 1) of the card: text is missing"))
+            }
             guard case .bool(let done)? = row["done"] else { return ScreenDrawing.Row(text) }
             return ScreenDrawing.Row(text, done: done)
         }
         do { return ScreenDrawing.Card(title: title, rows: rows, colour: try colour(input["color"])) } catch let error as PlannerDrawingError {
-            throw PlannerDrawingError("scheda: \(error.reason)")
+            throw PlannerDrawingError(tr("scheda: \(error.reason)", "card: \(error.reason)"))
         }
     }
 
     private static func colour(_ value: JSONValue?) throws -> ScreenDrawing.Colour {
         guard let value, value != .null else { return .blue }
         guard let colour = value.stringValue.flatMap(ScreenDrawing.Colour.init(rawValue:)) else {
-            throw PlannerDrawingError("color deve essere blue, red, orange o green")
+            throw PlannerDrawingError(tr("color deve essere blue, red, orange o green", "color must be blue, red, orange or green"))
         }
         return colour
     }
@@ -313,15 +334,21 @@ extension PlannerPrompt {
 }
 
 extension PlannerMessages {
-    static func invalidDrawing(_ reason: String) -> String { "Disegno non valido: \(reason). Nulla è cambiato sullo schermo." }
+    static func invalidDrawing(_ reason: String) -> String {
+        tr("Disegno non valido: \(reason). Nulla è cambiato sullo schermo.", "Invalid drawing: \(reason). Nothing has changed on the screen.")
+    }
 
     static func drawn(_ drawing: ScreenDrawing) -> String {
-        drawing.isEmpty ? "Tolto tutto: sullo schermo non c'è più nulla di disegnato."
-            : "Disegnato. Sullo schermo ora: \(drawing.summary). I tuoi screenshot non li mostrano."
+        drawing.isEmpty ? tr("Tolto tutto: sullo schermo non c'è più nulla di disegnato.",
+            "Everything is cleared: nothing is drawn on the screen any more.")
+            : tr("Disegnato. Sullo schermo ora: \(drawing.summary). I tuoi screenshot non li mostrano.",
+                "Drawn. On the screen now: \(drawing.summary). Your screenshots do not show it.")
     }
 
     static func tooManyMarks(up: Int) -> String {
-        "Troppi segni: sullo schermo ce ne sono già \(up), al massimo \(ScreenDrawing.maxMarks) in tutto. Nulla è cambiato: usa mode "
-            + "replace, o meno segni."
+        tr("Troppi segni: sullo schermo ce ne sono già \(up), al massimo \(ScreenDrawing.maxMarks) in tutto. Nulla è cambiato: usa mode "
+                + "replace, o meno segni.",
+            "Too many marks: there are already \(up) on the screen, at most \(ScreenDrawing.maxMarks) in all. Nothing has changed: use mode "
+                + "replace, or fewer marks.")
     }
 }

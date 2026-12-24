@@ -169,50 +169,57 @@ struct TurnMemory: Sendable {
             let isBrief = index < brief
             let utterance = clip(note.utterance, index == task ? maxTaskLength : maxTextLength)
             var lines = [
-                "Turno \(index + 1) di \(turns.count) (\(age(of: note, now: now))): «\(utterance)» — percorso: "
-                    + (note.route.isEmpty ? "nessuno" : note.route) + (note.isRequest ? "" : " (\(noRequestNote))"),
+                tr("Turno \(index + 1) di \(turns.count) (\(age(of: note, now: now))): «\(utterance)» — percorso: ",
+                    "Turn \(index + 1) of \(turns.count) (\(age(of: note, now: now))): “\(utterance)” — route: ")
+                    + (note.route.isEmpty ? tr("nessuno", "none") : note.route) + (note.isRequest ? "" : " (\(noRequestNote))"),
             ]
             if !note.instructions.isEmpty {
-                lines.append("istruzioni durante il turno: " + note.instructions.map { "«\($0)»" }.joined(separator: "; "))
+                lines.append(tr("istruzioni durante il turno: ", "instructions during the turn: ")
+                    + note.instructions.map { tr("«\($0)»", "“\($0)”") }.joined(separator: "; "))
             }
-            lines.append("azioni: \(isBrief ? briefActionsLine(note.actions) : actionsLine(note.actions))")
-            lines.append("esito: \(endingText(note.ending))")
-            if let reply = note.reply { lines.append("risposta di OnlySky: «\(isBrief ? clip(reply, maxBriefReplyLength) : reply)»") }
+            lines.append(tr("azioni: ", "actions: ") + (isBrief ? briefActionsLine(note.actions) : actionsLine(note.actions)))
+            lines.append(tr("esito: \(endingText(note.ending))", "outcome: \(endingText(note.ending))"))
+            if let reply = note.reply.map({ isBrief ? clip($0, maxBriefReplyLength) : $0 }) {
+                lines.append(tr("risposta di OnlySky: «\(reply)»", "OnlySky’s reply: “\(reply)”"))
+            }
             return lines.joined(separator: "\n")
         }.joined(separator: "\n")
     }
 
     /// Said of a sentence admitted only as talk, so that no later turn takes it for something to do.
-    static let noRequestNote = "solo conversazione: non è una richiesta di fare qualcosa"
+    static var noRequestNote: String {
+        tr("solo conversazione: non è una richiesta di fare qualcosa",
+           "conversation only: not a request to do anything")
+    }
 
     private static func age(of note: TurnNote, now: Date) -> String {
         let seconds = max(0, now.timeIntervalSince(note.endedAt))
-        return seconds < 60 ? "meno di un minuto fa" : "\(Int(seconds / 60)) min fa"
+        return seconds < 60 ? tr("meno di un minuto fa", "less than a minute ago") : tr("\(Int(seconds / 60)) min fa", "\(Int(seconds / 60)) min ago")
     }
 
     static func actionsLine(_ actions: [String]) -> String {
-        guard !actions.isEmpty else { return "nessuna" }
+        guard !actions.isEmpty else { return tr("nessuna", "none") }
         let shown = actions.suffix(maxActionsPerTurn)
         let earlier = actions.count - shown.count
-        let prefix = earlier > 0 ? "…(\(earlier) \(earlier == 1 ? "precedente" : "precedenti")); " : ""
+        let prefix = earlier > 0 ? tr("…(\(earlier) \(earlier == 1 ? "precedente" : "precedenti")); ", "…(\(earlier) earlier); ") : ""
         return prefix + shown.joined(separator: "; ")
     }
 
     /// The apps opened, each once, and how many other actions.
     private static func briefActionsLine(_ actions: [String]) -> String {
-        guard !actions.isEmpty else { return "nessuna" }
+        guard !actions.isEmpty else { return tr("nessuna", "none") }
         var opened: [String] = []
-        for action in actions where action.hasPrefix(ActionSummary.openedApp) && !opened.contains(action) { opened.append(action) }
-        let others = actions.count(where: { !$0.hasPrefix(ActionSummary.openedApp) })
-        return (opened + (others > 0 ? [opened.isEmpty ? "\(others)" : "…(\(others) altre)"] : [])).joined(separator: "; ")
+        for action in actions where ActionSummary.isOpenedApp(action) && !opened.contains(action) { opened.append(action) }
+        let others = actions.count(where: { !ActionSummary.isOpenedApp($0) })
+        return (opened + (others > 0 ? [opened.isEmpty ? "\(others)" : tr("…(\(others) altre)", "…(\(others) more)")] : [])).joined(separator: "; ")
     }
 
     private static func endingText(_ ending: TurnEnding) -> String {
         switch ending {
-        case .done: return "fatto"
-        case .asked(let question): return "chiesto «\(question)»"
-        case .stopped(let reason): return "fermato: \(reason)"
-        case .failed(let reason): return "non riuscito: \(reason)"
+        case .done: return tr("fatto", "done")
+        case .asked(let question): return tr("chiesto «\(question)»", "asked “\(question)”")
+        case .stopped(let reason): return tr("fermato: \(reason)", "stopped: \(reason)")
+        case .failed(let reason): return tr("non riuscito: \(reason)", "failed: \(reason)")
         }
     }
 
@@ -221,11 +228,12 @@ struct TurnMemory: Sendable {
     /// What the owner says to pick up a task a limit stopped («continua»), normalized. «vai avanti» is
     /// left out: it is the grammar's "history forward".
     static let continuationPhrases: Set<String> = [
-        "continua", "continua pure", "prosegui", "prosegui pure", "riprendi", "continue", "go on", "keep going",
+        "continua", "continua pure", "prosegui", "prosegui pure", "riprendi",
     ]
 
     static func isContinuation(_ utterance: String) -> Bool {
-        continuationPhrases.contains(TextNormalizer.normalize(utterance))
+        let said = TextNormalizer.normalize(utterance)
+        return continuationPhrases.contains(said) || EnglishPhrases.continuations.contains(said)
     }
 
     // MARK: - Text
@@ -276,7 +284,12 @@ struct TurnMemory: Sendable {
 enum ActionSummary {
     /// A target's label, an app name: at most this many characters.
     static let maxLabelLength = 40
-    static let openedApp = "aperta app "
+    /// How the line of an opened app starts; a remembered line keeps the language it was written in (`isOpenedApp`).
+    static var openedApp: String { tr("aperta app ", "opened app ") }
+
+    static func isOpenedApp(_ line: String) -> Bool {
+        AppLanguage.allCases.contains { language in AppLanguage.$forced.withValue(language) { line.hasPrefix(openedApp) } }
+    }
 
     /// What a turn did, entry by entry: typing into the same place merges into one count.
     enum Entry: Equatable, Sendable {
@@ -286,8 +299,8 @@ enum ActionSummary {
         var line: String {
             switch self {
             case .typed(let count, let label):
-                let amount = count == 1 ? "1 carattere" : "\(count) caratteri"
-                return label.map { "scritto \(amount) in «\($0)»" } ?? "scritto \(amount)"
+                let amount = count == 1 ? tr("1 carattere", "1 character") : tr("\(count) caratteri", "\(count) characters")
+                return label.map { tr("scritto \(amount) in «\($0)»", "typed \(amount) in “\($0)”") } ?? tr("scritto \(amount)", "typed \(amount)")
             case .other(let line):
                 return line
             }
@@ -303,26 +316,27 @@ enum ActionSummary {
         case .key(let chord):
             // A printable key types one character: counted, never shown (a password typed key by key).
             if TurnRun.typedCharacter(chord) != nil { return .typed(count: 1, into: label(of: target)) }
-            return .other("premuto \(chordText(chord))")
+            return .other(tr("premuto \(chordText(chord))", "pressed \(chordText(chord))"))
         case .type(_, let text):
             return .typed(count: text.count, into: label(of: target))
         case .press, .clickElement, .clickPoint:
-            return .other(click("clic", on: target))
+            return .other(click(tr("clic", "click"), on: target))
         case .pointerClick(_, _, let button, let count, let modifiers):
-            let held = modifiers.isEmpty ? "" : " tenendo premuto \(ActionWords.modifierSymbols(modifiers))"
+            let held = modifiers.isEmpty ? "" : tr(" tenendo premuto \(ActionWords.modifierSymbols(modifiers))",
+                " while holding \(ActionWords.modifierSymbols(modifiers))")
             return .other(click(ActionWords.clickName(button: button, count: count), on: target) + held)
         case .drag:
             switch (label(of: target), label(of: dropTarget)) {
-            case let (item?, drop?): return .other("trascinato «\(item)» su «\(drop)»")
-            case let (item?, nil): return .other("trascinato «\(item)»")
-            case let (nil, drop?): return .other("trascinamento su «\(drop)»")
-            case (nil, nil): return .other("trascinamento")
+            case let (item?, drop?): return .other(tr("trascinato «\(item)» su «\(drop)»", "dragged “\(item)” onto “\(drop)”"))
+            case let (item?, nil): return .other(tr("trascinato «\(item)»", "dragged “\(item)”"))
+            case let (nil, drop?): return .other(tr("trascinamento su «\(drop)»", "dragged onto “\(drop)”"))
+            case (nil, nil): return .other(tr("trascinamento", "dragged"))
             }
         case .movePointer:
-            if let name = label(of: target) { return .other("puntatore portato su «\(name)»") }
-            return .other("puntatore spostato")
+            if let name = label(of: target) { return .other(tr("puntatore portato su «\(name)»", "pointer moved to “\(name)”")) }
+            return .other(tr("puntatore spostato", "pointer moved"))
         case .scroll(let direction, _):
-            return .other("scorso \(directionText(direction))")
+            return .other(tr("scorso \(directionText(direction))", "scrolled \(directionText(direction))"))
         case .wait, .say, .ask, .escalate, .done:
             return nil
         }
@@ -331,9 +345,11 @@ enum ActionSummary {
     /// «clic su «Salva»», «doppio clic su un elemento senza nome (pulsante)», «clic destro in un punto dello
     /// schermo».
     private static func click(_ verb: String, on target: UIElement?) -> String {
-        if let name = label(of: target) { return "\(verb) su «\(name)»" }
-        if let target { return "\(verb) su un elemento senza nome (\(ClickTarget.roleName(target.role)))" }
-        return "\(verb) in un punto dello schermo"
+        if let name = label(of: target) { return tr("\(verb) su «\(name)»", "\(verb) on “\(name)”") }
+        if let role = target.map({ ClickTarget.roleName($0.role) }) {
+            return tr("\(verb) su un elemento senza nome (\(role))", "\(verb) on an unnamed element (\(role))")
+        }
+        return tr("\(verb) in un punto dello schermo", "\(verb) at a point on the screen")
     }
 
     /// Adds `entry` to `entries`, merging consecutive typing into the same place.
@@ -355,10 +371,10 @@ enum ActionSummary {
 
     static func directionText(_ direction: ScrollDirection) -> String {
         switch direction {
-        case .up: return "su"
-        case .down: return "giù"
-        case .left: return "a sinistra"
-        case .right: return "a destra"
+        case .up: return tr("su", "up")
+        case .down: return tr("giù", "down")
+        case .left: return tr("a sinistra", "left")
+        case .right: return tr("a destra", "right")
         }
     }
 
@@ -370,10 +386,19 @@ enum ActionSummary {
         return text + keyText(chord.key)
     }
 
-    private static let keyNames: [String: String] = [
+    private static var keyNames: [String: String] { AppLanguage.current == .italian ? italianKeyNames : englishKeyNames }
+
+    private static let italianKeyNames: [String: String] = [
         "return": "Invio", "enter": "Invio", "tab": "Tab", "escape": "Esc", "esc": "Esc", "space": "Spazio",
         "delete": "Cancella", "backspace": "Cancella", "forwarddelete": "Canc", "up": "↑", "down": "↓",
         "left": "←", "right": "→", "home": "Inizio", "end": "Fine", "pageup": "Pagina su", "pagedown": "Pagina giù",
+    ]
+
+    /// As a Mac's own keyboard and menus call them.
+    private static let englishKeyNames: [String: String] = [
+        "return": "Return", "enter": "Return", "tab": "Tab", "escape": "Esc", "esc": "Esc", "space": "Space",
+        "delete": "Delete", "backspace": "Delete", "forwarddelete": "Forward Delete", "up": "↑", "down": "↓",
+        "left": "←", "right": "→", "home": "Home", "end": "End", "pageup": "Page Up", "pagedown": "Page Down",
     ]
 
     private static func keyText(_ key: String) -> String {

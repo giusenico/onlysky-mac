@@ -29,14 +29,20 @@ public struct ElementMatcher: Sendable {
     }
 
     public func match(_ utterance: String, in snapshot: UISnapshot) -> ElementMatch? {
-        guard let query = Self.labelQuery(utterance) else { return nil }
+        if let queries = EnglishLabel.queries(utterance) {
+            return queries.lazy.compactMap { match(query: $0, in: snapshot, score: EnglishLabel.score) }.first
+        }
+        return Self.labelQuery(utterance).flatMap { match(query: $0, in: snapshot, score: Self.score) }
+    }
+
+    private func match(query: String, in snapshot: UISnapshot, score: (_ query: String, _ label: String) -> Double) -> ElementMatch? {
         var best: (element: UIElement, action: Action, score: Double)?
         var runnerUp = 0.0
         for element in snapshot.elements where element.enabled {
             guard let action = ElementRoles.action(for: element) else { continue }
             let label = TextNormalizer.normalize(element.label)
             guard !label.isEmpty else { continue }
-            let score = Self.score(query: query, label: label)
+            let score = score(query, label)
             guard score > 0 else { continue }
             if let current = best {
                 if score > current.score {
@@ -55,9 +61,9 @@ public struct ElementMatcher: Sendable {
 
     // MARK: - Query
 
-    static let clickVerbs: Set<String> = ["clicca", "premi", "tocca", "seleziona", "click", "press", "tap", "select"]
-    /// Articles, prepositions and role nouns dropped around the label ("clicca sul pulsante Invia",
-    /// "click the Send button").
+    /// The English ones are in `EnglishLabel`.
+    static let clickVerbs: Set<String> = ["clicca", "premi", "tocca", "seleziona"]
+    /// Articles, prepositions and role nouns dropped around the label ("clicca sul pulsante Invia").
     static let leadingNoise: Set<String> = [
         "su", "sul", "sulla", "sullo", "sull", "sui", "sugli", "sulle", "il", "lo", "la", "l", "i", "gli", "le",
         "on", "the", "pulsante", "bottone", "tasto", "voce", "icona", "campo", "casella", "link", "button", "icon",

@@ -122,7 +122,8 @@ public enum LiveComposition {
     static func applyModelServices(_ models: ModelServices, to dependencies: inout SessionDependencies) {
         dependencies.executor = models.executor
         dependencies.gate = models.gate
-        dependencies.modelUnavailableMessage = modelUnavailableMessage(for: models.keyStatus)
+        let keyStatus = models.keyStatus
+        dependencies.modelUnavailable = { modelUnavailableMessage(for: keyStatus) }
         dependencies.keyUnavailableMessage = models.keyUnavailableMessage
         // A bare HEAD with no key (`ClaudeClient.prewarm()`): it reads no secret either.
         if let client = models.client { dependencies.prewarm = { await client.prewarm() } }
@@ -132,14 +133,21 @@ public enum LiveComposition {
         dependencies.requestLog = models.requestLog
     }
 
-    /// Parakeet and Apple's recogniser together (`BlendedTranscriber`), with one list of app names for both. Building it
-    /// loads no model.
+    /// Parakeet and Apple's recognisers together (`BlendedTranscriber`), one of Apple's and one list of app names for each
+    /// language. Building it loads no model, whatever the languages: `prepare()` and `listen(for:)` load those in force.
     public static func makeTranscriber(
-        parakeet: ParakeetTranscriber = ParakeetTranscriber(), names: KnownAppNames = KnownAppNames()
+        parakeet: ParakeetTranscriber = ParakeetTranscriber(),
+        names: [AppLanguage: KnownAppNames] = KnownAppNames.byLanguage(),
+        languages: [AppLanguage] = LanguageSettings.loadAppSettings().spoken()
     ) -> BlendedTranscriber {
-        BlendedTranscriber(
-            parakeet: parakeet, apple: AppleTranscriber(contextualStrings: { names.current() }), knownNames: { names.current() }
+        let apple = AppLanguage.allCases.map { language in
+            (language, AppleTranscriber(locale: language.locale, contextualStrings: { names[language]?.current() ?? [] }))
+        }
+        let transcriber = BlendedTranscriber(
+            parakeet: parakeet, apple: Dictionary(uniqueKeysWithValues: apple), knownNames: { names[$0]?.current() ?? [] }
         )
+        transcriber.listen(for: languages)
+        return transcriber
     }
 
     /// The real system: Accessibility reader and actor, screen capture and settling, the two recognisers, the default
@@ -257,7 +265,7 @@ public enum LiveComposition {
     }
 
     /// For the download prompt: what `prepareContinuousListening()` fetches the first time, its size and
-    /// its source (Italian).
+    /// its source.
     public static var continuousListeningDownloadDescription: String {
         VADContinuousListener.modelDownloadDescription
     }
@@ -282,7 +290,7 @@ public enum LiveComposition {
     /// `dependencies.speakerIdentifier` to it.
     public static let speakerIdentifier: any SpeakerIdentifying = VoiceIdentifier(store: VoiceprintStore(url: voiceFile))
 
-    /// For the download prompt: what `Session.downloadVoiceModel` fetches the first time, its size and its source (Italian).
+    /// For the download prompt: what `Session.downloadVoiceModel` fetches the first time, its size and its source.
     public static var voiceModelDownloadDescription: String {
         SpeakerRecognizer.modelDownloadDescription
     }

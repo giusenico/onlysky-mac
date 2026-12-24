@@ -7,9 +7,20 @@ import Testing
 /// 1 s of audio: long enough for both engines.
 private let audio = [Float](repeating: 0.1, count: 16_000)
 
-private func checked(_ text: String) -> CheckedTranscript {
+func checked(_ text: String, sure confidence: Double? = nil) -> CheckedTranscript {
     CheckedTranscript(
-        transcript: Transcript(text: text, language: nil, isFinal: true), originalText: text, scriptMismatch: false)
+        transcript: Transcript(text: text, language: nil, isFinal: true), originalText: text, scriptMismatch: false,
+        confidence: confidence)
+}
+
+extension BlendedTranscriber {
+    /// Italian alone, with one list of names: how the class is born, and all that this file is about.
+    convenience init(
+        parakeet: any Engine, apple: any Engine, knownNames: @escaping @Sendable () -> [String],
+        sleep: @escaping Sleeper = { try await Task.sleep(for: $0) }
+    ) {
+        self.init(parakeet: parakeet, apple: [.italian: apple], knownNames: { _ in knownNames() }, sleep: sleep)
+    }
 }
 
 @Suite("BlendedTranscriber: which text is kept")
@@ -380,6 +391,7 @@ struct BlendedTranscriberTests {
 /// cancellation, unless `ignoresCancellation`), then answers with `text` or throws.
 final class ScriptedTranscriber: PartialTranscribing, SpeechPreparing, SpeechRestarting, Sendable {
     private struct State {
+        var answer: CheckedTranscript
         var prepared: Bool
         var held: Bool
         var failure: (any Error)?
@@ -392,20 +404,18 @@ final class ScriptedTranscriber: PartialTranscribing, SpeechPreparing, SpeechRes
 
     let expectedLanguages = ["it", "en"]
     private let state: Mutex<State>
-    private let text: String
     private let ignoresCancellation: Bool
     private let prepareFailure: (any Error)?
     private let prepareHangs: Bool
 
     init(
-        _ text: String, held: Bool = false, ignoresCancellation: Bool = false, failure: (any Error)? = nil,
+        _ text: String, sure confidence: Double? = nil, held: Bool = false, ignoresCancellation: Bool = false, failure: (any Error)? = nil,
         prepared: Bool = true, prepareFailure: (any Error)? = nil, prepareHangs: Bool = false
     ) {
-        self.text = text
         self.ignoresCancellation = ignoresCancellation
         self.prepareFailure = prepareFailure
         self.prepareHangs = prepareHangs
-        state = Mutex(State(prepared: prepared, held: held, failure: failure))
+        state = Mutex(State(answer: checked(text, sure: confidence), prepared: prepared, held: held, failure: failure))
     }
 
     var isPrepared: Bool { state.withLock { $0.prepared } }
@@ -416,6 +426,7 @@ final class ScriptedTranscriber: PartialTranscribing, SpeechPreparing, SpeechRes
     var cancelled: Int { state.withLock { $0.cancelled } }
 
     func fail(with error: any Error) { state.withLock { $0.failure = error } }
+    func hear(_ text: String, sure confidence: Double) { state.withLock { $0.answer = checked(text, sure: confidence) } }
 
     /// Lets every decode waiting go on, and the later ones through.
     func release() {
@@ -467,6 +478,6 @@ final class ScriptedTranscriber: PartialTranscribing, SpeechPreparing, SpeechRes
         }
         if !ignoresCancellation { try Task.checkCancellation() }
         if let failure = state.withLock({ $0.failure }) { throw failure }
-        return checked(text)
+        return state.withLock { $0.answer }
     }
 }

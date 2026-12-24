@@ -219,6 +219,8 @@ struct JudgedInstructionAfterStopTests {
         #expect(await micIdle(rig))
         secondGo.signal()
         #expect(await typed.end(unblocking: secondGo))
+        // The stop and the new task are two turns: the typed command may be over before the second.
+        #expect(await turnsEnded(rig.harness, 2))
 
         #expect(second.instructionBatches == [[]])
         #expect(rig.events.queued.isEmpty)

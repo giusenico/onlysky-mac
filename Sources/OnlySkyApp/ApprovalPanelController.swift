@@ -109,7 +109,7 @@ final class ApprovalPanelController: ApprovalPresenting {
 
     init(model: ApprovalModel) {
         self.model = model
-        host = NSHostingView(rootView: ApprovalView(prompt: nil, identity: ApprovalAppIdentity(), location: "", textBoxHeight: 0, model: model))
+        host = NSHostingView(rootView: ApprovalView(prompt: nil, identity: ApprovalAppIdentity(), isLocated: false, textBoxHeight: 0, model: model))
         // The view leaves the title bar's room itself (`ApprovalView.bannerHeight`): nothing is added on top of it.
         host.safeAreaRegions = []
         panel.contentView = host
@@ -144,8 +144,8 @@ final class ApprovalPanelController: ApprovalPresenting {
         let maxHeight = maxContentHeight(on: screen)
 
         let identity = identity(for: prompt)
-        let location = prompt.locationText(highlighted: highlight != nil)
-        host.rootView = ApprovalView(prompt: prompt, identity: identity, location: location, textBoxHeight: 0, model: model)
+        let isLocated = highlight != nil
+        host.rootView = ApprovalView(prompt: prompt, identity: identity, isLocated: isLocated, textBoxHeight: 0, model: model)
         host.layoutSubtreeIfNeeded()
         if let typed = prompt.typedText {
             // The rows around the box are fixed; the box takes what is left, up to the text's own height.
@@ -155,7 +155,7 @@ final class ApprovalPanelController: ApprovalPresenting {
                 minPanelHeight: Self.minHeight, maxPanelHeight: maxHeight
             )
             model.typedTextOverflows(sizing.overflows)
-            host.rootView = ApprovalView(prompt: prompt, identity: identity, location: location, textBoxHeight: sizing.textBoxHeight, model: model)
+            host.rootView = ApprovalView(prompt: prompt, identity: identity, isLocated: isLocated, textBoxHeight: sizing.textBoxHeight, model: model)
             host.layoutSubtreeIfNeeded()
         }
         let size = NSSize(width: ApprovalView.width, height: min(max(host.fittingSize.height, Self.minHeight), maxHeight))
@@ -185,7 +185,7 @@ final class ApprovalPanelController: ApprovalPresenting {
 
     func dismiss() {
         panel.orderOut(nil)
-        host.rootView = ApprovalView(prompt: nil, identity: ApprovalAppIdentity(), location: "", textBoxHeight: 0, model: model)
+        host.rootView = ApprovalView(prompt: nil, identity: ApprovalAppIdentity(), isLocated: false, textBoxHeight: 0, model: model)
         if let app = previousApp, !app.isTerminated,
            ApprovalFocus.needsReactivation(
                previousPID: app.processIdentifier,

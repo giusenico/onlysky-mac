@@ -168,18 +168,24 @@ struct ActionPerformer: Sendable {
     static let rowGone = "point: row gone or changed"
     static let rowCovered = PointRefusal.rowCovered
 
-    static let secureRefusal = ActionOutcome.failed("campo sicuro: digitazione rifiutata")
+    static var secureRefusal: ActionOutcome { .failed(tr("campo sicuro: digitazione rifiutata", "secure field: typing refused")) }
     /// Secure keyboard input is on: nothing is done (`SecureInputProbe.refusalMessage`).
-    static let secureEventInputRefusal = ActionOutcome.failed(SecureInputProbe.refusalMessage)
+    static var secureEventInputRefusal: ActionOutcome { .failed(SecureInputProbe.refusalMessage) }
 
     /// Secure keyboard input came on while typing: `sent` of `total` characters went out.
     static func secureInputInterrupted(sent: Int, of total: Int) -> ActionOutcome {
-        .failed("\(SecureInputProbe.refusalMessage) (digitazione interrotta dopo \(sent) di \(total) caratteri)")
+        .failed(tr("\(SecureInputProbe.refusalMessage) (digitazione interrotta dopo \(sent) di \(total) caratteri)",
+            "\(SecureInputProbe.refusalMessage) (typing interrupted after \(sent) of \(total) characters)"))
     }
-    static let noPostingPermission = ActionOutcome.failed("permesso Accessibilità mancante: impossibile inviare eventi")
-    static let uncertainPress = ActionOutcome.failed(
-        "esito incerto: non ripetere (l'app non ha risposto ad AXPress, il comando potrebbe essere stato eseguito)"
-    )
+    static var noPostingPermission: ActionOutcome {
+        .failed(tr("permesso Accessibilità mancante: impossibile inviare eventi", "Accessibility permission missing: can’t send events"))
+    }
+    static var uncertainPress: ActionOutcome {
+        .failed(
+            tr("esito incerto: non ripetere (l'app non ha risposto ad AXPress, il comando potrebbe essere stato eseguito)",
+                "uncertain outcome: do not repeat (the app did not answer AXPress, the command may have run)")
+        )
+    }
 
     let environment: ActorEnvironment
     let scrollPointsPerNotch: Int
@@ -308,11 +314,11 @@ struct ActionPerformer: Sendable {
             if let refusal = secureInputRefusal() { return refusal }
             guard !text.isEmpty else { return .ok }
             guard environment.canPostEvents() else { return Self.noPostingPermission }
-            return await typeKeystrokes(text, failure: "digitazione non riuscita")
+            return await typeKeystrokes(text, failure: tr("digitazione non riuscita", "typing failed"))
         case .key(let chord):
             return await key(chord, snapshot: snapshot)
         case .scroll(let direction, let amount):
-            guard amount > 0 else { return undone("quantità di scorrimento non valida: \(amount)") }
+            guard amount > 0 else { return undone(tr("quantità di scorrimento non valida: \(amount)", "invalid scroll amount: \(amount)")) }
             return await scroll(direction, amount: amount, snapshot: snapshot)
         case .open(let app):
             let name = app.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -322,7 +328,7 @@ struct ActionPerformer: Sendable {
             return await open(candidate, called: app)
         case .wait(let ms):
             let clamped = min(max(ms, 0), Self.maxWaitMs)
-            return await environment.sleep(milliseconds: clamped) ? .ok : .failed("attesa interrotta")
+            return await environment.sleep(milliseconds: clamped) ? .ok : .failed(tr("attesa interrotta", "wait interrupted"))
         case .say, .ask, .escalate, .done:
             // Turn-level verbs: handled by Kit, no effect here.
             return .ok
@@ -339,11 +345,11 @@ struct ActionPerformer: Sendable {
     private func open(_ candidate: AppCandidate, called app: String) async -> ActionOutcome {
         let environment = environment
         if let opened = await TimeLimit.within(milliseconds: openLimitMs, { await environment.activate(candidate) }) {
-            return opened ? .ok : .failed("impossibile aprire: \(app)")
+            return opened ? .ok : .failed(tr("impossibile aprire: \(app)", "can’t open \(app)"))
         }
-        guard !Task.isCancelled else { return .failed("apertura interrotta: \(app)") }
+        guard !Task.isCancelled else { return .failed(tr("apertura interrotta: \(app)", "opening interrupted: \(app)")) }
         let isInFront = candidate.bundleID != nil && environment.frontmostReader.forStaleCheck()?.bundleID == candidate.bundleID
-        return isInFront ? .ok : .failed("\(app) non risponde")
+        return isInFront ? .ok : .failed(tr("\(app) non risponde", "\(app) isn’t responding"))
     }
 
     // MARK: - Frontmost app and secure input
@@ -402,9 +408,9 @@ struct ActionPerformer: Sendable {
     /// Finds `#id` again and revalidates it: another process in front, an element that cannot be
     /// found, or one that changed (stale rule) all give `.staleTarget`.
     private func resolve(_ id: Int, in snapshot: UISnapshot?) -> Resolution {
-        guard let snapshot else { return .outcome(undone("nessuna tabella elementi per #\(id)")) }
+        guard let snapshot else { return .outcome(undone(tr("nessuna tabella elementi per #\(id)", "no element table for #\(id)"))) }
         guard let element = snapshot.element(id) else {
-            return .outcome(undone("elemento #\(id) non presente nella tabella"))
+            return .outcome(undone(tr("elemento #\(id) non presente nella tabella", "element #\(id) is not in the table")))
         }
         if let blocked = inputGate(snapshot) { return .outcome(blocked) }
         guard let resolved = findAgain(element, in: snapshot) else { return .outcome(stale(Self.elementGone)) }
@@ -436,11 +442,12 @@ struct ActionPerformer: Sendable {
     /// display and to have the element itself on top.
     private func verifiedVisibleCentre(of resolved: Resolved, id: Int) -> VisiblePoint {
         guard let point = visibleCentre(of: resolved) else { return .outcome(stale(Self.elementCovered)) }
-        guard isOnDisplay(point) else { return .outcome(undone("elemento #\(id) fuori dagli schermi")) }
+        guard isOnDisplay(point) else { return .outcome(undone(tr("elemento #\(id) fuori dagli schermi", "element #\(id) is off the screens"))) }
         switch environment.topmostElement(at: point, relativeTo: resolved.target) {
         case .target: return .point(point)
         case .other: return .outcome(stale(Self.elementCovered))
-        case .unknown: return .outcome(undone("impossibile verificare cosa c'è sopra #\(id): azione annullata"))
+        case .unknown: return .outcome(undone(tr("impossibile verificare cosa c'è sopra #\(id): azione annullata",
+            "can’t check what is on top of #\(id): action canceled")))
         }
     }
 
@@ -454,7 +461,7 @@ struct ActionPerformer: Sendable {
         switch verifiedVisibleCentre(of: resolved, id: id) {
         case .outcome(let outcome): return outcome
         case .point(let point):
-            switch await bringPointer(to: resolved, id: id, at: point, in: snapshot, interrupted: "pressione interrotta") {
+            switch await bringPointer(to: resolved, id: id, at: point, in: snapshot, interrupted: tr("pressione interrotta", "press interrupted")) {
             case .outcome(let outcome): return outcome
             case .target(let current): resolved = current
             }
@@ -496,9 +503,9 @@ struct ActionPerformer: Sendable {
         case .outcome(let outcome): return outcome
         case .point(let verified): point = verified
         }
-        let failure = ActionOutcome.failed("clic non riuscito su #\(id)")
-        if let stopped = await approach(point, interrupted: "clic interrotto", failure: failure) { return stopped }
-        guard await environment.sleep(milliseconds: Self.hoverPauseMs) else { return .failed("clic interrotto") }
+        let failure = ActionOutcome.failed(tr("clic non riuscito su #\(id)", "click failed on #\(id)"))
+        if let stopped = await approach(point, interrupted: tr("clic interrotto", "click interrupted"), failure: failure) { return stopped }
+        guard await environment.sleep(milliseconds: Self.hoverPauseMs) else { return .failed(tr("clic interrotto", "click interrupted")) }
         let current: Resolved
         switch resolve(id, in: snapshot) {
         case .outcome(let outcome): return outcome
@@ -507,7 +514,8 @@ struct ActionPerformer: Sendable {
         switch environment.topmostElement(at: point, relativeTo: current.target) {
         case .target: break
         case .other: return stale(Self.elementCovered)
-        case .unknown: return undone("impossibile verificare cosa c'è sopra #\(id): azione annullata")
+        case .unknown: return undone(tr("impossibile verificare cosa c'è sopra #\(id): azione annullata",
+            "can’t check what is on top of #\(id): action canceled"))
         }
         return await environment.clickMouse(at: point) ? .ok : failure
     }
@@ -541,7 +549,7 @@ struct ActionPerformer: Sendable {
     /// be on top. The row is revalidated (role, label, frame within 40 pt) with each check.
     private func clickPoint(x: Int, y: Int, snapshot: UISnapshot?) async -> ActionOutcome {
         let point = CGPoint(x: x, y: y)
-        guard isOnDisplay(point) else { return undone("punto \(x),\(y) fuori dagli schermi") }
+        guard isOnDisplay(point) else { return undone(tr("punto \(x),\(y) fuori dagli schermi", "point \(x),\(y) is off the screens")) }
         if let blocked = inputGate(snapshot) { return blocked }
         guard environment.canPostEvents() else { return Self.noPostingPermission }
         let row: PointRow?
@@ -551,9 +559,9 @@ struct ActionPerformer: Sendable {
         case .row(let found): row = found
         }
         guard pointClickAllowed(at: point, row: row, snapshot: snapshot) else { return stale(Self.rowCovered) }
-        let failure = ActionOutcome.failed("clic non riuscito in \(x),\(y)")
-        if let stopped = await approach(point, interrupted: "clic interrotto", failure: failure) { return stopped }
-        guard await environment.sleep(milliseconds: Self.hoverPauseMs) else { return .failed("clic interrotto") }
+        let failure = ActionOutcome.failed(tr("clic non riuscito in \(x),\(y)", "click failed at \(x),\(y)"))
+        if let stopped = await approach(point, interrupted: tr("clic interrotto", "click interrupted"), failure: failure) { return stopped }
+        guard await environment.sleep(milliseconds: Self.hoverPauseMs) else { return .failed(tr("clic interrotto", "click interrupted")) }
         if let blocked = inputGate(snapshot) { return blocked }
         guard pointClickAllowed(at: point, row: row, snapshot: snapshot) else { return stale(Self.rowCovered) }
         return await environment.clickMouse(at: point) ? .ok : failure
@@ -565,13 +573,13 @@ struct ActionPerformer: Sendable {
     /// still be the frontmost process (`inputGate`, before moving and after the hover).
     private func clickPoint(x: Int, y: Int, snapshot: UISnapshot?, expected: UIElement?) async -> ActionOutcome {
         let point = CGPoint(x: x, y: y)
-        guard isOnDisplay(point) else { return undone("punto \(x),\(y) fuori dagli schermi") }
+        guard isOnDisplay(point) else { return undone(tr("punto \(x),\(y) fuori dagli schermi", "point \(x),\(y) is off the screens")) }
         if let blocked = inputGate(snapshot) { return blocked }
         guard environment.canPostEvents() else { return Self.noPostingPermission }
         if let reason = PointExpectationRule.refusal(live: environment.liveHit(at: point), expected: expected) { return stale("point: \(reason)") }
-        let failure = ActionOutcome.failed("clic non riuscito in \(x),\(y)")
-        if let stopped = await approach(point, interrupted: "clic interrotto", failure: failure) { return stopped }
-        guard await environment.sleep(milliseconds: Self.hoverPauseMs) else { return .failed("clic interrotto") }
+        let failure = ActionOutcome.failed(tr("clic non riuscito in \(x),\(y)", "click failed at \(x),\(y)"))
+        if let stopped = await approach(point, interrupted: tr("clic interrotto", "click interrupted"), failure: failure) { return stopped }
+        guard await environment.sleep(milliseconds: Self.hoverPauseMs) else { return .failed(tr("clic interrotto", "click interrupted")) }
         if let blocked = inputGate(snapshot) { return blocked }
         if let reason = PointExpectationRule.refusal(live: environment.liveHit(at: point), expected: expected) { return stale("point: \(reason)") }
         return await environment.clickMouse(at: point) ? .ok : failure
@@ -601,7 +609,8 @@ struct ActionPerformer: Sendable {
         guard !text.isEmpty else { return .ok }
         // A field with something on top, or off screen, can still be typed into: the pointer just stays away.
         if case .point(let point) = verifiedVisibleCentre(of: resolved, id: id) {
-            switch await bringPointer(to: resolved, id: id, at: point, in: snapshot, interrupted: "digitazione interrotta") {
+            switch await bringPointer(to: resolved, id: id, at: point, in: snapshot, interrupted: tr("digitazione interrotta",
+                "typing interrupted")) {
             case .outcome(let outcome): return outcome
             case .target(let current): resolved = current
             }
@@ -623,7 +632,7 @@ struct ActionPerformer: Sendable {
         let accepted = focusAccepted ?? target.focus()
         // AX focus often reports success without moving focus: verify, and click if needed.
         var focus = accepted ? await focusReport(on: target, checks: Self.focusChecksAfterFocus) : nil
-        let unverified = "focus non verificabile su #\(id): digitazione annullata"
+        let unverified = tr("focus non verificabile su #\(id): digitazione annullata", "can’t check the focus on #\(id): typing canceled")
         if focus?.relation != .target, focus?.secure != true {
             let clicked = await clickVisibleCentre(of: resolved, id: id, in: snapshot)
             guard clicked == .ok else { return clicked }
@@ -638,7 +647,7 @@ struct ActionPerformer: Sendable {
         case .unknown: return .failed(unverified)
         }
         if let refusal = secureInputRefusal() { return refusal }
-        return await typeKeystrokes(text, failure: "digitazione non riuscita in #\(id)")
+        return await typeKeystrokes(text, failure: tr("digitazione non riuscita in #\(id)", "typing failed in #\(id)"))
     }
 
     /// One character at a time, checking secure keyboard input before each: if it comes on (focus
@@ -685,11 +694,12 @@ struct ActionPerformer: Sendable {
         if key == nil, let code = KeyCodeMap.code(for: chord.key) {
             key = LayoutKey(code: code, modifiers: [])
         }
-        guard let key else { return undone("tasto sconosciuto: \(chord.key)") }
+        guard let key else { return undone(tr("tasto sconosciuto: \(chord.key)", "unknown key: \(chord.key)")) }
         // The lookup may hop to the main thread: check again right before posting.
         if let blocked = inputGate(snapshot) { return blocked }
         let modifiers = chord.modifiers.union(key.modifiers)
-        return await environment.pressKey(key.code, modifiers: modifiers) ? .ok : .failed("tasto non inviato: \(chord.key)")
+        return await environment.pressKey(key.code, modifiers: modifiers) ? .ok : .failed(tr("tasto non inviato: \(chord.key)",
+            "key not sent: \(chord.key)"))
     }
 
     private func scroll(_ direction: ScrollDirection, amount: Int, snapshot: UISnapshot?) async -> ActionOutcome {
@@ -710,7 +720,7 @@ struct ActionPerformer: Sendable {
         if let point, point != cursor, isOnDisplay(point), environment.liveHit(at: point) != .refused {
             switch await glide(to: point) {
             case .arrived, .failed: break
-            case .interrupted: return .failed("scorrimento interrotto")
+            case .interrupted: return .failed(tr("scorrimento interrotto", "scrolling interrupted"))
             case .secureInput: return Self.secureEventInputRefusal
             }
         }
@@ -719,7 +729,7 @@ struct ActionPerformer: Sendable {
             // nor once secure input is on.
             if let blocked = inputGate(snapshot) { return blocked }
             guard await environment.scroll(deltaX: dx, deltaY: dy, at: point) else {
-                return .failed("scorrimento non riuscito")
+                return .failed(tr("scorrimento non riuscito", "scrolling failed"))
             }
         }
         return .ok

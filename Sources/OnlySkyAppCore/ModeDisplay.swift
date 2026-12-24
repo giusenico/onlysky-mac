@@ -7,11 +7,11 @@ import Foundation
 import OnlySkyContract
 
 public struct ModeDisplay: Equatable, Sendable {
-    public static let switchingSuffix = "in attivazione…"
-    public static let waitingSuffix = "attivo al termine del compito in background"
+    public static var switchingSuffix: String { tr("in attivazione…", "switching…") }
+    public static var waitingSuffix: String { tr("attivo al termine del compito in background", "starts when the background task ends") }
     /// The settings' control next to a pending line: back to the running mode.
-    public static let cancelSwitchTitle = "Annulla il cambio"
-    public static let pendingSwitchText = "Cambio di modalità in sospeso"
+    public static var cancelSwitchTitle: String { tr("Annulla il cambio", "Cancel the Switch") }
+    public static var pendingSwitchText: String { tr("Cambio di modalità in sospeso", "Waiting to switch modes") }
 
     /// The running session's mode (the settings' mode when there is no session yet).
     public let selected: ExecutionMode
@@ -39,7 +39,7 @@ public struct ModeDisplay: Equatable, Sendable {
     }
 
     public static func name(of mode: ExecutionMode) -> String {
-        mode == .act ? "Azione" : "Guida"
+        mode == .act ? tr("Azione", "Act") : tr("Guida", "Guide")
     }
 }
 

@@ -2,6 +2,7 @@
 // offscreen as in `UIPreviewRenderer`.
 import CoreGraphics
 import Foundation
+import OnlySkyContract
 import OnlySkyModels
 import SwiftUI
 import Testing
@@ -30,7 +31,7 @@ private struct DrawingStage: View {
     }
 }
 
-@Suite("UI previews: drawings", .enabled(if: PreviewOutput.isEnabled))
+@Suite("UI previews: drawings", .enabled(if: PreviewOutput.isEnabled), .inEachLanguage)
 @MainActor
 struct UIPreviewDrawingTests {
     private static let size = CGSize(width: 900, height: 560)
@@ -43,20 +44,20 @@ struct UIPreviewDrawingTests {
         return model.display
     }
 
-    private static let marks: [ScreenDrawing.Mark] = [
-        .init(.circle(CGRect(x: 60, y: 60, width: 190, height: 24)), colour: .red), .init(.label("Primo errore", at: CGPoint(x: 155, y: 126)), colour: .red),
+    private static var marks: [ScreenDrawing.Mark] { [
+        .init(.circle(CGRect(x: 60, y: 60, width: 190, height: 24)), colour: .red), .init(.label(tr("Primo errore", "First mistake"), at: CGPoint(x: 155, y: 126)), colour: .red),
         .init(.rectangle(CGRect(x: 60, y: 180, width: 220, height: 70)), colour: .blue), .init(.underline(CGRect(x: 60, y: 300, width: 220, height: 20)), colour: .green),
-        .init(.arrow(from: CGPoint(x: 480, y: 470), to: CGPoint(x: 330, y: 330)), colour: .orange), .init(.label("Il totale è qui", at: CGPoint(x: 480, y: 492)), colour: .orange),
+        .init(.arrow(from: CGPoint(x: 480, y: 470), to: CGPoint(x: 330, y: 330)), colour: .orange), .init(.label(tr("Il totale è qui", "The total is here"), at: CGPoint(x: 480, y: 492)), colour: .orange),
         .init(.circle(CGRect(x: 420, y: 250, width: 24, height: 24)), colour: .blue), .init(.arrow(from: CGPoint(x: 560, y: 262), to: CGPoint(x: 470, y: 262)), colour: .blue),
-    ]
-    private static let cards: [(String, ScreenDrawing.Card)] = [
-        ("checklist", .init(title: "Prima di partire", rows: [
-            .init("Passaporto e biglietti", done: true), .init("Caricabatterie", done: true), .init("Chiudere il gas e abbassare le tapparelle di tutta la casa", done: false),
-            .init("Chiamare Marta", done: false), .init("Il taxi arriva alle 7:40"),
+    ] }
+    private static var cards: [(String, ScreenDrawing.Card)] { [
+        ("checklist", .init(title: tr("Prima di partire", "Before you leave"), rows: [
+            .init(tr("Passaporto e biglietti", "Passport and tickets"), done: true), .init(tr("Caricabatterie", "Chargers"), done: true), .init(tr("Chiudere il gas e abbassare le tapparelle di tutta la casa", "Turn off the gas and close the blinds all over the house"), done: false),
+            .init(tr("Chiamare Marta", "Call Emma"), done: false), .init(tr("Il taxi arriva alle 7:40", "The taxi comes at 7:40")),
         ], colour: .blue)),
-        ("score", .init(title: "Punteggio", rows: [.init("Marco  12"), .init("Giulia  9"), .init("Serve Marco")], colour: .orange)),
-        ("title", .init(title: "Passo 2 di 5", colour: .green)),
-    ]
+        ("score", .init(title: tr("Punteggio", "Score"), rows: [.init(tr("Marco  12", "Alex  12")), .init(tr("Giulia  9", "Mia  9")), .init(tr("Serve Marco", "Alex to serve"))], colour: .orange)),
+        ("title", .init(title: tr("Passo 2 di 5", "Step 2 of 5"), colour: .green)),
+    ] }
 
     @Test("Marks and cards over a page, an editor, a photo and a plain desktop, light and dark")
     func drawings() throws {
@@ -68,7 +69,7 @@ struct UIPreviewDrawingTests {
             }
         }
         let full = ScreenDrawing.Card(
-            title: "Una scheda piena, con un titolo lungo che va su due righe", rows: (1...8).map { .init("Riga numero \($0), abbastanza lunga da andare a capo", done: $0 < 4) }
+            title: tr("Una scheda piena, con un titolo lungo che va su due righe", "A full card, with a long title that takes up two lines"), rows: (1...8).map { .init(tr("Riga numero \($0), abbastanza lunga da andare a capo", "Row number \($0), long enough to wrap onto the next line"), done: $0 < 4) }
         )
         let stage = DrawingStage(backdrop: .page, dark: false, display: Self.display(.init(card: full)), size: Self.size)
         try OffscreenRenderer.picture(stage, name: "drawings-full-card", dark: false)

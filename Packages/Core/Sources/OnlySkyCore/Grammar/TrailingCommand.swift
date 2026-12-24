@@ -119,7 +119,7 @@ extension InstantGrammar {
         let words = clause.words
         for index in words.indices {
             let word = words[index]
-            if isTaskVerb(word) || OpenMicTables.secondPersonForms.contains(word), !isExpectation(words, at: index) { return true }
+            if isTaskVerb(word) || OpenMicTables.secondPersonForms.contains(word), !isExpectation(words, at: index), !isOwnMove(words, at: index) { return true }
             if OpenMicTables.talkAskForms.contains(word) || EverydayTables.otherOrders.contains(word) { return true }
             if word == "mi", index + 1 < words.count, OpenMicTables.talkPresentForms.contains(words[index + 1]) { return true }
             // "Non installare niente", "non lo eseguire".
@@ -135,6 +135,13 @@ extension InstantGrammar {
     /// "Non dovrebbe partire da solo": what the speaker expects of something, not an order.
     private static func isExpectation(_ words: [String], at index: Int) -> Bool {
         OpenMicFilter.isInfinitive(words[index]) && index > 1 && ["dovrebbe", "dovrebbero"].contains(words[index - 1]) && words[index - 2] == "non"
+    }
+
+    /// "I have to go out", "I've got to go": the speaker leaves. "I have to go to YouTube" is a request.
+    private static func isOwnMove(_ words: [String], at index: Int) -> Bool {
+        guard words[index] == "go", index > 0, ["to", "gotta", "ll", "should", "must"].contains(words[index - 1]) else { return false }
+        let after = words[(index + 1)...]
+        return after.allSatisfy { !GrammarTables.softwareNames.contains($0) && $0 != "online" && $0 != "internet" && $0 != "web" }
     }
 
     /// `then`: "allora" or "so" follows, so a condition anywhere counts ("domani se piove, allora…").
@@ -169,7 +176,7 @@ extension InstantGrammar {
 
     /// An app Core knows, not a website.
     static func isKnownName(_ app: String) -> Bool {
-        GrammarTables.appAliases.values.contains(app) || EverydayTables.spokenNames.values.contains(app)
+        GrammarTables.appAliases.values.contains(app) || EverydayTables.spokenNames.values.contains(app) || EnglishTables.names.values.contains(app)
     }
 
     /// An app opened here is one Core knows, or is written as a name: "apri tu", "apri Marco" are for the planner to read.

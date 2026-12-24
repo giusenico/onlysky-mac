@@ -3,9 +3,19 @@
 //
 // Left out on purpose: «rispondi a tutti» is Mail's own command, «non rispondere agli altri» may be about messages, «dai retta a
 // tutti» is a reproach, «ignora gli altri» may be about files, «gli altri non possono parlare» about people.
+import Foundation
+
 enum SpeakerModeTables {
-    static let onlyOwner = Set(Italian.onlyOwner + English.onlyOwner)
-    static let everyone = Set(Italian.everyone + English.everyone)
+    static let onlyOwner = Set(Italian.onlyOwner + withLostApostrophes(English.onlyOwner))
+    static let everyone = Set(Italian.everyone + withLostApostrophes(English.everyone))
+
+    /// Speech recognition writes "dont", "cant", "id like" as often as not.
+    private static func withLostApostrophes(_ phrases: [String]) -> [String] {
+        phrases + phrases.compactMap { phrase in
+            let lost = [("don t", "dont"), ("can t", "cant"), ("mustn t", "mustnt"), ("i d like", "id like")].reduce(" \(phrase) ") { $0.replacingOccurrences(of: " \($1.0) ", with: " \($1.1) ") }
+            return lost == " \(phrase) " ? nil : String(lost.dropFirst().dropLast())
+        }
+    }
 
     // MARK: Around the phrase
 
@@ -160,15 +170,17 @@ enum SpeakerModeTables {
     private enum English {
         static let only = ["only", "exclusively", "solely"]
         static let others = ["others", "the others", "other people", "other voices"]
-        static let anyoneElse = ["anyone else", "anybody else", "everyone else", "everybody else", "anyone but me", "anybody but me"]
-        static let nobodyElse = ["no one else", "nobody else", "no one but me", "nobody but me"]
+        static let butMe = ["but me", "except me", "except for me", "other than me", "apart from me"]
+        static let anyoneElse = ["anyone else", "anybody else", "everyone else", "everybody else"] + each(["anyone", "anybody"], butMe)
+        static let nobodyElse = ["no one else", "nobody else"] + each(["no one", "nobody"], butMe)
         static let everybody = ["everyone", "everybody", "anyone", "anybody"]
+        static let whoever = ["whoever speaks", "whoever is speaking", "whoever talks", "whoever is talking", "anyone who speaks", "anyone who talks"]
         static let too = ["too", "as well"]
 
         static let verbs: [Verb] = {
             func verb(_ order: String, _ other: String, objects: [String] = [""], _ preposition: String, me: [String]) -> Verb {
                 Verb(order: order, other: other, objects: objects, me: each([preposition], me), others: each([preposition], others + anyoneElse),
-                     all: each([preposition], everybody) + each([preposition], others, too))
+                     all: each([preposition], everybody + (order == "listen" ? whoever : [])) + each([preposition], others, too))
             }
             return [
                 verb("listen", "listening", "to", me: ["me", "my voice", "my commands", "my orders"]),
@@ -204,13 +216,18 @@ enum SpeakerModeTables {
         }
             + each(others + ["everyone else", "everybody else"], ["can t", "cannot", "can not", "may not", "must not", "mustn t"], acts, ["", "anymore", "any more"])
             + each(nobodyElse, ["can", "may"], acts) + each(["only i"], ["can", "may"], acts)
-            + each(["listen to"], ["no one but me", "nobody but me"])
+            + each(["listen to", "obey"], each(["no one", "nobody"], butMe))
+            // "Listen to just me"; "just listen to me" only asks for attention, and "ignore everyone else" may be about files.
+            + each(["", "always"], ["listen to just me", "listen to just my voice", "obey just me", "take commands from just me", "take orders from just me"])
+            + each(["ignore"], ["everyone", "everybody", "anyone", "anybody"], butMe)
+            + each(["don t let", "do not let", "never let"], others + anyoneElse, acts)
             + each(["i don t want", "i do not want"], others + anyoneElse, ["to give you"], ["commands", "orders", "instructions"])
 
         static let everyone: [String] = verbs.flatMap { verb in
             onlyMe(mustNot, verb.order, verb) + onlyMe(["stop"], verb.other, verb) + each(orders(verb), verb.objects, verb.all)
         }
             + each(everybody, ["can", "may"], acts) + each(others, ["can", "may"], acts, [""] + too)
+            + each(["let"], everybody, acts) + each(["let"], others, acts, too)
             + each(["everyone", "everybody"], ["can", "may"], ["talk", "speak"]) + each(others, ["can", "may"], ["talk", "speak"], too)
     }
 }

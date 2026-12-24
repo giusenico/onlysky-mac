@@ -1,6 +1,7 @@
 import ApplicationServices
 import CoreGraphics
 import Foundation
+import OnlySkyContract
 
 /// The traversal deadline shared by every node created during one snapshot: each Accessibility call
 /// gets at most the remaining budget as its messaging timeout.
@@ -163,9 +164,9 @@ final class SystemAXNode: AXNode, ActionTarget, @unchecked Sendable {
             // The app did not answer in time; the press may still have happened.
             return .uncertain
         case .invalidUIElement:
-            return .failed("elemento non più valido")
+            return .failed(tr("elemento non più valido", "the element is no longer valid"))
         case let error:
-            return .failed("AXPress non riuscito (AXError \(error.rawValue))")
+            return .failed(tr("AXPress non riuscito (AXError \(error.rawValue))", "AXPress failed (AXError \(error.rawValue))"))
         }
     }
 

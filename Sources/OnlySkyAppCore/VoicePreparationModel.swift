@@ -3,6 +3,7 @@
 // automatically — but only if the model is still on disk (a load from cache, never a silent re-download).
 import Combine
 import Foundation
+import OnlySkyContract
 
 /// The transcriber's preparation (Speech's `ParakeetTranscriber` conforms in the app).
 public protocol VoicePreparing: AnyObject, Sendable {
@@ -16,11 +17,11 @@ public final class VoicePreparationModel: ObservableObject {
         case notPrepared
         case preparing
         case ready
-        /// Readable Italian reason; the button offers a retry.
+        /// Why (`failureText` says it whole); the button offers a retry.
         case failed(String)
     }
 
-    public static let downloadButtonTitle = "Prepara la voce (scarica ~480 MB)"
+    public static var downloadButtonTitle: String { tr("Prepara la voce (scarica ~480 MB)", "Download Voice (about 480\u{00A0}MB)") }
 
     @Published public private(set) var phase: Phase = .notPrepared
 
@@ -68,7 +69,7 @@ public final class VoicePreparationModel: ObservableObject {
                 try await engine.prepare()
                 self?.succeeded()
             } catch {
-                self?.phase = .failed(Self.message(for: error))
+                self?.phase = .failed(Self.reason(of: error))
             }
         }
     }
@@ -78,9 +79,14 @@ public final class VoicePreparationModel: ObservableObject {
         phase = .ready
     }
 
-    static func message(for error: Error) -> String {
-        let detail = (error as? LocalizedError)?.errorDescription ?? (error as NSError).localizedDescription
-        return "Preparazione della voce non riuscita (\(ItalianText.clean(detail, maxLength: 160))). Puoi riprovare; "
-            + "intanto i comandi scritti funzionano."
+    static func reason(of error: Error) -> String {
+        DisplayText.clean((error as? LocalizedError)?.errorDescription ?? (error as NSError).localizedDescription, maxLength: 160)
+    }
+
+    static func failureText(_ reason: String) -> String {
+        tr(
+            "Preparazione della voce non riuscita (\(reason)). Puoi riprovare; intanto i comandi scritti funzionano.",
+            "Voice couldn’t be set up (\(reason)). You can try again; meanwhile, typed commands work."
+        )
     }
 }

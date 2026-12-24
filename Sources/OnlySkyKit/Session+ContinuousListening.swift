@@ -50,7 +50,7 @@ import OnlySkyPlatform
 import OnlySkySpeech
 
 /// `Session.setContinuousListening(true)` could not even ask the listener: the session has none, or the
-/// voice (the transcriber every sentence goes through) is not ready. `message` is readable Italian.
+/// voice (the transcriber every sentence goes through) is not ready. `message` is readable.
 public struct ContinuousListeningUnavailable: Error, Equatable, LocalizedError {
     public let message: String
 
@@ -1117,7 +1117,7 @@ extension Session {
     /// `code`: what the journal counts it as, when it says more than the reason.
     func ignore(_ text: String, _ reason: String, wasForIt: Bool = true, code: String? = nil) {
         if !wasForIt, !Conversation.saysName(text) { noteNotForIt() }
-        let code = reason == Messages.ignoredNotSure ? code ?? Messages.ignoredCode(reason) : Messages.ignoredCode(reason)
+        let code = Messages.says(reason, Messages.ignoredNotSure) ? code ?? Messages.ignoredCode(reason) : Messages.ignoredCode(reason)
         shared.withLock { $0.openMic.letGo[code, default: 0] += 1 }
         emit(.ignoredSpeech(Messages.ignoredSpeech(text, reason)))
     }

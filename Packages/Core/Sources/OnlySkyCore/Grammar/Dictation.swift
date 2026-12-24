@@ -11,12 +11,12 @@ public enum Dictation {
     public static func writesToSomeone(_ utterance: String) -> Bool {
         let marked = utterance.replacingOccurrences(of: #"(?i)\s(?:e|ed|poi|and|then)\s"#, with: ";", options: .regularExpression)
         return marked.split(whereSeparator: { ".,;:?!".contains($0) }).contains { clause in
+            if EnglishDictation.writesToSomeone(String(clause)) { return true }
             let words = OpenMicFilter.stripRequestPrefixes(TextNormalizer.words(String(clause))[...], OpenMicTables.easedPrefixes).rest
             guard let verb = words.first else { return false }
             let after = words.dropFirst()
             if answering.contains(verb) || toThem.contains(verb) { return true }
             guard writing.contains(verb), after.count > 1 else { return false }
-            if verb == "text" || verb == "message" { return true }
             // «Scrivi a Luca», «manda un messaggio alla mamma»: the person within the first words, before what is said.
             let head = after.prefix(5).prefix { !quoting.contains($0) }
             guard let to = head.firstIndex(where: toPerson.contains), to + 1 < words.endIndex else { return false }
@@ -56,39 +56,39 @@ public enum Dictation {
     }
 
     private static let answering: Set<String> = [
-        "rispondi", "rispondigli", "rispondile", "rispondere", "rispondergli", "risponderle", "risponda", "rispondiamo", "reply", "answer",
+        "rispondi", "rispondigli", "rispondile", "rispondere", "rispondergli", "risponderle", "risponda", "rispondiamo",
     ]
     private static let toThem: Set<String> = [
         "scrivigli", "scrivile", "scrivergli", "scriverle", "digli", "dille", "dirgli", "dirle", "mandagli", "mandale", "mandargli", "mandarle",
         "inviagli", "inviale", "inviargli", "inviarle",
     ]
     private static let writing: Set<String> = [
-        "scrivi", "scrivere", "manda", "mandare", "invia", "inviare", "write", "send", "text", "message",
+        "scrivi", "scrivere", "manda", "mandare", "invia", "inviare",
     ]
-    private static let toPerson: Set<String> = ["a", "ad", "al", "allo", "alla", "ai", "agli", "alle", "all", "to"]
+    private static let toPerson: Set<String> = ["a", "ad", "al", "allo", "alla", "ai", "agli", "alle", "all"]
     /// «Scrivi al centro», «scrivi a capo»: a place on the page.
     private static let places: Set<String> = [
         "capo", "centro", "inizio", "fine", "fondo", "fianco", "lato", "destra", "sinistra", "mano", "macchina", "posto", "termine", "margine",
         "schermo", "tutto", "stampa", "dormire",
     ]
     private static let messages: Set<String> = [
-        "messaggio", "messaggino", "messaggi", "mail", "email", "risposta", "sms", "whatsapp", "nota", "vocale", "message", "reply", "text", "note",
+        "messaggio", "messaggino", "messaggi", "mail", "email", "risposta", "sms", "whatsapp", "nota", "vocale",
     ]
-    private static let quoting: Set<String> = ["che", "dicendo", "scrivendo", "con", "scritto", "that", "saying"]
+    private static let quoting: Set<String> = ["che", "dicendo", "scrivendo", "con", "scritto"]
 
     private static let forms: [NSRegularExpression] = {
-        let write = "scriv(?:i|igli|ile|ici|imi)|rispond(?:i|igli|ile)|digli|dille|write|reply"
+        let write = "scriv(?:i|igli|ile|ici|imi)|rispond(?:i|igli|ile)|digli|dille"
         return [
-            #"(?i)\b(?:\#(write))\s*,?\s+(?:esattamente|testualmente|letteralmente|testuali parole|exactly)\b[\s,:]*(.+)$"#,
+            #"(?i)\b(?:\#(write))\s*,?\s+(?:esattamente|testualmente|letteralmente|testuali parole)\b[\s,:]*(.+)$"#,
             #"(?i)\b(?:\#(write))\s+(?!un[ao']?\b|qualcosa\b|a\b|al\b|alla\b)(.+?),?\s+e\s+basta\b"#,
-            #"(?i)\b(?:dicendo(?:gli|le)?|scrivendo(?:gli|le)?|con\s+(?:su\s+)?scritto|con\s+il\s+testo|col\s+testo|saying)\b[\s,:]*(.+)$"#,
-        ].map { try! NSRegularExpression(pattern: $0, options: [.dotMatchesLineSeparators]) }
+            #"(?i)\b(?:dicendo(?:gli|le)?|scrivendo(?:gli|le)?|con\s+(?:su\s+)?scritto|con\s+il\s+testo|col\s+testo)\b[\s,:]*(.+)$"#,
+        ].map { try! NSRegularExpression(pattern: $0, options: [.dotMatchesLineSeparators]) } + EnglishDictation.forms
     }()
 
     /// Without the quotes around it and the courtesy or the «e basta» after it.
     private static func trimmed(_ text: String) -> String {
         var said = text
-        let endings = #"(?i)[\s,]+(?:e\s+basta|per\s+favore|per\s+piacere|grazie|please)[\s.!]*$"#
+        let endings = #"(?i)[\s,]+(?:e\s+basta|per\s+favore|per\s+piacere|grazie|please|and\s+(?:that[’']?s\s+(?:it|all)|nothing\s+(?:else|more)))[\s.!]*$"#
         while let range = said.range(of: endings, options: .regularExpression) { said.removeSubrange(range) }
         return said.trimmingCharacters(in: CharacterSet(charactersIn: " \n\t«»\"“”:,"))
     }

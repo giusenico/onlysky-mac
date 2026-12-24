@@ -26,7 +26,7 @@ enum EscalationStep: Equatable, Sendable {
 enum BackgroundLaunch: Equatable, Sendable {
     /// Running; the session keeps it and announces how it ends.
     case started
-    /// It could not start; carries a readable Italian message.
+    /// It could not start; carries a readable message.
     case failed(String)
     /// Another background task is still running: nothing was launched.
     case busy

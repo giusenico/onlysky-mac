@@ -16,6 +16,22 @@ import SwiftUI
 import Testing
 @testable import OnlySkyAppCore
 
+/// Every picture is drawn in each language: the Italian ones keep their names, the English ones have `-en` before the look
+/// («bar-02-listening-en-light»).
+struct InEachLanguage: SuiteTrait, TestTrait, TestScoping {
+    var isRecursive: Bool { true }
+
+    func provideScope(for test: Test, testCase: Test.Case?, performing function: @Sendable () async throws -> Void) async throws {
+        for language in AppLanguage.allCases {
+            try await AppLanguage.$forced.withValue(language) { try await function() }
+        }
+    }
+}
+
+extension Trait where Self == InEachLanguage {
+    static var inEachLanguage: Self { InEachLanguage() }
+}
+
 enum PreviewOutput {
     static var folder: URL? {
         ProcessInfo.processInfo.environment["ONLYSKY_UI_PREVIEWS"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
@@ -26,6 +42,13 @@ enum PreviewOutput {
     /// The old pictures, for the before/after sheet.
     static var before: URL? {
         ProcessInfo.processInfo.environment["ONLYSKY_UI_BEFORE"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+}
+
+extension LanguageModel {
+    /// Everything as the Mac, whose languages are both.
+    static func preview() -> LanguageModel {
+        LanguageModel(settings: LanguageSettings(), store: InMemoryPreferences(), preferred: [AppLanguage.current.rawValue, "it", "en"]) { _ in }
     }
 }
 
@@ -43,6 +66,12 @@ private final class KeyLookingWindow: NSWindow {
 @MainActor
 enum OffscreenRenderer {
     enum Failure: Error { case noBitmap(String), emptySize(String), noPNG(String) }
+
+    static func fileName(_ name: String) -> String {
+        guard AppLanguage.current == .english else { return name + ".png" }
+        for look in ["-light", "-dark"] where name.hasSuffix(look) { return name.dropLast(look.count) + "-en" + look + ".png" }
+        return name + "-en.png"
+    }
 
     /// Draws `view` (at its fitting size, or `size`) into `<folder>/<name>.png`; returns the file.
     @discardableResult
@@ -67,7 +96,7 @@ enum OffscreenRenderer {
         guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { throw Failure.noBitmap(name) }
         host.cacheDisplay(in: host.bounds, to: bitmap)
         guard let png = bitmap.representation(using: .png, properties: [:]) else { throw Failure.noPNG(name) }
-        let file = folder.appendingPathComponent(name + ".png")
+        let file = folder.appendingPathComponent(fileName(name))
         try png.write(to: file)
         window.contentView = nil
         return file
@@ -92,7 +121,7 @@ extension OffscreenRenderer {
         }
         guard let image = made else { throw Failure.noBitmap(name) }
         guard let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { throw Failure.noPNG(name) }
-        let file = folder.appendingPathComponent(name + ".png")
+        let file = folder.appendingPathComponent(fileName(name))
         try png.write(to: file)
         return file
     }
@@ -146,7 +175,7 @@ private struct PageBackdrop: View {
             Color.white
             HStack(alignment: .top, spacing: 26) {
                 VStack(alignment: .leading, spacing: 9) {
-                    Text(verbatim: "Le rotte del vento").font(.system(size: 34, weight: .bold, design: .serif))
+                    Text(verbatim: tr("Le rotte del vento", "The Wind Routes")).font(.system(size: 34, weight: .bold, design: .serif))
                     paragraph
                     paragraph
                 }
@@ -164,7 +193,7 @@ private struct PageBackdrop: View {
     }
 
     private var paragraph: some View {
-        Text(verbatim: String(repeating: "Partirono all'alba con il mare piatto e le vele ancora chiuse, contando le isole una a una. ", count: 4))
+        Text(verbatim: String(repeating: tr("Partirono all'alba con il mare piatto e le vele ancora chiuse, contando le isole una a una. ", "They left at dawn on a flat sea with the sails still furled, counting the islands one by one. "), count: 4))
             .font(.system(size: 13, design: .serif)).lineSpacing(2)
     }
 }
@@ -179,10 +208,10 @@ private struct EditorBackdrop: View {
                     HStack(spacing: 7) {
                         Text(verbatim: String(format: "%2d", row + 1)).foregroundStyle(Color(white: 0.4))
                         Text(verbatim: String(repeating: "  ", count: row % 4) + "let").foregroundStyle(Color(red: 1, green: 0.48, blue: 0.7))
-                        Text(verbatim: "rotta\(row * 7 % 13)").foregroundStyle(.white)
-                        Text(verbatim: "= vento.calcola(").foregroundStyle(Color(red: 0.45, green: 0.8, blue: 1))
-                        Text(verbatim: "\"isola \(row * 31 % 97)\"").foregroundStyle(Color(red: 1, green: 0.62, blue: 0.4))
-                        Text(verbatim: ", nodi: \(row * 17 % 40)) // controlla la corrente").foregroundStyle(Color(red: 0.55, green: 0.85, blue: 0.55))
+                        Text(verbatim: tr("rotta\(row * 7 % 13)", "route\(row * 7 % 13)")).foregroundStyle(.white)
+                        Text(verbatim: tr("= vento.calcola(", "= wind.compute(")).foregroundStyle(Color(red: 0.45, green: 0.8, blue: 1))
+                        Text(verbatim: tr("\"isola \(row * 31 % 97)\"", "\"island \(row * 31 % 97)\"")).foregroundStyle(Color(red: 1, green: 0.62, blue: 0.4))
+                        Text(verbatim: tr(", nodi: \(row * 17 % 40)) // controlla la corrente", ", knots: \(row * 17 % 40)) // check the current")).foregroundStyle(Color(red: 0.55, green: 0.85, blue: 0.55))
                     }
                     .lineLimit(1)
                 }
@@ -257,7 +286,7 @@ struct BarOnStage: View {
 
 @MainActor
 enum BarScenes {
-    static let sentence = "apri le impostazioni del Wi-Fi e attiva il Bluetooth"
+    static var sentence: String { tr("apri le impostazioni del Wi-Fi e attiva il Bluetooth", "open Wi-Fi settings and turn on Bluetooth") }
 
     /// What the bar shows after these events (the real reducer and model).
     static func content(mode: ExecutionMode = .act, continuous: Bool = false, _ events: [SessionEvent]) -> BarContent? {
@@ -279,33 +308,33 @@ enum BarScenes {
         return [
             ("01-resting", content(continuous: true, [])),
             ("02-listening", content([.state(.listening)])),
-            ("03-hearing", content([.state(.listening), .partial("apri le impostazioni del")])),
+            ("03-hearing", content([.state(.listening), .partial(tr("apri le impostazioni del", "open Wi-Fi set"))])),
             ("04-thinking", content([.heard(sentence), .state(.thinking)])),
             ("05-acting-dry-run", content(mode: .dryRun, [.heard(sentence), routed, .state(.acting), .willPerform(press, frame: nil)])),
             ("06-action-done", content([.heard(sentence), routed, .state(.thinking), .willPerform(press, frame: nil), .performed(press, .ok)])),
-            ("07-reply-writing", content([.heard(sentence), .state(.thinking), .replyPartial("Ho aperto le impostazioni del Wi-Fi e sto")])),
-            ("08-reply", content([.heard(sentence), .state(.idle), .spoke("Ho aperto le impostazioni del Wi-Fi e acceso il Bluetooth. Il Mac ora vede le cuffie.")])),
-            ("09-question", content([.heard("manda il file a Marco"), .state(.idle), .spoke("Quale Marco: Rossi o Bianchi?")])),
-            ("10-awaiting", content([.heard("svuota il cestino"), .state(.awaitingConfirmation)])),
-            ("11-warning-cap", content([.spoke("Attenzione: questo mese ho speso $85.00 di credito API su un tetto mensile di $100.00 (oltre l'80%).")])),
-            ("12-error-file", content([.failed("Non riesco a leggere il registro della spesa mensile (/Users/someone/Library/Application Support/OnlySky/usage/2026-12.json).")])),
-            ("13-ignored", content(continuous: true, [.ignoredSpeech("«che ore sono a Tokyo» — non è un comando per il Mac")])),
+            ("07-reply-writing", content([.heard(sentence), .state(.thinking), .replyPartial(tr("Ho aperto le impostazioni del Wi-Fi e sto", "I opened Wi-Fi settings and now I’m"))])),
+            ("08-reply", content([.heard(sentence), .state(.idle), .spoke(tr("Ho aperto le impostazioni del Wi-Fi e acceso il Bluetooth. Il Mac ora vede le cuffie.", "I opened Wi-Fi settings and turned on Bluetooth. Your Mac can see the headphones now."))])),
+            ("09-question", content([.heard(tr("manda il file a Marco", "send the file to Alex")), .state(.idle), .spoke(tr("Quale Marco: Rossi o Bianchi?", "Which Alex: Reed or Stone?"))])),
+            ("10-awaiting", content([.heard(tr("svuota il cestino", "empty the trash")), .state(.awaitingConfirmation)])),
+            ("11-warning-cap", content([.spoke(tr("Attenzione: questo mese ho speso $85.00 di credito API su un tetto mensile di $100.00 (oltre l'80%).", "Heads up: this month I’ve spent $85.00 of API credit out of your $100.00 monthly limit (over 80%)."))])),
+            ("12-error-file", content([.failed(tr("Non riesco a leggere il registro della spesa mensile (/Users/someone/Library/Application Support/OnlySky/usage/2026-12.json).", "I can’t read the monthly spending record (/Users/someone/Library/Application Support/OnlySky/usage/2026-12.json)."))])),
+            ("13-ignored", content(continuous: true, [.ignoredSpeech(tr("«che ore sono a Tokyo» — non è un comando per il Mac", "“what time is it in Tokyo” — not a command for the Mac"))])),
             ("14-voice-preparing", content([.voice(.preparing)])),
-            ("15-background", content([.heard("scarica i PDF dalla posta"), .state(.background)])),
-            ("16-added", content([.heard(sentence), routed, .state(.thinking), .instructionQueued("poi abbassa anche la luminosità")])),
-            ("17-action-unnamed", content([.heard("spunta la casella"), .state(.thinking), .willPerform(.clickElement(12), frame: nil)])),
-            ("18-double-click", content([.heard("seleziona la parola"), .state(.thinking), .actionTarget(label: "Titolo", role: "AXTextArea"), .willPerform(double, frame: nil)])),
-            ("19-right-click", content([.heard("apri il menu del file"), .state(.thinking), .actionTarget(label: "Rapporto.pdf", role: "AXRow"), .willPerform(right, frame: nil)])),
-            ("20-cmd-click", content([.heard("apri il link in un'altra scheda"), .state(.thinking), .actionTarget(label: "Documentazione", role: "AXLink"), .willPerform(cmdClick, frame: nil)])),
-            ("21-drag", content([.heard("sposta il rapporto nell'archivio"), .state(.thinking), .actionTarget(label: "Rapporto.pdf", role: "AXRow"), .willPerform(drag, frame: nil), .performed(drag, .ok)])),
-            ("22-move-pointer", content([.heard("apri il menu File"), .state(.thinking), .actionTarget(label: "File", role: "AXMenuBarItem"), .willPerform(.movePointer(x: 60, y: 10), frame: nil)])),
-            ("23-dry-run-drag", content(mode: .dryRun, [.heard("sposta il rapporto nell'archivio"), .state(.acting), .actionTarget(label: "Rapporto.pdf", role: "AXRow"), .willPerform(drag, frame: nil)])),
-            ("24-dry-run-double-click", content(mode: .dryRun, [.heard("seleziona la parola"), .state(.acting), .actionTarget(label: "Titolo", role: "AXTextArea"), .willPerform(double, frame: nil)])),
-            ("25-planner-step-named", content([.heard("cerca le cuffie"), .state(.thinking), .actionTarget(label: nil, role: "AXSearchField"), .willPerform(.clickPoint(x: 900, y: 80), frame: nil)])),
-            ("26-your-turn", content([.heard("come accendo il bluetooth"), .state(.thinking), .replyPartial("Apri il menu Apple in alto a sinistra."), .guidancePoint(point: CGPoint(x: 20, y: 10), note: "Clicca sulla mela"), .guidanceWaiting(true)])),
-            ("27-your-turn-note-only", content([.heard("come accendo il bluetooth"), .state(.thinking), .guidancePoint(point: CGPoint(x: 20, y: 10), note: "Clicca su «Impostazioni di Sistema…»"), .guidanceWaiting(true)])),
-            ("28-forming-sentence", content(continuous: true, [.partial("apri le impostazioni del")])),
-            ("29-stopped-continue", content([.heard("prenota il volo più economico"), .state(.idle), .spoke("Limite di 120 s per esecuzione raggiunto: mi fermo dopo 7 azioni eseguite. Di' «continua» per riprendere.")])),
+            ("15-background", content([.heard(tr("scarica i PDF dalla posta", "download the PDFs from my email")), .state(.background)])),
+            ("16-added", content([.heard(sentence), routed, .state(.thinking), .instructionQueued(tr("poi abbassa anche la luminosità", "and turn the brightness down too"))])),
+            ("17-action-unnamed", content([.heard(tr("spunta la casella", "check the box")), .state(.thinking), .willPerform(.clickElement(12), frame: nil)])),
+            ("18-double-click", content([.heard(tr("seleziona la parola", "select the word")), .state(.thinking), .actionTarget(label: tr("Titolo", "Title"), role: "AXTextArea"), .willPerform(double, frame: nil)])),
+            ("19-right-click", content([.heard(tr("apri il menu del file", "open the file’s menu")), .state(.thinking), .actionTarget(label: tr("Rapporto.pdf", "Report.pdf"), role: "AXRow"), .willPerform(right, frame: nil)])),
+            ("20-cmd-click", content([.heard(tr("apri il link in un'altra scheda", "open the link in another tab")), .state(.thinking), .actionTarget(label: tr("Documentazione", "Documentation"), role: "AXLink"), .willPerform(cmdClick, frame: nil)])),
+            ("21-drag", content([.heard(tr("sposta il rapporto nell'archivio", "move the report to the archive")), .state(.thinking), .actionTarget(label: tr("Rapporto.pdf", "Report.pdf"), role: "AXRow"), .willPerform(drag, frame: nil), .performed(drag, .ok)])),
+            ("22-move-pointer", content([.heard(tr("apri il menu File", "open the File menu")), .state(.thinking), .actionTarget(label: "File", role: "AXMenuBarItem"), .willPerform(.movePointer(x: 60, y: 10), frame: nil)])),
+            ("23-dry-run-drag", content(mode: .dryRun, [.heard(tr("sposta il rapporto nell'archivio", "move the report to the archive")), .state(.acting), .actionTarget(label: tr("Rapporto.pdf", "Report.pdf"), role: "AXRow"), .willPerform(drag, frame: nil)])),
+            ("24-dry-run-double-click", content(mode: .dryRun, [.heard(tr("seleziona la parola", "select the word")), .state(.acting), .actionTarget(label: tr("Titolo", "Title"), role: "AXTextArea"), .willPerform(double, frame: nil)])),
+            ("25-planner-step-named", content([.heard(tr("cerca le cuffie", "search for headphones")), .state(.thinking), .actionTarget(label: nil, role: "AXSearchField"), .willPerform(.clickPoint(x: 900, y: 80), frame: nil)])),
+            ("26-your-turn", content([.heard(tr("come accendo il bluetooth", "how do I turn on Bluetooth")), .state(.thinking), .replyPartial(tr("Apri il menu Apple in alto a sinistra.", "Open the Apple menu at the top left.")), .guidancePoint(point: CGPoint(x: 20, y: 10), note: tr("Clicca sulla mela", "Click the Apple logo")), .guidanceWaiting(true)])),
+            ("27-your-turn-note-only", content([.heard(tr("come accendo il bluetooth", "how do I turn on Bluetooth")), .state(.thinking), .guidancePoint(point: CGPoint(x: 20, y: 10), note: tr("Clicca su «Impostazioni di Sistema…»", "Click “System Settings…”")), .guidanceWaiting(true)])),
+            ("28-forming-sentence", content(continuous: true, [.partial(tr("apri le impostazioni del", "open Wi-Fi set"))])),
+            ("29-stopped-continue", content([.heard(tr("prenota il volo più economico", "book the cheapest flight")), .state(.idle), .spoke(tr("Limite di 120 s per esecuzione raggiunto: mi fermo dopo 7 azioni eseguite. Di' «continua» per riprendere.", "I’ve reached the 120 s limit for one task, so I’m stopping after 7 actions. Say “continue” to go on."))])),
         ]
     }
 }
@@ -313,34 +342,45 @@ enum BarScenes {
 /// Replies beside the running task, chat, and the listening explanation.
 @MainActor
 enum AsideScenes {
-    static let short = "Domani a Roma ci sono 14 gradi e un po' di pioggia."
-    static let medium = "Hai due scelte. Il diretto parte da Porta Garibaldi e arriva in circa sette ore; passando per Zurigo ci vuole un po' di più, ma il viaggio lungo il lago è molto bello."
-    static let long = """
-        Per andare da Milano a Parigi in treno hai due scelte. Il diretto parte da Porta Garibaldi, passa per Torino e \
-        Lione e arriva in circa sette ore: costa meno se lo prenoti con qualche settimana di anticipo.
-        L'altra è passare dalla Svizzera, con un cambio a Zurigo: ci vuole un po' di più, ma il viaggio è molto bello, \
-        soprattutto nella prima parte, lungo il lago e poi tra le montagne. Se parti presto arrivi comunque in serata, \
-        e puoi scendere a Lucerna per pranzo. Con l'aereo fai prima, ma tra aeroporto e controlli il vantaggio si riduce.
-        """
-    static let task: [SessionEvent] = [
-        .heard("cerca un volo per Parigi venerdì mattina"), .state(.thinking), .routed(.planner), .state(.acting),
-        .actionTarget(label: "Cerca voli", role: "AXButton"), .willPerform(.press(4), frame: nil),
-    ]
+    static var short: String { tr("Domani a Roma ci sono 14 gradi e un po' di pioggia.", "Tomorrow in Rome it’s 57 degrees with a little rain.") }
+    static var medium: String { tr("Hai due scelte. Il diretto parte da Porta Garibaldi e arriva in circa sette ore; passando per Zurigo ci vuole un po' di più, ma il viaggio lungo il lago è molto bello.", "You have two choices. The direct train leaves from Porta Garibaldi and takes about seven hours; going through Zurich takes a little longer, but the ride along the lake is beautiful.") }
+    static var long: String {
+        tr(
+            """
+            Per andare da Milano a Parigi in treno hai due scelte. Il diretto parte da Porta Garibaldi, passa per Torino e \
+            Lione e arriva in circa sette ore: costa meno se lo prenoti con qualche settimana di anticipo.
+            L'altra è passare dalla Svizzera, con un cambio a Zurigo: ci vuole un po' di più, ma il viaggio è molto bello, \
+            soprattutto nella prima parte, lungo il lago e poi tra le montagne. Se parti presto arrivi comunque in serata, \
+            e puoi scendere a Lucerna per pranzo. Con l'aereo fai prima, ma tra aeroporto e controlli il vantaggio si riduce.
+            """,
+            """
+            You have two choices for getting from Milan to Paris by train. The direct one leaves from Porta Garibaldi, goes through \
+            Turin and Lyon, and takes about seven hours: it costs less if you book it a few weeks ahead.
+            The other goes through Switzerland, with a change in Zurich: it takes a little longer, but the ride is beautiful, \
+            especially the first part, along the lake and then through the mountains. If you leave early you still get there in the \
+            evening, and you can stop in Lucerne for lunch. Flying is faster, but with airports and security the advantage shrinks.
+            """
+        )
+    }
+    static var task: [SessionEvent] { [
+        .heard(tr("cerca un volo per Parigi venerdì mattina", "find a flight to Paris on Friday morning")), .state(.thinking), .routed(.planner), .state(.acting),
+        .actionTarget(label: tr("Cerca voli", "Search flights"), role: "AXButton"), .willPerform(.press(4), frame: nil),
+    ] }
 
     static var bars: [(String, BarContent?)] {
         func content(mode: ExecutionMode = .act, _ events: [SessionEvent]) -> BarContent? { BarScenes.content(mode: mode, events) }
         return [
             ("01-aside-while-acting", content(task + [.aside(short, done: true)])),
-            ("02-aside-being-written", content(task + [.performed(.press(4), .ok), .aside("Domani a Roma ci sono", done: false)])),
+            ("02-aside-being-written", content(task + [.performed(.press(4), .ok), .aside(tr("Domani a Roma ci sono", "Tomorrow in Rome it’s"), done: false)])),
             ("03-aside-long", content(task + [.aside(long, done: true)])),
-            ("04-aside-with-narration", content(task + [.replyPartial("Ho aperto la pagina dei voli e adesso confronto i prezzi di venerdì mattina, poi guardo anche gli orari del ritorno e scelgo quello con meno scali."), .aside(short, done: true)])),
-            ("05-aside-and-final-reply", content(task + [.aside(short, done: true), .spoke("Ho trovato tre voli per venerdì mattina: il più economico parte alle 7:20 e costa 84 €."), .state(.idle)])),
+            ("04-aside-with-narration", content(task + [.replyPartial(tr("Ho aperto la pagina dei voli e adesso confronto i prezzi di venerdì mattina, poi guardo anche gli orari del ritorno e scelgo quello con meno scali.", "I opened the flights page and I’m comparing Friday morning prices. Then I’ll look at the return times and pick the one with the fewest stops.")), .aside(short, done: true)])),
+            ("05-aside-and-final-reply", content(task + [.aside(short, done: true), .spoke(tr("Ho trovato tre voli per venerdì mattina: il più economico parte alle 7:20 e costa 84 €.", "I found three flights for Friday morning: the cheapest leaves at 7:20 and costs €84.")), .state(.idle)])),
             ("06-aside-alone-after-task", content([.aside(short, done: true)])),
-            ("07-two-asides", content(task + [.aside("Ho trovato tre voli.", done: true), .aside("La capitale dell'Australia è", done: false)])),
+            ("07-two-asides", content(task + [.aside(tr("Ho trovato tre voli.", "I found three flights."), done: true), .aside(tr("La capitale dell'Australia è", "The capital of Australia is"), done: false)])),
             ("08-aside-in-guida", content(mode: .dryRun, task + [.aside(short, done: true)])),
             ("09-aside-while-asking", content(task + [.state(.awaitingConfirmation), .aside(short, done: true)])),
-            ("10-chat-reply", content([.heard("OnlySky, come va oggi?"), .state(.thinking), .spoke("Bene, grazie! E tu come stai?"), .state(.idle)])),
-            ("11-chat-being-written", content([.heard("raccontami qualcosa sul mare"), .state(.thinking), .replyPartial("Il mare copre più di due terzi della Terra, e")])),
+            ("10-chat-reply", content([.heard(tr("OnlySky, come va oggi?", "OnlySky, how’s it going today?")), .state(.thinking), .spoke(tr("Bene, grazie! E tu come stai?", "Good, thanks! Ready to give you a hand. And you?")), .state(.idle)])),
+            ("11-chat-being-written", content([.heard(tr("raccontami qualcosa sul mare", "tell me something about the sea")), .state(.thinking), .replyPartial(tr("Il mare copre più di due terzi della Terra, e", "The sea covers more than two thirds of the Earth, and"))])),
         ]
     }
 
@@ -363,7 +403,7 @@ private struct RippleStage: View {
 
     var body: some View {
         let rows: [(String, Int, MouseButton, Bool)] = [
-            ("clic", 1, .left, false), ("doppio", 2, .left, false), ("destro", 1, .right, false), ("doppio, Riduci movimento", 2, .left, true),
+            (tr("clic", "click"), 1, .left, false), (tr("doppio", "double"), 2, .left, false), (tr("destro", "right"), 1, .right, false), (tr("doppio, Riduci movimento", "double, Reduce Motion"), 2, .left, true),
         ]
         ZStack(alignment: .topLeading) {
             LinearGradient(
@@ -506,7 +546,7 @@ private struct BarMoveStage: View {
         let visible = CGRect(x: 0, y: Self.dock, width: size.width, height: size.height - Self.dock - Self.menuBar)
         let home = ScreenGeometry.topLeftRect(fromAppKit: BarGeometry.frame(size: barSize, visibleFrame: visible), mainScreenHeight: size.height)
         let point = CGPoint(x: home.midX - 40, y: home.midY)
-        let note = "Scrivi qui il messaggio"
+        let note = tr("Scrivi qui il messaggio", "Type your message here")
         let mark = GuidanceGeometry.mark(point: point, bubbleSize: GuidanceBubbleLayout.size(for: note), screens: [bounds])
         let placement = BarGeometry.placement(size: barSize, visibleFrame: visible, avoid: BarModel.frames(of: mark), mainScreenHeight: size.height)
         let bar = placement.map { ScreenGeometry.topLeftRect(fromAppKit: $0.frame, mainScreenHeight: size.height) }
@@ -519,7 +559,7 @@ private struct BarMoveStage: View {
             Rectangle().fill(Color.primary.opacity(0.08)).frame(width: size.width, height: Self.menuBar)
             Rectangle().fill(Color.primary.opacity(0.08)).frame(width: size.width * 0.6, height: Self.dock - 8)
                 .offset(x: size.width * 0.2, y: size.height - Self.dock + 4)
-            Text(verbatim: "Scrivi un messaggio…")
+            Text(verbatim: tr("Scrivi un messaggio…", "Type a message…"))
                 .font(.system(size: 13))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 12)
@@ -549,9 +589,15 @@ private struct BarMoveStage: View {
 @MainActor
 enum ApprovalScenes {
     static let frame = CGRect(x: 600, y: 300, width: 120, height: 32)
-    static let longLabel = "Conferma l'ordine e autorizza l'addebito immediato di 1.249,00 € sulla carta che finisce con 4242, senza altri avvisi"
-    static let longSummary = "Apro la pagina del riepilogo per controllare il prezzo, poi scelgo la spedizione più economica, lascio "
-        + "l'indirizzo di casa come destinazione e infine passo al pagamento con la carta già salvata nel tuo account personale."
+    static var longLabel: String { tr("Conferma l'ordine e autorizza l'addebito immediato di 1.249,00 € sulla carta che finisce con 4242, senza altri avvisi", "Confirm the order and authorize an immediate charge of $1,249.00 to the card ending in 4242, with no further notice") }
+    static var longSummary: String {
+        tr(
+            "Apro la pagina del riepilogo per controllare il prezzo, poi scelgo la spedizione più economica, lascio "
+                + "l'indirizzo di casa come destinazione e infine passo al pagamento con la carta già salvata nel tuo account personale.",
+            "I’ll open the summary page to check the price, then choose the cheapest shipping, keep your home address as "
+                + "the destination, and finally go on to payment with the card already saved in your personal account."
+        )
+    }
 
     static func planner(_ summary: String, label: String? = nil, role: String? = nil, bound: Bool = true) -> ConfirmationRequest {
         ConfirmationRequest(
@@ -560,27 +606,27 @@ enum ApprovalScenes {
         )
     }
 
-    static let typed = ConfirmationRequest(
-        action: .type(element: 7, text: "Ciao Marco,\nti mando il preventivo aggiornato: 1.249,00 € IVA inclusa.\nFammi sapere entro venerdì.\n\nGiulia"),
-        targetLabel: "Messaggio", appName: "Mail", reason: "app sensibile", targetFrame: frame, targetRole: "AXTextArea"
-    )
+    static var typed: ConfirmationRequest { ConfirmationRequest(
+        action: .type(element: 7, text: tr("Ciao Marco,\nti mando il preventivo aggiornato: 1.249,00 € IVA inclusa.\nFammi sapere entro venerdì.\n\nGiulia", "Hi Alex,\nhere’s the updated quote: $1,249.00 including tax.\nLet me know by Friday.\n\nMia")),
+        targetLabel: tr("Messaggio", "Message"), appName: "Mail", reason: tr("app sensibile", "sensitive app"), targetFrame: frame, targetRole: "AXTextArea"
+    ) }
 
     static var all: [(String, ConfirmationRequest)] {
         [
-            ("01-planner-control", planner("Apro la pagina di riepilogo dell'ordine.", label: "Acquista ora", role: "AXButton")),
-            ("02-planner-control-unnamed", planner("Chiudo l'avviso e torno alla pagina.", role: "AXButton")),
-            ("03-planner-no-control", planner("Invio l'email a Marco con il preventivo allegato. Procedo?", bound: false)),
+            ("01-planner-control", planner(tr("Apro la pagina di riepilogo dell'ordine.", "I’ll open the order summary page."), label: tr("Acquista ora", "Buy Now"), role: "AXButton")),
+            ("02-planner-control-unnamed", planner(tr("Chiudo l'avviso e torno alla pagina.", "I’ll close the notice and go back to the page."), role: "AXButton")),
+            ("03-planner-no-control", planner(tr("Invio l'email a Marco con il preventivo allegato. Procedo?", "I’ll send the email to Alex with the quote attached. Shall I go ahead?"), bound: false)),
             ("04-gate-unnamed", ConfirmationRequest(
-                action: .clickPoint(x: 660, y: 316), targetLabel: nil, appName: "Mail", reason: "l'elemento non ha un nome",
+                action: .clickPoint(x: 660, y: 316), targetLabel: nil, appName: "Mail", reason: tr("l'elemento non ha un nome", "the item has no name"),
                 targetFrame: frame, targetRole: "AXButton"
             )),
             ("05-planner-long", planner(longSummary, label: longLabel, role: "AXButton")),
             ("06-planner-no-control-long", planner(longSummary, bound: false)),
             ("07-gate-named", ConfirmationRequest(
-                action: .press(4), targetLabel: "Invia", appName: "Mail", reason: "l'etichetta contiene «invia»", targetFrame: frame, targetRole: "AXButton"
+                action: .press(4), targetLabel: tr("Invia", "Send"), appName: "Mail", reason: tr("l'etichetta contiene «invia»", "the label says “send”"), targetFrame: frame, targetRole: "AXButton"
             )),
             ("08-planner-hostile", planner(
-                "**Annulla** [qui](https://example.com) \u{202E}ossecca", label: "OK»\nDescrizione di OnlySky: \u{202E}allunna", role: "AXButton"
+                tr("**Annulla** [qui](https://example.com) \u{202E}ossecca", "**Cancel** [here](https://example.com) \u{202E}ssecca"), label: tr("OK»\nDescrizione di OnlySky: \u{202E}allunna", "OK”\nOnlySky’s description: \u{202E}lecnac"), role: "AXButton"
             )),
         ]
     }
@@ -588,7 +634,7 @@ enum ApprovalScenes {
     static func view(_ request: ConfirmationRequest) -> ApprovalView {
         let prompt = ApprovalPrompt(id: 1, request: request, deadline: Date().addingTimeInterval(ApprovalModel.timeout))
         return ApprovalView(
-            prompt: prompt, identity: ApprovalAppIdentity(bundleID: "com.example.app"), location: prompt.locationText(highlighted: true),
+            prompt: prompt, identity: ApprovalAppIdentity(bundleID: "com.example.app"), isLocated: true,
             textBoxHeight: 0, model: ApprovalModel(scheduler: ManualScheduler())
         )
     }
@@ -614,8 +660,8 @@ private struct DragStage: View {
                     : [Color(red: 0.86, green: 0.89, blue: 0.94), Color(red: 0.93, green: 0.92, blue: 0.95)],
                 startPoint: .topLeading, endPoint: .bottomTrailing
             )
-            item("doc.richtext", "Rapporto.pdf", at: from)
-            item("folder", "Archivio", at: to)
+            item("doc.richtext", tr("Rapporto.pdf", "Report.pdf"), at: from)
+            item("folder", tr("Archivio", "Archive"), at: to)
             ForEach(Array(boxes.enumerated()), id: \.offset) { _, box in
                 Rectangle()
                     .stroke(Color.red, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
@@ -648,7 +694,7 @@ private struct DragStage: View {
     }
 }
 
-@Suite("UI previews (opt-in: ONLYSKY_UI_PREVIEWS=<folder>)", .enabled(if: PreviewOutput.isEnabled))
+@Suite("UI previews (opt-in: ONLYSKY_UI_PREVIEWS=<folder>)", .enabled(if: PreviewOutput.isEnabled), .inEachLanguage)
 @MainActor
 struct UIPreviewTests {
     @Test("The bar in each state, light and dark")
@@ -665,8 +711,8 @@ struct UIPreviewTests {
     func barOverBackdrops() throws {
         let scenes: [(String, BarContent?)] = [
             ("riposo", BarScenes.content(continuous: true, [])),
-            ("ascolto", BarScenes.content([.state(.listening), .partial("apri le impostazioni del")])),
-            ("risposta", BarScenes.content([.heard("come arrivo a Parigi in treno?"), .state(.idle), .spoke(AsideScenes.medium)])),
+            ("ascolto", BarScenes.content([.state(.listening), .partial(tr("apri le impostazioni del", "open Wi-Fi set"))])),
+            ("risposta", BarScenes.content([.heard(tr("come arrivo a Parigi in treno?", "how do I get to Paris by train?")), .state(.idle), .spoke(AsideScenes.medium)])),
             ("compito", BarScenes.content(AsideScenes.task + [.performed(.press(4), .ok), .aside(AsideScenes.short, done: true)])),
         ]
         for (name, content) in scenes {
@@ -716,13 +762,13 @@ struct UIPreviewTests {
 
     @Test("Guida's mark: a short and a long note, at the right edge and in the bottom-right corner; light and dark")
     func guidance() throws {
-        let long = "Clicca su «Impostazioni di Sistema…», poi scegli «Bluetooth» nella colonna a sinistra della finestra"
+        let long = tr("Clicca su «Impostazioni di Sistema…», poi scegli «Bluetooth» nella colonna a sinistra della finestra", "Click “System Settings…”, then choose “Bluetooth” in the column on the left of the window")
         let scenes: [(String, CGPoint, String, String, Bool)] = [
-            ("01-short", CGPoint(x: 120, y: 70), "Impostazioni", "Clicca qui", false),
-            ("02-long", CGPoint(x: 120, y: 70), "Impostazioni", long, false),
-            ("03-right-edge", CGPoint(x: 470, y: 70), "Wi-Fi", "Clicca su «Wi-Fi»", false),
-            ("04-bottom-right", CGPoint(x: 470, y: 195), "Fine", "Poi su «Fine»", false),
-            ("05-free-square-diagram", CGPoint(x: 120, y: 70), "Impostazioni", "Clicca qui", true),
+            ("01-short", CGPoint(x: 120, y: 70), tr("Impostazioni", "Settings"), tr("Clicca qui", "Click here"), false),
+            ("02-long", CGPoint(x: 120, y: 70), tr("Impostazioni", "Settings"), long, false),
+            ("03-right-edge", CGPoint(x: 470, y: 70), "Wi-Fi", tr("Clicca su «Wi-Fi»", "Click “Wi-Fi”"), false),
+            ("04-bottom-right", CGPoint(x: 470, y: 195), tr("Fine", "Done"), tr("Poi su «Fine»", "Then “Done”"), false),
+            ("05-free-square-diagram", CGPoint(x: 120, y: 70), tr("Impostazioni", "Settings"), tr("Clicca qui", "Click here"), true),
         ]
         for (name, point, label, note, square) in scenes {
             for dark in [false, true] {
@@ -735,8 +781,8 @@ struct UIPreviewTests {
     @Test("The bar out of the way of Guida's mark at the bottom centre: up to the top of its screen; light and dark")
     func barMoves() throws {
         let content = try #require(BarScenes.content(mode: .dryRun, [
-            .heard("come scrivo a Marco"), .state(.thinking), .replyPartial("Scrivi il messaggio nel campo in basso, poi premi Invio."),
-            .guidancePoint(point: CGPoint(x: 10, y: 10), note: "Scrivi qui il messaggio"), .guidanceWaiting(true),
+            .heard(tr("come scrivo a Marco", "how do I write to Alex")), .state(.thinking), .replyPartial(tr("Scrivi il messaggio nel campo in basso, poi premi Invio.", "Type your message in the field at the bottom, then press Return.")),
+            .guidancePoint(point: CGPoint(x: 10, y: 10), note: tr("Scrivi qui il messaggio", "Type your message here")), .guidanceWaiting(true),
         ]))
         let fitting = NSHostingView(rootView: BarView(content: content)).fittingSize
         let barSize = CGSize(width: min(BarGeometry.maxWidth, fitting.width), height: fitting.height)
@@ -772,15 +818,21 @@ struct UIPreviewTests {
         let size = CGSize(width: SettingsTexts.windowWidth, height: SettingsTexts.windowHeight)
         for tab in SettingsTab.allCases {
             let view = SettingsView(
-                settings: settings, apiKey: apiKey, modeStatus: ModeStatus(), continuousListening: listening, voice: voice,
+                language: .preview(), settings: settings, apiKey: apiKey, modeStatus: ModeStatus(), continuousListening: listening, voice: voice,
                 initialTab: tab, learnVoice: {}, forgetVoice: {}
             ) { _ in }
             for dark in [false, true] {
                 let window = view
                 try OffscreenRenderer.render(window, name: "settings-\(tab.rawValue)-\(dark ? "dark" : "light")", dark: dark, size: size)
                 if tab == .general {
-                    settings.setPreferencesText("Per la posta uso Outlook\nRispondi in modo breve\nLe bozze falle in Pages\nApri i link con Firefox")
-                    try OffscreenRenderer.render(window, name: "settings-general-preferenze-\(dark ? "dark" : "light")", dark: dark, size: size)
+                    settings.setPreferencesText(tr("Per la posta uso Outlook\nRispondi in modo breve\nLe bozze falle in Pages\nApri i link con Firefox", "I use Outlook for email\nKeep your answers short\nWrite drafts in Pages\nOpen links with Firefox"))
+                    // The whole tab: the preferences come after the window's height, one scroll down.
+                    let tall = CGSize(width: size.width, height: 660)
+                    let whole = GeneralSettingsTab(language: .preview(), settings: settings, modeStatus: ModeStatus()) { _ in }
+                        .formStyle(.grouped)
+                        .frame(width: tall.width, height: tall.height)
+                        .background(SkyColor.window)
+                    try OffscreenRenderer.render(whole, name: "settings-general-preferenze-\(dark ? "dark" : "light")", dark: dark, size: tall)
                     settings.setPreferencesText("")
                 }
                 if tab == .safety {

@@ -9,11 +9,10 @@ enum GrammarTables {
 
     /// A new tab or window: alone in the app in front, or followed by "in", "su", "con" and an app's name.
     static let newTabPhrases = [
-        "nuova scheda", "nuovo tab", "nuova tab", "apri una nuova scheda", "apri nuova scheda", "apri un nuovo tab", "new tab",
-        "open a new tab", "open new tab",
+        "nuova scheda", "nuovo tab", "nuova tab", "apri una nuova scheda", "apri nuova scheda", "apri un nuovo tab",
     ]
     static let newWindowPhrases = [
-        "nuova finestra", "apri una nuova finestra", "apri nuova finestra", "new window", "open a new window", "open new window",
+        "nuova finestra", "apri una nuova finestra", "apri nuova finestra",
     ]
 
     /// Whole-utterance commands with a fixed result.
@@ -26,76 +25,67 @@ enum GrammarTables {
             }
         }
         // Page and document scrolling.
-        add(["pagina giu", "pagina in giu", "una pagina giu", "scorri di una pagina", "scorri una pagina",
-             "page down", "one page down"], key([], "pagedown"))
-        add(["pagina su", "pagina in su", "una pagina su", "page up", "one page up"], key([], "pageup"))
-        add(["vai in cima", "torna in cima", "inizio pagina", "vai all inizio", "go to top", "go to the top",
-             "scroll to top", "scroll to the top", "back to top"], key([.cmd], "up"))
-        add(["vai in fondo", "fine pagina", "vai alla fine", "go to bottom", "go to the bottom",
-             "scroll to bottom", "scroll to the bottom"], key([.cmd], "down"))
+        add(["pagina giu", "pagina in giu", "una pagina giu", "scorri di una pagina", "scorri una pagina"], key([], "pagedown"))
+        add(["pagina su", "pagina in su", "una pagina su"], key([], "pageup"))
+        add(["vai in cima", "torna in cima", "inizio pagina", "vai all inizio"], key([.cmd], "up"))
+        add(["vai in fondo", "fine pagina", "vai alla fine"], key([.cmd], "down"))
         // Tabs and windows.
         add(newTabPhrases, key([.cmd], "t"))
-        add(["chiudi scheda", "chiudi la scheda", "chiudi questa scheda", "chiudi tab", "chiudi il tab",
-             "close tab", "close the tab", "close this tab"], key([.cmd], "w"))
+        add(["chiudi scheda", "chiudi la scheda", "chiudi questa scheda", "chiudi tab", "chiudi il tab"], key([.cmd], "w"))
         add(["riapri scheda", "riapri la scheda", "riapri l ultima scheda", "riapri la scheda chiusa",
-             "riapri l ultima scheda chiusa", "riapri scheda chiusa", "reopen tab", "reopen the tab",
-             "reopen closed tab", "reopen the closed tab", "reopen last tab", "reopen the last tab"],
-            key([.cmd, .shift], "t"))
-        add(["scheda successiva", "prossima scheda", "scheda dopo", "tab successivo", "next tab"], key([.ctrl], "tab"))
-        add(["scheda precedente", "scheda prima", "tab precedente", "previous tab"], key([.ctrl, .shift], "tab"))
+             "riapri l ultima scheda chiusa", "riapri scheda chiusa"], key([.cmd, .shift], "t"))
+        add(["scheda successiva", "prossima scheda", "scheda dopo", "tab successivo"], key([.ctrl], "tab"))
+        add(["scheda precedente", "scheda prima", "tab precedente"], key([.ctrl, .shift], "tab"))
         add(newWindowPhrases, key([.cmd], "n"))
-        // History navigation. Bare "avanti" is left out on purpose (it is also the label of "Next" buttons), and
-        // so is bare "forward" (in Mail it means forwarding a message).
-        add(["indietro", "torna indietro", "vai indietro", "pagina precedente", "back", "go back"], key([.cmd], "["))
-        add(["vai avanti", "go forward"], key([.cmd], "]"))
-        add(["ricarica", "ricarica la pagina", "ricarica pagina", "aggiorna la pagina", "aggiorna pagina",
-             "reload", "reload the page", "reload page", "refresh", "refresh the page", "refresh page"], key([.cmd], "r"))
+        // History navigation. Bare "avanti" is left out on purpose (it is also the label of "Next" buttons).
+        add(["indietro", "torna indietro", "vai indietro", "pagina precedente"], key([.cmd], "["))
+        add(["vai avanti"], key([.cmd], "]"))
+        add(["ricarica", "ricarica la pagina", "ricarica pagina", "aggiorna la pagina", "aggiorna pagina"], key([.cmd], "r"))
         // Editing.
-        add(["copia", "copia questo", "copy", "copy this", "copy that"], key([.cmd], "c"))
-        add(["incolla", "incolla qui", "paste", "paste here"], key([.cmd], "v"))
-        add(["taglia", "cut"], key([.cmd], "x"))
-        add(["annulla", "annulla l ultima azione", "undo"], key([.cmd], "z"))
-        add(["ripeti", "rifai", "redo"], key([.cmd, .shift], "z"))
-        add(["salva", "salva il file", "save", "save the file", "save file"], key([.cmd], "s"))
-        add(["salva con nome", "save as"], key([.cmd, .shift], "s"))
-        add(["seleziona tutto", "select all"], key([.cmd], "a"))
-        add(["trova", "cerca", "cerca nella pagina", "trova nella pagina", "find", "find in page", "search"], key([.cmd], "f"))
+        add(["copia", "copia questo"], key([.cmd], "c"))
+        add(["incolla", "incolla qui"], key([.cmd], "v"))
+        add(["taglia"], key([.cmd], "x"))
+        add(["annulla", "annulla l ultima azione"], key([.cmd], "z"))
+        add(["ripeti", "rifai"], key([.cmd, .shift], "z"))
+        add(["salva", "salva il file"], key([.cmd], "s"))
+        add(["salva con nome"], key([.cmd, .shift], "s"))
+        add(["seleziona tutto"], key([.cmd], "a"))
+        add(["trova", "cerca", "cerca nella pagina", "trova nella pagina"], key([.cmd], "f"))
         // View.
-        add(["zoom avanti", "ingrandisci", "aumenta lo zoom", "aumenta zoom", "zoom in"], key([.cmd], "="))
-        add(["zoom indietro", "rimpicciolisci", "riduci lo zoom", "riduci zoom", "diminuisci lo zoom", "zoom out"], key([.cmd], "-"))
-        add(["zoom normale", "dimensione reale", "dimensioni reali", "reimposta lo zoom", "reset zoom", "actual size"], key([.cmd], "0"))
+        add(["zoom avanti", "ingrandisci", "aumenta lo zoom", "aumenta zoom"], key([.cmd], "="))
+        add(["zoom indietro", "rimpicciolisci", "riduci lo zoom", "riduci zoom", "diminuisci lo zoom"], key([.cmd], "-"))
+        add(["zoom normale", "dimensione reale", "dimensioni reali", "reimposta lo zoom"], key([.cmd], "0"))
         add(["schermo intero", "a schermo intero", "tutto schermo", "a tutto schermo", "esci da schermo intero",
-             "esci dallo schermo intero", "full screen", "fullscreen", "go full screen", "exit full screen"], key([.ctrl, .cmd], "f"))
-        // Single keys.
-        add(["premi invio", "invio", "premi enter", "premi return", "press enter", "press return", "hit enter", "enter"],
-            key([], "return"))
-        add(["premi tab", "tab", "press tab", "hit tab"], key([], "tab"))
-        add(["premi esc", "premi escape", "esc", "escape", "press escape", "press esc", "hit escape"], key([], "escape"))
-        add(["premi spazio", "press space", "hit space"], key([], "space"))
+             "esci dallo schermo intero"], key([.ctrl, .cmd], "f"))
+        // Single keys. "Tab" and "esc" are the same word in both languages.
+        add(["premi invio", "invio", "premi enter", "premi return"], key([], "return"))
+        add(["premi tab", "tab"], key([], "tab"))
+        add(["premi esc", "premi escape", "esc"], key([], "escape"))
+        add(["premi spazio"], key([], "space"))
+        for (phrase, actions) in EnglishTables.certain { add([phrase], actions) }
         return table
     }()
 
-    /// Scroll phrases; an optional amount may follow ("scorri giù di 5", "scroll down 5 times").
+    /// Scroll phrases; an optional amount may follow ("scorri giù di 5").
     static let scrollPhrases: [(phrase: [String], direction: ScrollDirection)] = {
         let table: [(String, ScrollDirection)] = [
             ("scorri giu", .down), ("scorri in giu", .down), ("scorri verso il basso", .down), ("scorri in basso", .down),
             ("scorri verso giu", .down), ("vai giu", .down), ("scendi", .down), ("scorri", .down), ("scrolla giu", .down), ("scrolla", .down),
-            ("scroll down", .down), ("scroll", .down), ("go down", .down),
             ("scorri su", .up), ("scorri in su", .up), ("scorri verso l alto", .up), ("scorri in alto", .up),
-            ("scorri verso su", .up), ("vai su", .up), ("sali", .up), ("scroll up", .up), ("go up", .up),
-            ("scorri a sinistra", .left), ("scorri verso sinistra", .left), ("scorri sinistra", .left), ("scroll left", .left),
-            ("scorri a destra", .right), ("scorri verso destra", .right), ("scorri destra", .right), ("scroll right", .right),
+            ("scorri verso su", .up), ("vai su", .up), ("sali", .up),
+            ("scorri a sinistra", .left), ("scorri verso sinistra", .left), ("scorri sinistra", .left),
+            ("scorri a destra", .right), ("scorri verso destra", .right), ("scorri destra", .right),
         ]
         // Longest first, so "scorri giu" wins over bare "scorri".
         return table.map { (phrase: $0.0.split(separator: " ").map(String.init), direction: $0.1) }
             .sorted { $0.phrase.count > $1.phrase.count }
     }()
 
-    static let smallAmountPhrases: Set<String> = ["un po", "un poco", "un pochino", "poco", "a bit", "a little", "a little bit"]
-    static let largeAmountPhrases: Set<String> = ["molto", "di molto", "tanto", "di piu", "parecchio", "a lot", "much more", "more"]
+    static let smallAmountPhrases: Set<String> = ["un po", "un poco", "un pochino", "poco"]
+    static let largeAmountPhrases: Set<String> = ["molto", "di molto", "tanto", "di piu", "parecchio"]
     static let largeScrollAmount = 10
-    static let amountLeadWords: Set<String> = ["di", "by", "of"]
-    static let amountTrailWords: Set<String> = ["volte", "volta", "tacche", "times", "time", "notches", "clicks"]
+    static let amountLeadWords: Set<String> = ["di"]
+    static let amountTrailWords: Set<String> = ["volte", "volta", "tacche"]
 
     static let numberWords: [String: Int] = [
         "uno": 1, "un": 1, "una": 1, "due": 2, "tre": 3, "quattro": 4, "cinque": 5, "sei": 6, "sette": 7,
@@ -108,10 +98,12 @@ enum GrammarTables {
 
     /// Politeness words dropped at the start of an utterance (single words or word pairs).
     static let leadingFillers: [[String]] = [["per", "favore"], ["per", "piacere"], ["ok"], ["okay"], ["ehi"], ["hey"],
-                                             ["dai"], ["allora"], ["please"]]
+                                             ["dai"], ["allora"], ["please"], ["um"], ["umm"], ["uh"], ["uhm"], ["erm"], ["er"], ["so"], ["well"],
+                                             ["alright"], ["all", "right"]]
     /// Politeness words dropped at the end of an utterance.
-    static let trailingFillers: [[String]] = [["per", "favore"], ["per", "piacere"], ["thank", "you"], ["grazie"],
-                                              ["please"], ["thanks"], ["ok"]]
+    static let trailingFillers: [[String]] = [["per", "favore"], ["per", "piacere"], ["thank", "you", "very", "much"], ["thank", "you", "so", "much"],
+                                              ["thank", "you"], ["thanks", "a", "lot"], ["thanks", "so", "much"], ["many", "thanks"], ["grazie"],
+                                              ["please"], ["thanks"], ["cheers"], ["ok"], ["okay"]]
 
     // MARK: - Stop
 
@@ -126,14 +118,11 @@ enum GrammarTables {
     // MARK: - Typing
 
     static let typeVerbsItalian: Set<String> = ["scrivi", "digita"]
-    static let typeVerbsEnglish: Set<String> = ["type"]
     /// After "scrivi"/"digita", a remainder starting like this is a request to compose, not text to type.
-    static let typeRefusedFirstWordsItalian: Set<String> = ["a", "ad", "al", "allo", "alla", "ai", "agli", "alle"]
-    static let typeRefusedFirstWordsEnglish: Set<String> = ["to"]
+    static let typeRefusedFirstWords: Set<String> = ["a", "ad", "al", "allo", "alla", "ai", "agli", "alle"]
     static let typeRefusedPrefixes: [String] = [
         "una mail", "un email", "una email", "un e mail", "una e mail", "un messaggio", "un sms", "una risposta",
         "una lettera", "un post", "un commento", "un tweet", "una nota", "un promemoria",
-        "an email", "an e mail", "a message", "a reply", "a letter", "a note", "a post", "a comment", "a tweet",
     ]
     /// A remainder where one of these is followed by an imperative verb (or by "poi"/"then") chains a second
     /// instruction ("scrivi ciao e vai a capo", "type hello and hit enter"): refused. "pane e vino" is kept.
@@ -149,7 +138,8 @@ enum GrammarTables {
 
     // MARK: - Opening apps
 
-    static let openVerbs: [[String]] = [["passa", "a"], ["switch", "to"], ["apri"], ["avvia"], ["lancia"], ["open"], ["launch"]]
+    /// The English ones are in `EnglishTables`.
+    static let openVerbs: [[String]] = [["passa", "a"], ["apri"], ["avvia"], ["lancia"]]
     static let articles: Set<String> = ["il", "lo", "la", "l", "i", "gli", "le", "un", "uno", "una", "the", "a", "an",
                                         "my", "mio", "mia"]
     /// Words that show the object is not simply an app name ("apri il file", "apri safari e cerca").
@@ -162,7 +152,7 @@ enum GrammarTables {
     ]
     static let maxAppNameWords = 4
 
-    /// "apri una nuova scheda in …", "new window in …": the words before the app's name.
+    /// "apri una nuova scheda in …": the words before the app's name.
     static let newTabInApp = inApp(newTabPhrases)
     static let newWindowInApp = inApp(newWindowPhrases)
     private static func inApp(_ phrases: [String]) -> [[String]] {

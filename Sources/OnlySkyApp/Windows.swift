@@ -7,12 +7,14 @@ import SwiftUI
 @MainActor
 final class HostedWindowController: NSObject, NSWindowDelegate {
     private let window: NSWindow
+    private let title: () -> String
     var onClose: (() -> Void)?
 
-    init<Content: View>(title: String, content: Content) {
-        let host = NSHostingController(rootView: content)
+    init<Content: View>(title: @autoclosure @escaping () -> String, language: LanguageModel, content: Content) {
+        let host = NSHostingController(rootView: InCurrentLanguage(language, content: content))
+        self.title = title
         window = NSWindow(contentViewController: host)
-        window.title = title
+        window.title = title()
         window.styleMask = [.titled, .closable, .miniaturizable]
         // The title bar is of the same colour as the content under it.
         window.titlebarAppearsTransparent = true
@@ -28,6 +30,11 @@ final class HostedWindowController: NSObject, NSWindowDelegate {
     }
 
     var isVisible: Bool { window.isVisible }
+
+    /// The content sees to itself (`InCurrentLanguage`).
+    func languageChanged() {
+        window.title = title()
+    }
 
     /// Brings the window to the front (the app is an accessory: activate it so the window can take typing).
     func show() {

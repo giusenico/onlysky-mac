@@ -2,14 +2,20 @@
 // Keychain and never printed, logged or accepted as an argument.
 import Darwin
 import Foundation
+import OnlySkyContract
 import OnlySkyKit
 import OnlySkyPlatform
 
 enum KeyCommand {
-    static let usage = """
-    uso: onlysky key set      inserisci la chiave API (digitazione nascosta, non come argomento)
-         onlysky key status   dice solo se la chiave è nel Portachiavi
-    """
+    static var usage: String {
+        tr("""
+        uso: onlysky key set      inserisci la chiave API (digitazione nascosta, non come argomento)
+             onlysky key status   dice solo se la chiave è nel Portachiavi
+        """, """
+        usage: onlysky key set      enter the API key (hidden typing, never as an argument)
+               onlysky key status   only says whether the key is in the Keychain
+        """)
+    }
 
     static func run(_ arguments: [String]) -> Never {
         switch arguments {
@@ -22,9 +28,9 @@ enum KeyCommand {
     private static func status() -> Never {
         // `contains` asks for attributes only: no Keychain access prompt, no value read.
         if KeychainStore().contains(LiveComposition.apiKeyName) {
-            print("chiave API: presente nel Portachiavi")
+            print(tr("chiave API: presente nel Portachiavi", "API key: in the Keychain"))
         } else {
-            print("chiave API: assente (inseriscila con `onlysky key set`)")
+            print(tr("chiave API: assente (inseriscila con `onlysky key set`)", "API key: missing (add it with `onlysky key set`)"))
         }
         exit(0)
     }
@@ -33,31 +39,34 @@ enum KeyCommand {
         let line: String?
         if isatty(STDIN_FILENO) == 1 {
             guard canHideTyping() else {
-                CLI.printError("non riesco a nascondere la digitazione in questo terminale: per sicurezza non leggo la chiave")
+                CLI.printError(tr("non riesco a nascondere la digitazione in questo terminale: per sicurezza non leggo la chiave",
+                    "I can’t hide what you type in this terminal: to be safe, I’m not reading the key"))
                 exit(1)
             }
-            line = readHidden(prompt: "Incolla la chiave API di Anthropic e premi Invio (non verrà mostrata): ")
+            line = readHidden(prompt: tr("Incolla la chiave API di Anthropic e premi Invio (non verrà mostrata): ",
+                "Paste your Anthropic API key and press Return (it won’t be shown): "))
         } else {
             // A pipe or a file: nothing is echoed anywhere.
             line = readLine()
         }
         guard let line else {
-            CLI.printError("nessuna chiave ricevuta: nulla è stato salvato")
+            CLI.printError(tr("nessuna chiave ricevuta: nulla è stato salvato", "no key received: nothing was saved"))
             exit(1)
         }
         let key = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else {
-            CLI.printError("chiave vuota: nulla è stato salvato")
+            CLI.printError(tr("chiave vuota: nulla è stato salvato", "empty key: nothing was saved"))
             exit(1)
         }
         do {
             try KeychainStore().write(LiveComposition.apiKeyName, value: key)
         } catch {
             // KeychainError carries the operation and OSStatus only, never the value.
-            CLI.printError("salvataggio non riuscito: \(error.localizedDescription)")
+            CLI.printError(tr("salvataggio non riuscito: \(error.localizedDescription)", "couldn’t save it: \(error.localizedDescription)"))
             exit(1)
         }
-        print("chiave salvata nel Portachiavi (servizio \(KeychainStore.defaultService))")
+        print(tr("chiave salvata nel Portachiavi (servizio \(KeychainStore.defaultService))",
+            "key saved in the Keychain (service \(KeychainStore.defaultService))"))
         exit(0)
     }
 

@@ -42,11 +42,11 @@ public final class MicrophoneCapture: AudioCapturing, @unchecked Sendable {
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
-            throw PlatformError.audioUnavailable("nessun dispositivo di ingresso")
+            throw PlatformError.audioUnavailable(tr("nessun dispositivo di ingresso", "no input device"))
         }
         guard let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: Self.sampleRate, channels: 1, interleaved: false),
               let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
-            throw PlatformError.audioUnavailable("conversione a 16 kHz mono non disponibile")
+            throw PlatformError.audioUnavailable(tr("conversione a 16 kHz mono non disponibile", "can’t convert to 16 kHz mono"))
         }
         converter.downmix = true
 

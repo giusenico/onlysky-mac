@@ -4,9 +4,9 @@ import OnlySkyContract
 
 public enum GateVerdict: Equatable, Sendable {
     case allow
-    /// Ask the user in the non-voice confirmation window; carries a short Italian reason.
+    /// Ask the user in the non-voice confirmation window; carries a short reason in the language of the interface.
     case confirm(String)
-    /// Never execute; carries a short Italian reason.
+    /// Never execute; carries a short reason in the language of the interface.
     case deny(String)
 }
 
@@ -205,22 +205,22 @@ public struct SafetyGate: Sendable {
 
         guard let scorer else {
             if !relaxed, target == nil, Self.isCoordinateClick(action) {
-                return .confirm(.coordinateClickWithoutDecider, "clic su coordinate senza bersaglio e senza decider")
+                return .confirm(.coordinateClickWithoutDecider, tr("clic su coordinate senza bersaglio e senza decider", "click on a point with no known target and no risk check"))
             }
             return .allow
         }
         switch await score(with: scorer, action: action, target: target, context: context) {
         case .risk(let risk):
             if risk.isNaN || risk >= policy.riskThreshold {
-                return .confirm(.deciderRisk, "rischio \(String(format: "%.2f", risk)) secondo il decider")
+                return .confirm(.deciderRisk, tr("rischio \(String(format: "%.2f", risk)) secondo il decider", "risk \(String(format: "%.2f", risk)) according to the risk check"))
             }
             return .allow
         case .failed:
-            return .confirm(.deciderUnavailable, "decider non disponibile")
+            return .confirm(.deciderUnavailable, tr("decider non disponibile", "risk check not available"))
         case .timedOut:
-            return .confirm(.deciderTimeout, "decider scaduto")
+            return .confirm(.deciderTimeout, tr("decider scaduto", "risk check timed out"))
         case .cancelled:
-            return .confirm(.deciderInterrupted, "valutazione interrotta")
+            return .confirm(.deciderInterrupted, tr("valutazione interrotta", "risk check interrupted"))
         }
     }
 
@@ -252,22 +252,22 @@ public struct SafetyGate: Sendable {
             return .decided(.allow)
         case .open(let app):
             if let what = SafetyLexicon.suspiciousOpenArgument(app) {
-                return .decided(.confirm(.suspiciousOpen, "apertura di \(what): \(app)"))
+                return .decided(.confirm(.suspiciousOpen, tr("apertura di \(what): \(app)", "opening \(what): \(app)")))
             }
             return .decided(.allow)
         case .escalate, .scroll, .movePointer:
             // A pointer move clicks and types nothing (secure-field rules concern text only): excluded apps alone stop it.
-            return .decided(excluded ? .deny(.excludedApp, "app esclusa: \(context.appName)") : .allow)
+            return .decided(excluded ? .deny(.excludedApp, tr("app esclusa: \(context.appName)", "excluded app: \(context.appName)")) : .allow)
         case .drag:
             return dragDecision(action, target: target, dropTarget: dropTarget, context: context)
         case .pointerClick(_, _, _, let count, _) where !Self.validClickCounts.contains(count):
-            return .decided(.deny(.invalidClickCount, "numero di clic non valido: \(count)"))
+            return .decided(.deny(.invalidClickCount, tr("numero di clic non valido: \(count)", "invalid click count: \(count)")))
         case .press, .clickElement, .clickPoint, .pointerClick, .type, .key:
             break
         }
 
         // Layer 1: never executed (the same in both profiles).
-        if excluded { return .decided(.deny(.excludedApp, "app esclusa: \(context.appName)")) }
+        if excluded { return .decided(.deny(.excludedApp, tr("app esclusa: \(context.appName)", "excluded app: \(context.appName)"))) }
 
         // Whitespace-only typed text is a keypress (the platform posts Return for a line break and Space or
         // Tab for the rest): judge it as `key return` / `key space`, activation rules included.
@@ -295,62 +295,65 @@ public struct SafetyGate: Sendable {
         let launcherText: String? = launcher ? (typed ?? (launch != nil ? target.map(SafetyLexicon.launcherSubject) : nil)) : nil
 
         if let typed, let command = SafetyLexicon.deniedCommand(in: typed, scripting: terminal || sensitive || launcher) {
-            return .decided(.deny(.deniedCommand, "comando vietato: \(command)"))
+            return .decided(.deny(.deniedCommand, tr("comando vietato: \(command)", "blocked command: \(command)")))
         }
         if let typed, terminal || sensitive || launcher, typed.count > Self.maxReviewableTypedLength {
-            return .decided(.deny(.typedTextTooLong, "testo troppo lungo per essere verificato in questo contesto"))
+            return .decided(.deny(.typedTextTooLong, tr("testo troppo lungo per essere verificato in questo contesto", "text too long to be checked here")))
         }
         if secure {
-            if typed != nil { return .decided(.deny(.secureFieldTyping, "digitazione in un campo password")) }
-            if let chord, Self.insertsText(chord) { return .decided(.deny(.secureFieldKey, "tasto o incolla in un campo password")) }
+            if typed != nil { return .decided(.deny(.secureFieldTyping, tr("digitazione in un campo password", "typing in a password field"))) }
+            if let chord, Self.insertsText(chord) { return .decided(.deny(.secureFieldKey, tr("tasto o incolla in un campo password", "a key or a paste in a password field"))) }
         }
         let appDeniedLabels = SafetyLexicon.deniedLabels(forApp: context.bundleID)
         if let activated {
             if let phrase = SafetyLexicon.firstPhrase(in: activatedText, from: SafetyLexicon.deniedLabelPhrases) {
-                return .decided(.deny(.deniedLabel, "azione vietata: \(phrase)"))
+                return .decided(.deny(.deniedLabel, tr("azione vietata: \(phrase)", "blocked action: \(phrase)")))
             }
             if let labels = appDeniedLabels {
                 let labelOnly = SafetyLexicon.matchForm(activated.label)
                 if labels.contains(labelOnly) || labels.contains(activatedText) {
-                    return .decided(.deny(.deniedLabel, "azione vietata: \(labelOnly)"))
+                    return .decided(.deny(.deniedLabel, tr("azione vietata: \(labelOnly)", "blocked action: \(labelOnly)")))
                 }
             }
         }
         for container in containers {
             if let phrase = SafetyLexicon.firstPhrase(in: container, from: SafetyLexicon.deniedLabelPhrases) {
-                return .decided(.deny(.deniedContainerLabel, "azione vietata (nell'elemento che lo contiene): \(phrase)"))
+                return .decided(.deny(.deniedContainerLabel, tr("azione vietata (nell'elemento che lo contiene): \(phrase)", "blocked action (in the element around it): \(phrase)")))
             }
             if let labels = appDeniedLabels, labels.contains(container) {
-                return .decided(.deny(.deniedContainerLabel, "azione vietata (nell'elemento che lo contiene): \(container)"))
+                return .decided(.deny(.deniedContainerLabel, tr("azione vietata (nell'elemento che lo contiene): \(container)", "blocked action (in the element around it): \(container)")))
             }
         }
         if let launcherText {
             if let phrase = SafetyLexicon.firstPhrase(in: SafetyLexicon.matchForm(launcherText), from: SafetyLexicon.deniedLabelPhrases) {
-                return .decided(.deny(.deniedLauncherCommand, "comando vietato nel launcher: \(phrase)"))
+                return .decided(.deny(.deniedLauncherCommand, tr("comando vietato nel launcher: \(phrase)", "blocked command in the launcher: \(phrase)")))
             }
             if let keyword = SafetyLexicon.compactDeniedForm(in: launcherText) {
-                return .decided(.deny(.deniedLauncherCommand, "comando vietato nel launcher: \(keyword)"))
+                return .decided(.deny(.deniedLauncherCommand, tr("comando vietato nel launcher: \(keyword)", "blocked command in the launcher: \(keyword)")))
             }
         }
         if let chord, SafetyLexicon.deniedChords.contains(chord) {
-            return .decided(.deny(.deniedChord, "scorciatoia vietata: \(ActionParser.renderChord(chord))"))
+            return .decided(.deny(.deniedChord, tr("scorciatoia vietata: \(ActionParser.renderChord(chord))", "blocked shortcut: \(ActionParser.renderChord(chord))")))
         }
 
         // Layer 2: always confirmed (relaxed skips the rules marked below).
         // Opening an executable by gesture is the `open` rule reached another way: a script
         // run by Terminal, an installer, an app.
         if let opened = Self.openedExecutable(judged, chord: chord, target: target, context: context) {
-            return .decided(.confirm(.openExecutable, "apertura di un eseguibile (\(opened.suffix)): «\(SafetyLexicon.displayText(opened.name))»"))
+            let name = SafetyLexicon.displayText(opened.name)
+            return .decided(.confirm(.openExecutable, tr("apertura di un eseguibile (\(opened.suffix)): «\(name)»", "opening a file that can run (\(opened.suffix)): “\(name)”")))
         }
         // Option changes what a click does: it runs the hidden alternate of a menu item ("Elimina immediatamente"
         // for "Sposta nel cestino", "Chiudi tutto"), downloads a link in browsers, closes every window.
         if case .pointerClick(_, _, let button, _, let modifiers) = action, button != .right, modifiers.contains(.alt) {
-            return .decided(.confirm(.alternateClick, "clic con Opzione: può eseguire una voce alternativa nascosta o scaricare un link"))
+            return .decided(.confirm(.alternateClick, tr("clic con Opzione: può eseguire una voce alternativa nascosta o scaricare un link",
+                                                          "Option-click: it may choose a hidden menu item or download a link")))
         }
         if let launch {
-            let shown = SafetyLexicon.displayText(launcherText ?? "")
-            return .decided(.confirm(.launcherCommand,
-                                     "\(context.appName) eseguirà un comando (\(launch)): «\(shown.isEmpty ? "campo vuoto o sconosciuto" : shown)»"))
+            let text = SafetyLexicon.displayText(launcherText ?? "")
+            let shown = text.isEmpty ? tr("campo vuoto o sconosciuto", "empty or unknown field") : text
+            return .decided(.confirm(.launcherCommand, tr("\(context.appName) eseguirà un comando (\(launch)): «\(shown)»",
+                                                         "\(context.appName) will run a command (\(launch)): “\(shown)”")))
         }
         // Typed addresses, judged on the run already typed into the focused field: an address typed in
         // pieces is checked whole, and Return submits the whole run. Relaxed: an ordinary web address in a
@@ -370,45 +373,48 @@ public struct SafetyGate: Sendable {
             return .decided(decision)
         }
         if let target, let id = Self.elementID(of: action), id != target.id {
-            return .decided(.confirm(.targetMismatch, "il bersaglio #\(target.id) non è l'elemento #\(id) dell'azione"))
+            return .decided(.confirm(.targetMismatch, tr("il bersaglio #\(target.id) non è l'elemento #\(id) dell'azione", "target #\(target.id) is not element #\(id) of the action")))
         }
         if sensitive {
             let asksPermission = context.bundleID.caseInsensitiveCompare("com.apple.UserNotificationCenter") == .orderedSame
-            return .decided(.confirm(.sensitiveApp, asksPermission ? "macOS chiede un permesso: decidi tu" : "app sensibile: \(context.appName)"))
+            return .decided(.confirm(.sensitiveApp, asksPermission
+                ? tr("macOS chiede un permesso: decidi tu", "macOS is asking for a permission: you decide")
+                : tr("app sensibile: \(context.appName)", "sensitive app: \(context.appName)")))
         }
         if typed != nil || chord != nil, terminal {
-            return .decided(.confirm(.terminal, "terminale: ogni comando va confermato"))
+            return .decided(.confirm(.terminal, tr("terminale: ogni comando va confermato", "terminal: every command needs your approval")))
         }
         // Relaxed: plain ⌘Q does not ask again when the owner's sentence orders to close this app by name.
         if let chord, SafetyLexicon.confirmChords.contains(chord),
            !(relaxed && chord == KeyChord(modifiers: [.cmd], key: "q") && QuitRequest.names(context, policy: policy)) {
-            return .decided(.confirm(.shortcut, "scorciatoia: \(ActionParser.renderChord(chord))"))
+            return .decided(.confirm(.shortcut, tr("scorciatoia: \(ActionParser.renderChord(chord))", "shortcut: \(ActionParser.renderChord(chord))")))
         }
         // Relaxed: pasting asks only in launchers (terminals and sensitive apps already asked above).
         if chord.map(SafetyLexicon.isPasteChord) == true || (activated != nil && !menuOnly && SafetyLexicon.isPasteItem(activatedText)),
            !SafetyLexicon.asksToPaste(context.utterance), !relaxed || launcher {
-            return .decided(.confirm(.paste, "incolla: contenuto degli appunti non verificabile"))
+            return .decided(.confirm(.paste, tr("incolla: contenuto degli appunti non verificabile", "paste: what is on the clipboard can’t be checked")))
         }
         if SafetyPolicy.matches(context.bundleID, anyOf: policy.mailBundleIDs), let chord, SafetyLexicon.isMailSendChord(chord) {
-            return .decided(.confirm(.mailSend, "invio di una mail in \(context.appName)"))
+            return .decided(.confirm(.mailSend, tr("invio di una mail in \(context.appName)", "sending an email in \(context.appName)")))
         }
         if policy.isMessaging(bundleID: context.bundleID) {
             if let chord, SafetyLexicon.isChatSendChord(chord), !(chord.modifiers.isEmpty && Self.isSearchField(target)) {
-                return .decided(.confirm(.messageSend, "invio di un messaggio in \(context.appName)"))
+                return .decided(.confirm(.messageSend, tr("invio di un messaggio in \(context.appName)", "sending a message in \(context.appName)")))
             }
             // The Send button of an app that draws its own controls has no name to judge it by.
             if context.holdsDraft, target == nil, !menuOnly, Self.isCoordinateClick(action) {
-                return .decided(.confirm(.messageSend, "clic su un punto che \(context.appName) non descrive, con un testo scritto: potrebbe inviarlo"))
+                return .decided(.confirm(.messageSend, tr("clic su un punto che \(context.appName) non descrive, con un testo scritto: potrebbe inviarlo",
+                                                          "click on a spot \(context.appName) doesn’t describe, with a text already written: it may send it")))
             }
             if let typed, Self.containsLineBreak(typed) {
-                return .decided(.confirm(.messageLineBreak, "testo con a capo in \(context.appName): verrebbe inviato"))
+                return .decided(.confirm(.messageLineBreak, tr("testo con a capo in \(context.appName): verrebbe inviato", "text with a line break in \(context.appName): it would be sent")))
             }
         }
         // Unknown or unusual targets. Strict confirms them; relaxed lets them through (a strong word on the
         // element or its container still confirms below).
         switch judged {
         case .type where target == nil:
-            if !relaxed { return .decided(.confirm(.unknownField, "campo di destinazione sconosciuto")) }
+            if !relaxed { return .decided(.confirm(.unknownField, tr("campo di destinazione sconosciuto", "unknown text field"))) }
         case .type(let id, _):
             // A space (or another key) in the typed text would press a focused control. Other non-text roles
             // (web areas, groups, cells, unknown) are where editors such as Google Docs, Notion and
@@ -416,24 +422,25 @@ public struct SafetyGate: Sendable {
             if let target, ElementRoles.pressableControlRoles.contains(ElementRoles.canonical(target.role)) {
                 if !relaxed {
                     return .decided(.confirm(id == nil ? .focusNotText : .targetNotText,
-                                             id == nil ? "il fuoco non è su un campo di testo" : "il bersaglio non è un campo di testo"))
+                                             id == nil
+                        ? tr("il fuoco non è su un campo di testo", "the cursor is not in a text field") : tr("il bersaglio non è un campo di testo", "the target is not a text field")))
                 }
-                if let phrase = SafetyLexicon.firstPhrase(in: SafetyLexicon.matchText(of: target), from: SafetyLexicon.relaxedStrongPhrases) {
-                    return .decided(.confirm(.sensitiveWord, "parola sensibile: «\(phrase)»"))
+                if let phrase = SafetyLexicon.sensitivePhrase(in: SafetyLexicon.matchText(of: target), from: SafetyLexicon.relaxedStrongPhrases, bundleID: context.bundleID) {
+                    return .decided(.confirm(.sensitiveWord, Self.sensitiveWord(phrase)))
                 }
             }
         case .key where target == nil && activation:
-            if !relaxed { return .decided(.confirm(.activationWithoutFocus, "tasto di attivazione senza elemento a fuoco noto")) }
+            if !relaxed { return .decided(.confirm(.activationWithoutFocus, tr("tasto di attivazione senza elemento a fuoco noto", "Return or Space with nothing known in focus"))) }
         case .press, .clickElement:
-            guard let target else { return .decided(.confirm(.targetNotFound, "bersaglio non trovato nella tabella")) }
+            guard let target else { return .decided(.confirm(.targetNotFound, tr("bersaglio non trovato nella tabella", "target not found among the elements on the screen"))) }
             // An unlabeled element of any role but a text input is an unknown action (web icon buttons are
             // often unlabeled groups or images); an unlabeled text input is just a field to click into.
             if !relaxed, activatedText.isEmpty, !SafetyLexicon.isTextInput(target) {
-                return .decided(.confirm(.unlabeledElement, "elemento senza etichetta"))
+                return .decided(.confirm(.unlabeledElement, tr("elemento senza etichetta", "element with no label")))
             }
         case .clickPoint, .pointerClick:
             if !relaxed, !menuOnly, let target, activatedText.isEmpty, !SafetyLexicon.isTextInput(target) {
-                return .decided(.confirm(.unlabeledElement, "elemento senza etichetta"))
+                return .decided(.confirm(.unlabeledElement, tr("elemento senza etichetta", "element with no label")))
             }
         default:
             break
@@ -445,15 +452,18 @@ public struct SafetyGate: Sendable {
         let floorPhrases = relaxed ? SafetyLexicon.relaxedStrongPhrases : SafetyLexicon.confirmPhrases
         if let activated, !menuOnly {
             if SafetyLexicon.mixesScripts(activated) {
-                return .decided(.confirm(.mixedScripts, "etichetta con alfabeti misti"))
+                return .decided(.confirm(.mixedScripts, tr("etichetta con alfabeti misti", "label that mixes alphabets")))
             }
-            if let phrase = SafetyLexicon.firstPhrase(in: activatedText, from: floorPhrases) {
-                return .decided(.confirm(.sensitiveWord, "parola sensibile: «\(phrase)»"))
+            if let phrase = SafetyLexicon.sensitivePhrase(in: activatedText, from: floorPhrases, bundleID: context.bundleID) {
+                return .decided(.confirm(.sensitiveWord, Self.sensitiveWord(phrase)))
+            }
+            if SafetyLexicon.forwards(activatedText, role: activated.role, context: context, policy: policy) {
+                return .decided(.confirm(.sensitiveWord, Self.sensitiveWord(activatedText)))
             }
         }
         for container in menuOnly ? [] : relaxed ? Array(containers.prefix(1)) : containers {
-            if let phrase = SafetyLexicon.firstPhrase(in: container, from: floorPhrases) {
-                return .decided(.confirm(.sensitiveContainerWord, "parola sensibile nell'elemento che lo contiene: «\(phrase)»"))
+            if let phrase = SafetyLexicon.sensitivePhrase(in: container, from: floorPhrases, bundleID: context.bundleID) {
+                return .decided(.confirm(.sensitiveContainerWord, tr("parola sensibile nell'elemento che lo contiene: «\(phrase)»", "the label around it contains “\(phrase)”")))
             }
         }
         if relaxed {
@@ -470,7 +480,7 @@ public struct SafetyGate: Sendable {
         let windowTexts = generic ? context.windowTexts
             : activationKey ? Array(context.windowTexts.prefix(SafetyLexicon.nearestWindowTextCount)) : []
         if let text = SafetyLexicon.sensitiveWindowText(in: windowTexts) {
-            return .decided(.confirm(.windowText, "testo nella finestra: «\(SafetyLexicon.displayText(text))»"))
+            return .decided(.confirm(.windowText, tr("testo nella finestra: «\(SafetyLexicon.displayText(text))»", "the window says “\(SafetyLexicon.displayText(text))”")))
         }
         return .undecided(caution: true)
     }
@@ -513,22 +523,22 @@ public struct SafetyGate: Sendable {
         let decisions = ends.compactMap(Self.decision(of:))
         if let denial = decisions.first(where: { Self.isDeny($0.verdict) }) { return .decided(denial) }
         guard let dropTarget else {
-            return .decided(.confirm(.dropTargetMissing, "trascinamento senza bersaglio di rilascio noto"))
+            return .decided(.confirm(.dropTargetMissing, tr("trascinamento senza bersaglio di rilascio noto", "drag with no known place to drop")))
         }
         if let phrase = SafetyLexicon.trashDropPhrase(dropTarget) {
-            return .decided(.confirm(.dropOnTrash, "rilascio nel cestino o in una zona di eliminazione: «\(phrase)»"))
+            return .decided(.confirm(.dropOnTrash, tr("rilascio nel cestino o in una zona di eliminazione: «\(phrase)»", "drop on the Trash or on a place that deletes: “\(phrase)”")))
         }
         if let phrase = SafetyLexicon.uploadDropPhrase(dropTarget) {
-            return .decided(.confirm(.dropUpload, "rilascio in una zona di caricamento: «\(phrase)»"))
+            return .decided(.confirm(.dropUpload, tr("rilascio in una zona di caricamento: «\(phrase)»", "drop on a place that uploads: “\(phrase)”")))
         }
         if let phrase = SafetyLexicon.cloudDropPhrase(dropTarget) {
-            return .decided(.confirm(.dropUpload, "rilascio in una destinazione cloud, di rete o condivisa: «\(phrase)»"))
+            return .decided(.confirm(.dropUpload, tr("rilascio in una destinazione cloud, di rete o condivisa: «\(phrase)»", "drop on a cloud, network or shared place: “\(phrase)”")))
         }
         if let confirmation = decisions.first(where: { if case .confirm = $0.verdict { true } else { false } }) {
             return .decided(confirmation)
         }
         if !relaxed, target == nil || dropTarget.element == nil {
-            return .decided(.confirm(.dragUnidentifiedEnd, "trascinamento con un'estremità non identificata"))
+            return .decided(.confirm(.dragUnidentifiedEnd, tr("trascinamento con un'estremità non identificata", "drag with one end not identified")))
         }
         return .undecided(caution: ends.contains { if case .undecided(caution: true) = $0 { true } else { false } })
     }
@@ -653,15 +663,15 @@ public struct SafetyGate: Sendable {
         for address in addresses {
             let shown = SafetyLexicon.displayText(address.text)
             if address.isConfusable {
-                return .confirm(.addressConfusable, "indirizzo con caratteri non latini o punycode: «\(shown)»")
+                return .confirm(.addressConfusable, tr("indirizzo con caratteri non latini o punycode: «\(shown)»", "address with non-Latin or punycode characters: “\(shown)”"))
             }
             if address.longestParameter > 40 {
-                return .confirm(.addressLongParameters, "indirizzo con parametri lunghi: «\(shown)»")
+                return .confirm(.addressLongParameters, tr("indirizzo con parametri lunghi: «\(shown)»", "address with long parameters: “\(shown)”"))
             }
             let ordinary = SafetyLexicon.isOrdinaryWebAddress(address)
             if !SafetyLexicon.isSpoken(address, in: utterance), !(ordinaryAllowed && ordinary),
                !(inText && (ordinary || SafetyLexicon.isPlainMailAddress(address))) {
-                return .confirm(.addressUnspoken, "indirizzo non pronunciato: «\(shown)»")
+                return .confirm(.addressUnspoken, tr("indirizzo non pronunciato: «\(shown)»", "address you didn’t say: “\(shown)”"))
             }
         }
         return nil
@@ -706,14 +716,18 @@ public struct SafetyGate: Sendable {
             guard let chord, !SafetyLexicon.isLauncherSafeKey(chord) else { return nil }
             return "key \(ActionParser.renderChord(chord))"
         case .type(_, let text):
-            return containsLineBreak(text) ? "testo con a capo" : nil
+            return containsLineBreak(text) ? tr("testo con a capo", "text with a line break") : nil
         case .press, .clickElement, .clickPoint:
-            return target.map(SafetyLexicon.isTextInput) == true ? nil : "clic su un risultato"
+            return target.map(SafetyLexicon.isTextInput) == true ? nil : tr("clic su un risultato", "click on a result")
         case .pointerClick(_, _, let button, _, _):
-            return button == .right || target.map(SafetyLexicon.isTextInput) == true ? nil : "clic su un risultato"
+            return button == .right || target.map(SafetyLexicon.isTextInput) == true ? nil : tr("clic su un risultato", "click on a result")
         case .scroll, .open, .wait, .say, .ask, .escalate, .done, .drag, .movePointer:
             return nil
         }
+    }
+
+    private static func sensitiveWord(_ phrase: String) -> String {
+        tr("parola sensibile: «\(phrase)»", "the label contains “\(phrase)”")
     }
 
     private static func containsLineBreak(_ text: String) -> Bool {

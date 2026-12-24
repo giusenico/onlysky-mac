@@ -6,7 +6,7 @@ public struct BoardStatus: Equatable, Sendable {
     public enum Phase: Equatable, Sendable {
         /// What is heard is drawn.
         case drawing
-        /// It stays on screen, and nothing said is drawn. `why`: a readable line when it stopped by itself (Italian).
+        /// It stays on screen, and nothing said is drawn. `why`: a readable line when it stopped by itself.
         case stopped(why: String?)
     }
 
