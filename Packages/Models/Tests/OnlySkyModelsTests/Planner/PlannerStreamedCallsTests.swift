@@ -439,8 +439,9 @@ struct StreamedCallsInterruptionTests {
             (ask, [], PlannerEnding.cancelled), (click, [.stopped("Limite di tempo.")], .hostStopped),
         ] as [(ScriptedCall, [PlannerActionResult], PlannerEnding)] {
             let http = FakeHTTP([.open(started + toolCall(call)), PlannerSSE.done()])
-            let run = start(http, FakeHost(results: results))
-            #expect(await eventually { http.openCount == 1 })
+            let host = FakeHost(results: results)
+            let run = start(http, host)
+            #expect(await eventually { http.openCount == 1 && (results.isEmpty || host.performed == [clicked]) })
             await letItArrive()
             run.cancel()
             #expect(await run.value.ending == expected)

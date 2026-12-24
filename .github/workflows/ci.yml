@@ -17,7 +17,7 @@ jobs:
     name: Build and test
     # Apple silicon image with Xcode 27, the version OnlySky is developed with. No secrets are needed: no test calls the API.
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
@@ -29,23 +29,26 @@ jobs:
           xcodebuild -version
           swift --version
 
+      # One test at a time: some have time limits, and this machine has few processors.
       - name: Test the packages
+        timeout-minutes: 12
         run: |
           for package in Contract Models Platform Speech; do
             echo "::group::$package"
-            (cd "Packages/$package" && swift test)
+            (cd "Packages/$package" && swift test --no-parallel)
             echo "::endgroup::"
           done
 
       # One test of the board's layout has a time limit that a shared runner may miss: it runs by itself, and does not stop the rest.
       - name: Test Core
-        run: cd Packages/Core && swift test --skip BoardLayoutTests
+        run: cd Packages/Core && swift test --no-parallel --skip BoardLayoutTests
       - name: Test the board's layout (timed)
         continue-on-error: true
-        run: cd Packages/Core && swift test --filter BoardLayoutTests
+        run: cd Packages/Core && swift test --no-parallel --filter BoardLayoutTests
 
       - name: Test the app
-        run: swift test
+        timeout-minutes: 15
+        run: swift test --no-parallel
 
       - name: Build the app, signed ad hoc
         run: ./scripts/make-app.sh

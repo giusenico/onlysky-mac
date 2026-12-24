@@ -84,7 +84,8 @@ enum PlannerSSE {
 
 /// Waits (up to 2 s) until `condition` holds.
 func eventually(_ condition: () -> Bool) async -> Bool {
-    for _ in 0..<200 {
+    // Long on purpose: a busy Mac with few processors can take seconds. It ends as soon as the condition holds.
+    for _ in 0..<2000 {
         if condition() { return true }
         try? await Task.sleep(for: .milliseconds(10))
     }

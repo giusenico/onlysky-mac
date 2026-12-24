@@ -49,6 +49,8 @@ final class FakeHTTP: HTTPStreaming, @unchecked Sendable {
     /// Continuations of bodies held open, kept alive until the test ends, in the order they were sent.
     private var openBodies: [AsyncThrowingStream<Data, Error>.Continuation] = []
     private var cancelledCount = 0
+    /// Written to a body before it was sent: it goes out with it. nil is the end of the body.
+    private var early: [Int: [Data?]] = [:]
 
     init(_ responses: [FakeResponse]) {
         script = responses
@@ -74,13 +76,28 @@ final class FakeHTTP: HTTPStreaming, @unchecked Sendable {
     }
 
     func write(data: Data, toOpen index: Int = 0) {
-        lock.withLock { openBodies.indices.contains(index) ? openBodies[index] : nil }?.yield(data)
+        deliver(data, toOpen: index)
+    }
+
+    private func deliver(_ piece: Data?, toOpen index: Int) {
+        let body: AsyncThrowingStream<Data, Error>.Continuation? = lock.withLock {
+            guard openBodies.indices.contains(index) else {
+                early[index, default: []].append(piece)
+                return nil
+            }
+            return openBodies[index]
+        }
+        if let body { Self.put(piece, in: body) }
+    }
+
+    private static func put(_ piece: Data?, in body: AsyncThrowingStream<Data, Error>.Continuation) {
+        if let piece { body.yield(piece) } else { body.finish() }
     }
 
     /// Writes the last piece of an open body and ends it.
     func finish(_ text: String = "", open index: Int = 0) {
         write(text, toOpen: index)
-        lock.withLock { openBodies.indices.contains(index) ? openBodies[index] : nil }?.finish()
+        deliver(nil, toOpen: index)
     }
 
     func send(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>) {
@@ -103,7 +120,11 @@ final class FakeHTTP: HTTPStreaming, @unchecked Sendable {
                     guard case .cancelled = reason, let self else { return }
                     self.lock.withLock { self.cancelledCount += 1 }
                 }
-                lock.withLock { openBodies.append(continuation) }
+                let written = lock.withLock {
+                    openBodies.append(continuation)
+                    return early.removeValue(forKey: openBodies.count - 1) ?? []
+                }
+                for piece in written { Self.put(piece, in: continuation) }
             } else if let error = response.endError {
                 continuation.finish(throwing: error)
             } else {

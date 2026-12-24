@@ -192,7 +192,8 @@ struct LaterWordsTests {
     @Test("Said and still waiting: it asks")
     func waiting() async {
         let harness = await run { say in [.call { say(Self.correction) }] }
-        #expect(harness.confirmer.asked.count == 1 && harness.actor.performed.isEmpty)
+        // The words left waiting become the next request, which asks as well: by now it may have.
+        #expect((1...2).contains(harness.confirmer.asked.count) && harness.actor.performed.isEmpty)
     }
 
     @Test("Taken long before, with other actions and another question in between: it still asks")
