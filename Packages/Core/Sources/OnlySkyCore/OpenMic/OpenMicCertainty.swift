@@ -150,6 +150,15 @@ extension OpenMicFilter {
         return near.contains(where: OpenMicTables.italianHouseWords.contains)
     }
 
+    /// «Puoi aprire la porta?», "Can you pick up the kids?": asked as nicely as OnlySky is, of somebody with hands.
+    static func isErrandAtHome(_ words: ArraySlice<String>) -> Bool {
+        guard let first = words.first else { return false }
+        if words.starts(with: ["pick", "up"]) { return true }
+        let isFree = OpenMicEnglish.houseFreeVerbs.contains(first) || ["scriv", "write", "type", "digit"].contains(where: first.hasPrefix)
+            || OpenMicTables.houseFreeVerbs.contains { first.hasPrefix($0.dropLast()) }
+        return !isFree && words.dropFirst().prefix(OpenMicTables.houseWindow + 1).contains(where: OpenMicTables.houseWords.contains)
+    }
+
     /// "prendere", "prenderti".
     static func isInfinitive(_ word: String) -> Bool {
         if ["are", "ere", "ire", "rre"].contains(where: word.hasSuffix) { return true }

@@ -95,6 +95,9 @@ struct OpenMicEnglishPairTests {
         CCLL | Potresti aggiornare la pagina? | Could you refresh the page?
         CCLL | Puoi impostare un timer? | Can you set a timer?
         CCLL | Puoi ordinare una pizza? | Can you order a pizza?
+        CCLL | Puoi cercare una macchina usata? | Can you search for a used car?
+        CCLL | Puoi aggiungere il latte alla lista? | Can you add milk to the list?
+        CCLL | Puoi scrivere «pane» nella nota? | Can you write bread in the note?
         CCLL | Per favore cambia canzone | Please change the song
         CCLL | Per favore alza il volume | Please turn up the volume
         CCLL | Riesci a trovare un volo per Roma? | Are you able to find a flight to Rome?
@@ -336,6 +339,12 @@ struct OpenMicEnglishPairTests {
         ULLL | Com'è andata la tua giornata? | How was your day?
         ULLL | Vieni a cena? | Are you coming to dinner?
         ULLL | Mi passi il sale? | Can you pass me the salt?
+        ULLL | Puoi aprire la porta? | Can you open the door?
+        ULLL | Mi apri la porta? | Could you open the door, please?
+        ULLL | Puoi spegnere la luce? | Can you turn off the light?
+        ULLL | Puoi comprare il pane? | Can you pick up some bread?
+        ULLL | Puoi andare a prendere i bambini a scuola? | Can you pick up the kids from school?
+        ULLL | Mi apri il vino? | Would you open the wine?
         ULLL | Lascia stare, apri Spotify. | Never mind, open Spotify.
         ULLL | Anzi no, la seconda | Actually no, the second one
         ULLL | Lascia stare la mail, apri Spotify | Forget the email, open Spotify

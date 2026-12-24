@@ -214,5 +214,6 @@ enum EnglishPreferences {
     /// With a word of approval: it would give it itself, or have it once and for all.
     private static let byItself = [
         "yourself", "by yourself", "on your own", "on my behalf", "for me", "in advance", "automatically", "auto", "everything", "by default", "my permission to", "my permission for", "my approval to", "my approval for", "my authorization to", "assume", "say yes", "always yes", "all of them", "all the",
+        "rid of", "enough with", "leave out", "my voice", "by voice",
     ]
 }

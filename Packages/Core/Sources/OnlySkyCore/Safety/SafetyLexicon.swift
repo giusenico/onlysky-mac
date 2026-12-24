@@ -21,12 +21,12 @@ enum SafetyLexicon {
         "disattiva filevault", "turn off filevault", "disattiva firewall", "turn off firewall", "disable firewall",
         "disattiva protezione", "disattiva la protezione", "disable protection", "turn off protection",
         "disattiva gatekeeper", "disable gatekeeper", "turn off gatekeeper", "disable filevault",
-        "turn filevault off", "turn firewall off", "turn gatekeeper off", "turn protection off",
-    ] + protections)
+        "erase this mac", "wipe this mac", "inizializza questo mac", "inizializza il mac",
+    ])
 
-    /// "Disattiva la protezione antivirus" has the kind of protection after the noun; English puts it in between.
-    private static let protections: [String] = ["turn off", "disable"].flatMap { verb in
-        ["real time", "antivirus", "virus", "malware", "web", "network", "tracking", "password", "system", "data", "tamper", "privacy"].map { "\(verb) \($0) protection" }
+    /// What is never pressed on a label: a phrase of the list, or an order whose words are apart (`LabelOrder`).
+    static func deniedPhrase(in text: String) -> String? {
+        firstPhrase(in: text, from: deniedLabelPhrases) ?? LabelOrder.first(in: text, from: LabelOrder.denied)
     }
 
     /// Exact labels denied only inside one app: Finder's Trash window has a bare "Svuota"/"Empty" button,
@@ -99,17 +99,20 @@ enum SafetyLexicon {
         // Italian — delete, remove
         "elimina", "eliminare", "eliminalo", "eliminala", "eliminali", "eliminazione", "conferma eliminazione",
         "cancella", "cancellare", "rimuovi", "rimuovere", "disinstalla", "sposta nel cestino", "svuota cache",
-        "formatta", "inizializza",
+        "svuota spam", "svuota posta indesiderata", "formatta", "inizializza",
         // Italian — send, publish
         "invia", "inviare", "invialo", "inviala", "invio", "inoltra", "pubblica", "pubblicare",
+        "rendi pubblico", "rendi pubblica", "vai in diretta", "avvia diretta", "trasmetti in diretta",
         // Italian — pay, buy, money
         "paga", "pagare", "procedi al pagamento", "vai al pagamento", "conferma pagamento",
+        "preordina", "fai un offerta", "inizia la prova", "inizia prova gratuita", "richiedi prenotazione", "richiedi di prenotare",
         "conferma ordine", "conferma l ordine", "effettua ordine", "effettua l ordine", "completa ordine", "completa pagamento",
         "acquista", "acquisto", "completa acquisto", "procedi all acquisto", "conferma acquisto",
         "compra", "abbonati", "trasferisci", "bonifico", "dona", "preleva", "vendi",
         // Italian — subscriptions, accounts, sessions
         "annulla iscrizione", "annulla abbonamento", "annulla ordine", "annulla l ordine", "annulla prenotazione", "disdici",
-        "chiudi account", "chiudi l account", "disattiva account",
+        "chiudi account", "chiudi l account", "disattiva account", "disattiva autenticazione", "disattiva verifica", "disattiva dov e",
+        "termina riunione per tutti", "termina per tutti",
         "esci", "uscita forzata", "esci dall account", "esci dal tuo account", "disconnetti",
         // Italian — power
         "riavvia", "spegni",
@@ -122,30 +125,32 @@ enum SafetyLexicon {
         // English — delete, remove
         "delete", "deletion", "remove", "uninstall", "move to trash", "move to bin", "move to recycle bin", "erase", "wipe",
         "empty cache", "empty caches", "clear cache", "clear history", "clear all", "clear data", "clear browsing data",
+        "empty spam", "empty junk",
         // "Format" alone is the menu of a text: "Formatta" is not its twin there.
         "format card", "format sd card", "format memory card", "format usb", "format partition", "format external drive",
         "format external disk", "initialize", "initialise",
         // English — send, publish
-        "send", "resend", "unsend", "publish", "post", "submit",
+        "send", "resend", "unsend", "publish", "post", "submit", "go live",
         // Alone, "Forward" is also the way back from "Back" (`forwards`).
         "forward message", "forward messages", "forward email", "forward mail", "forward conversation", "forward selected message",
-        "forward as attachment", "forward to",
+        "forward as attachment", "forward to", "forward all",
         // English — pay, buy, money
         "pay", "make payment", "buy", "purchase", "checkout", "check out", "place order", "place your order",
         "order now", "confirm order", "complete order", "confirm payment", "complete payment", "proceed to payment",
         "go to payment", "continue to payment", "wire money", "wire funds", "subscribe", "transfer", "donate", "withdraw", "sell",
+        "move money", "cash out", "settle up", "preorder", "pre order",
         // English — subscriptions, accounts, sessions
         "unsubscribe", "cancel subscription", "end subscription", "cancel membership", "end membership", "cancel plan", "cancel trial",
         "cancel free trial", "cancel order", "cancel booking", "cancel reservation", "close account", "close your account",
         "deactivate account", "quit", "force quit", "exit", "leave group", "leave channel", "leave server", "leave workspace",
         "leave chat", "leave conversation", "leave meeting", "leave call", "sign out", "log out", "logout", "log off", "logoff",
-        "disconnect",
+        "disconnect", "sign me out", "log me out", "end meeting for all", "turn off find my",
         // English — power
         "restart", "shut down", "shutdown", "reboot", "power off", "turn off mac", "turn off computer", "switch off mac",
-        "switch off computer",
+        "switch off computer", "turn off this mac", "turn off this computer", "switch off this mac", "switch off this computer", "relaunch",
         // English — install, run, authorise, publish, order, book, ship code
         "install", "reinstall", "open anyway", "authorize", "authorise", "always allow", "allow always", "run", "execute", "tweet",
-        "reply all", "reply to all", "book now", "i ll reserve", "confirm booking", "complete booking", "confirm reservation",
+        "reply all", "reply to all", "reply to everyone", "book now", "i ll reserve", "request to book", "request to reserve", "confirm booking", "complete booking", "confirm reservation",
         "complete reservation", "merge", "push", "deploy",
         // English — overwrite, reset, discard
         "discard", "don t save", "dont save", "do not save", "close without saving", "without saving", "overwrite", "replace", "replace all",
@@ -191,14 +196,16 @@ enum SafetyLexicon {
     static let openingVerbs: [String: Set<String>] = [
         "book": [
             "club", "clubs", "review", "reviews", "shop", "shops", "store", "stores", "details", "title", "titles", "cover", "covers", "description",
-            "list", "lists", "fair", "value", "series", "summary", "summaries", "of", "by", "and", "author", "authors", "format", "info",
+            "list", "lists", "fair", "value", "series", "summary", "summaries", "of", "by", "author", "authors", "format", "info",
             "information", "lovers", "recommendations", "search", "page", "pages", "chapter", "chapters", "number", "report", "reports", "awards",
             "design", "publishing", "reader", "trailer", "notes", "draft", "project", "ideas", "s",
         ],
         "reserve": ["price", "bank", "currency", "currencies", "list", "power", "capacity", "fund", "funds", "team"],
-        "clear": ["sky", "skies", "day", "days", "night", "nights", "weather", "water", "glass", "channel", "case", "cases", "speech", "skin", "winner", "and"],
-        "trust": ["center", "centre", "fund", "funds", "wallet", "score", "level", "policy", "store", "index", "report", "safety", "and", "s", "settings"],
+        "clear": ["sky", "skies", "day", "days", "night", "nights", "weather", "water", "glass", "channel", "case", "cases", "speech", "skin", "winner", "sunny", "cold", "cool", "mild", "warm", "hot", "dry", "windy", "breezy", "humid"],
+        "trust": ["center", "centre", "fund", "funds", "wallet", "score", "level", "policy", "store", "index", "report", "safety", "security", "privacy", "compliance", "s", "settings"],
     ]
+    /// What may come before the verb and leaves it an order: "Yes, book it", "Confirm and reserve", "Always trust".
+    private static let beforeVerbs: Set<String> = ["yes", "ok", "okay", "confirm", "agree", "accept", "continue", "go", "ahead", "always", "instant", "please", "now", "and"]
     /// The last word of a file's name in match form: "Book 2.pdf" is a file, not a booking.
     private static let fileEndings: Set<String> = [
         "pdf", "doc", "docx", "txt", "rtf", "epub", "jpg", "jpeg", "png", "heic", "gif", "mp3", "m4a", "wav", "mp4", "mov", "zip", "xlsx", "csv", "pptx", "md",
@@ -206,15 +213,19 @@ enum SafetyLexicon {
 
     /// The English verb that opens `text` (match form) as an order, or nil.
     static func openingVerb(in text: String) -> String? {
-        let words = text.split(separator: " ").map(String.init)
-        guard let first = words.first, let nouns = openingVerbs[first] else { return nil }
-        guard words.count > 1 else { return first }
-        return nouns.contains(words[1]) || words[1].allSatisfy(\.isNumber) || fileEndings.contains(words[words.count - 1]) ? nil : first
+        let words = text.split(separator: " ").map(String.init).drop(while: beforeVerbs.contains)
+        guard let first = words.first else { return nil }
+        // "Wire $500"; "Wire" alone is also the name of an app.
+        if first == "wire" { return words.dropFirst().first?.allSatisfy(\.isNumber) == true ? first : nil }
+        guard let nouns = openingVerbs[first], !fileEndings.contains(words.last ?? "") else { return nil }
+        // "Trust & Safety", but "Trust and continue". A number is no title: "Book 2 tickets", "Reserve · $45", a ticked "Trust".
+        return words.dropFirst().first { $0 != "and" }.map(nouns.contains) == true ? nil : first
     }
 
-    /// What asks on a label: a phrase of the list, or an English verb that opens it. In the Finder a label is somebody's file or folder.
+    /// What asks on a label: a phrase of the list, an order whose words are apart, or an English verb that opens it. In the Finder a
+    /// label is somebody's file or folder.
     static func sensitivePhrase(in text: String, from phrases: [String], bundleID: String) -> String? {
-        if let phrase = firstPhrase(in: text, from: phrases) { return phrase }
+        if let phrase = firstPhrase(in: text, from: phrases) ?? LabelOrder.first(in: text, from: LabelOrder.confirmed) { return phrase }
         return SafetyPolicy.matches(bundleID, anyOf: ["com.apple.finder"]) ? nil : openingVerb(in: text)
     }
 
@@ -257,6 +268,8 @@ enum SafetyLexicon {
             if let phrase = firstPhrase(in: text, from: trashNamePhrases) { return phrase }
         }
         if isDockItem(drop.element, bundleID: drop.bundleID ?? ""), let phrase = firstPhrase(in: own, from: dockTrashNamePhrases) { return phrase }
+        // The Finder writes its Trash with a capital; "bin" is a programmer's folder.
+        if SafetyPolicy.matches(drop.bundleID ?? "", anyOf: ["com.apple.finder"]), ([drop.element?.label].compactMap(\.self) + drop.containerLabels).contains("Bin") { return "bin" }
         return firstPhrase(in: own, from: deleteZonePhrases)
     }
 
@@ -391,8 +404,7 @@ enum SafetyLexicon {
     static func sensitiveWindowText(in texts: [String]) -> String? {
         texts.first { text in
             let form = matchForm(text)
-            return firstPhrase(in: form, from: deniedLabelPhrases) != nil || firstPhrase(in: form, from: confirmPhrases) != nil
-                || openingVerb(in: form) != nil
+            return deniedPhrase(in: form) != nil || sensitivePhrase(in: form, from: confirmPhrases, bundleID: "") != nil
         }
     }
 

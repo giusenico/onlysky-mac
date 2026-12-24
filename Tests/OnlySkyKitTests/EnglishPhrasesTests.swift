@@ -208,6 +208,10 @@ struct EnglishSendingWordsTests {
         "I’m closing without sending", "I’m blocking Marta: she can’t send you messages any more", "I’m deleting “send you everything”", "I’m opening the Sent folder", "I’m pressing Send Later", "I’m opening the draft to send to Marta",
         "I’m about to delete the reply", "I’ll remove the email before it’s sent", "I’m turning off the send button", "I’m about to buy the ticket", "Unsend the message to Marta",
         "I’m stopping the message from being sent", "I’m undoing the message that was sent",
+        "I’m about to put the text in the message box; nothing will be sent yet.", "I’ll write the draft: no message will be sent", "The message cannot be sent yet", "Nobody will be sent anything",
+        "I’m about to stop sending read receipts", "I’m about to refuse to send the photo", "I’m about to pause sending", "I’ll avoid sending the photo", "I’ll postpone sending it", "I’ll delay sending it", "I’ll hold off sending it",
+        "I’m replacing the message being sent", "I’m about to report 'we will send the parcel' as junk", "I’m about to report ‘we’ll send the parcel’ as junk", "The reply is ready to send",
+        "I’ll write the reply, so you can send it", "The draft is ready for you to send",
     ])
     func doesNot(summary: String) { #expect(!SendingWords.saySending(summary)) }
 }

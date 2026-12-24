@@ -98,6 +98,8 @@ struct PlannerAheadTests {
         let planner = makePlanner(http)
         var observation = screen()
         observation.ahead = planner.askAhead(goal: goal, startEscalated: false, context: nil, alreadyDone: nil, observation: observation, mode: .act)
+        // On a busy Mac the run would otherwise come first and take the first answer.
+        #expect(await soon { http.requests.count == 1 })
         host.say("anzi, per Porto")
         let report = await planner.runReport(goal: goal, host: host, observation: observation)
         #expect(report.outcome == .done(summary: "Fatto.") && host.performed.isEmpty)

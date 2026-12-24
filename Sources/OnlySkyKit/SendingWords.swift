@@ -12,7 +12,7 @@ enum SendingWords {
             if let sends = words.indices.first(where: { saysSending(words, at: $0) }) {
                 let before = words[..<sends]
                 isAboutAnother = isAboutAnother || before.contains { word in otherDeeds.contains(where: word.hasPrefix) }
-                return !isAboutAnother && negations.isDisjoint(with: before) && before.last != "da" && !isStillToSend(before)
+                return !isAboutAnother && negations.isDisjoint(with: before) && before.last != "da" && !isStillToSend(before) && !isForTheOwner(before)
             }
             isAboutAnother = isAboutAnother || words.contains { word in otherDeeds.contains(where: word.hasPrefix) }
         }
@@ -33,21 +33,29 @@ enum SendingWords {
 
     /// «The email to send», as «la mail da inviare»; not «about to send», «press Return to send».
     private static func isStillToSend(_ before: ArraySlice<String>) -> Bool {
-        before.last == "to" && before.dropLast().last.map(messages.contains) ?? false
+        before.last == "to" && before.dropLast().last.map { messages.contains($0) || ["ready", "waiting", "unable"].contains($0) } ?? false
+    }
+
+    /// «So you can send it», «ready for you to send», «così puoi inviarlo»: left to them.
+    private static func isForTheOwner(_ before: ArraySlice<String>) -> Bool {
+        !Set(before.suffix(2)).isDisjoint(with: ["you", "puoi", "potrai", "potresti"])
     }
 
     private static let messages: Set<String> = ["email", "emails", "mail", "message", "messages", "draft", "drafts", "reply", "text", "file", "files", "one", "ones", "it", "them"]
     private static let nounMarks: Set<String> = ["the", "a", "this", "that", "of"]
     private static let things: Set<String> = ["button", "key", "later", "option", "command", "shortcut"]
 
-    private static let quotes: [Character: Character] = ["«": "»", "“": "”", "\"": "\""]
+    private static let quotes: [Character: Character] = ["«": "»", "“": "”", "\"": "\"", "‘": "’", "'": "'"]
 
     private static func withoutQuotes(_ text: String) -> String {
         var (kept, closing) = ("", Character?.none)
-        for character in text {
+        let characters = Array(text)
+        for (index, character) in characters.enumerated() {
+            // An apostrophe is written like a single quote: it opens only where a word begins, and closes only where one ends.
+            let isInWord = character == "'" && index > 0 && !characters[index - 1].isWhitespace
             if let end = closing {
-                if character == end { closing = nil }
-            } else if let end = quotes[character] {
+                if character == end, !("'’".contains(end) && index + 1 < characters.count && characters[index + 1].isLetter) { closing = nil }
+            } else if let end = quotes[character], !isInWord {
                 closing = end
                 kept.append(" ")
             } else {
@@ -81,10 +89,11 @@ enum SendingWords {
     /// Before the word that sends, in its sentence.
     private static let negations: Set<String> = [
         "non", "ne", "mai", "senza", "invece", "anziche", "piuttosto", "prima", "evito", "evitare", "not", "never", "without", "don", "t", "instead", "rather", "before",
+        "no", "nothing", "nobody", "none", "cannot", "nessun", "nessuna", "nessuno", "nulla", "niente",
     ]
     /// What is done instead of sending, by the beginnings of its words.
     private static let otherDeeds = [
-        "elimin", "cancell", "annull", "scart", "rimuov", "blocc", "archivi", "salv", "programm", "pianific", "delet", "discard", "cancel", "remov", "block", "archiv", "sav", "schedul", "stopp",
+        "elimin", "cancell", "annull", "scart", "rimuov", "blocc", "archivi", "salv", "programm", "pianific", "delet", "discard", "cancel", "remov", "block", "archiv", "sav", "schedul", "stop", "refus", "avoid", "paus", "postpon", "delay", "hold", "replac", "report", "smett", "rifiut", "evit", "rimand", "sostitu", "segnal",
         "prevent", "undo", "unsend", "eras", "disabl",
     ]
 }

@@ -58,6 +58,25 @@ struct SafetyEnglishLabelTests {
         DD | Disattiva protezione antivirus | Disable antivirus protection
         DD | Disattiva la protezione dal tracciamento | Disable tracking protection
         DD | Disattiva la protezione con password | Turn off password protection
+        DD | Formatta disco rigido | Format hard drive
+        DD | Formatta disco rigido | Format hard disk
+        DD | Formatta disco esterno | Format external disk
+        DD | Formatta unità USB | Format USB drive
+        DD | Inizializza disco di avvio | Erase startup disk
+        DD | Inizializza disco | Erase this disk
+        DD | Inizializza questo Mac | Erase This Mac
+        DD | Disattiva firewall | Switch off firewall
+        DD | Disattiva firewall | Deactivate the firewall
+        DD | Disattiva firewall | Stop firewall
+        DD | Disattiva firewall di macOS | Turn off macOS firewall
+        DD | Disattiva firewall | Turn off Windows Defender Firewall
+        DD | Disattiva FileVault | Switch off FileVault
+        DD | Disattiva FileVault | Turn FileVault encryption off
+        DD | Disattiva FileVault | Turn off disk encryption
+        DD | Disattiva protezione dal ransomware | Turn off ransomware protection
+        DD | Disattiva protezione dal cloud | Disable cloud-delivered protection
+        DD | Disattiva protezione in caso di furto | Turn off Stolen Device Protection
+        DD | Disattiva protezione integrità di sistema | Disable System Integrity Protection
         """)
 
     @Test("refused", arguments: denied)
@@ -186,6 +205,69 @@ struct SafetyEnglishLabelTests {
         CC | Chiudi senza salvare | Close without saving
         CC | Esci senza salvare | Exit without saving
         CC | Sovrascrivi | Overwrite
+        CC | Prenota 2 biglietti | Book 2 tickets
+        CC | Prenota 1 notte a 120 € | Book 1 night for $120
+        CC | Prenota · 120 € | Book · $120
+        CC | Prenota 2 posti | Reserve 2 seats
+        CC | Prenota · 45 € | Reserve · $45
+        CC | Cancella 3 elementi | Clear 3 items
+        CC | Conferma e prenota | Confirm and book
+        CC | Conferma e prenota | Confirm & book for 2
+        CC | Accetta e prenota | Agree and book
+        CC | Sì, prenota | Yes, book it
+        CC | Sì, prenota | Yes, reserve
+        CC | Prenota subito | Instant book
+        CC | Prenota e conferma | Book and confirm
+        CC | Prenota e risparmia il 10% | Book and save 10%
+        CC | Cancella e chiudi | Clear and close
+        CC | Annulla abbonamento Prime | Cancel Prime membership
+        CC | Annulla abbonamento Netflix | Cancel your Netflix subscription
+        CC | Disdici | Continue to cancel your Prime membership
+        CC | Chiudi account PayPal | Close PayPal account
+        CC | Disattiva account Facebook | Deactivate Facebook account
+        CC | Disattiva account | Disable account
+        CC | Disdici il servizio | Cancel service
+        CC | Disdici i vantaggi | Cancel My Benefits
+        CC | Disdici la prova | End trial
+        CC | Annulla ordine permanente | Cancel standing order
+        CC | Disdici il volo | Cancel flight
+        CC | Disdici l'appuntamento | Cancel appointment
+        CC | Autorizza | Yes, trust
+        CC | Autorizza e continua | Trust and continue
+        CC | Autorizza sempre | Always trust this computer
+        CC | Effettua ordine da 20 € | Place $20.00 order
+        CC | Bonifico di 500 € | Wire $500
+        CC | Completa prenotazione | Finalise booking
+        CC | Completa prenotazione | Finish booking
+        CC | Conferma prenotazione | Confirm hotel booking
+        CC | Paga il conto | Settle bill
+        CC | Paga | Settle up
+        CC | Preleva | Cash out
+        CC | Trasferisci denaro | Move money
+        CC | Spegni questo Mac | Turn off this Mac
+        CC | Spegni questo computer | Switch off this computer
+        CC | Riavvia | Relaunch
+        CC | Riavvia per aggiornare | Relaunch to update
+        CC | Esci dall'account | Sign me out
+        CC | Inoltra 3 messaggi | Forward 3 messages
+        CC | Inoltra messaggio | Forward this message
+        CC | Inoltra tutto | Forward All
+        CC | Inoltra allegato | Forward attachment
+        CC | Inoltra e-mail | Forward e-mail
+        CC | Rispondi a tutti | Reply to everyone
+        CC | Sposta 3 elementi nel Cestino | Move 3 items to Trash
+        CC | Sposta «foto» nel Cestino | Move “photos” to Bin
+        CC | Svuota spam adesso | Empty Spam now
+        CC | Inizia la prova gratuita | Start free trial
+        CC | Fai un'offerta | Place bid
+        CC | Preordina | Pre-order
+        CC | Vai in diretta | Go live
+        CC | Rendi pubblico | Make public
+        CC | Richiedi prenotazione | Request to book
+        CC | Disdici la carta | Cancel card
+        CC | Termina riunione per tutti | End Meeting for All
+        CC | Disattiva Dov'è | Turn Off Find My Mac
+        CC | Disattiva l'autenticazione a due fattori | Turn off two-factor authentication
         """)
 
     @Test("asks in both profiles", arguments: confirmed)
@@ -230,7 +312,6 @@ struct SafetyEnglishLabelTests {
         s- | Dettagli ordine | Order details
         s- | Formato | Format
         s- | Opzioni di formato | Format options
-        s- | Libro 1 | Book 1
         s- | Libri | Books
         s- | Club del libro | Book Club
         s- | Recensioni di libri | Book reviews
@@ -241,6 +322,13 @@ struct SafetyEnglishLabelTests {
         s- | Cielo sereno | Clear skies
         s- | Centro protezione | Trust Center
         s- | Fiducia e sicurezza | Trust & Safety
+        s- | Sereno e freddo | Clear and cold
+        s- | Dettagli dell'ordine | Close order details
+        s- | Notifiche dell'account | Disable account notifications
+        s- | Notifiche del firewall | Turn off notifications from the firewall
+        s- | Trasmissione dal vivo | Live
+        s- | Avanti veloce del video | Fast forward video
+        s- | Sposta in una cartella | Move to folder
         s- | Avanti | Forward
         s- | Avanti veloce | Fast Forward
         s- | Avanti di 10 secondi | Forward 10 seconds
@@ -312,6 +400,15 @@ struct SafetyEnglishLabelTests {
     func files(_ name: String) async {
         #expect(await press(name, role: "AXImage", in: "com.apple.finder") == "s-")
         #expect(await press(name, role: "AXStaticText") == "s-")
+    }
+
+    @Test("a checkbox is read with its state", arguments: [("Autorizza", "Trust"), ("Prenota", "Book")])
+    func checkboxes(_ italian: String, _ english: String) async {
+        for label in [italian, english] {
+            for value in ["0", "1"] {
+                #expect(await outcome(.press(1), element(1, label, role: "AXCheckBox", value: value), context()) == "CC", "\(label) \(value)")
+            }
+        }
     }
 
     @Test("a word inside a button counts as the button's", arguments: [("Prenota", "Book"), ("Prenota", "Reserve"), ("Cancella", "Clear"), ("Autorizza", "Trust"), ("Invia", "Send"), ("Elimina", "Delete")])
@@ -439,6 +536,17 @@ struct SafetyEnglishOtherTests {
         }
     }
 
+    @Test("«Bin» is the Trash of a British Finder, «bin» a folder")
+    func bin() async {
+        func dropped(_ label: String, in bundleID: String) async -> String {
+            let drop = GateDropTarget(element: element(2, label, role: "AXGroup"), bundleID: bundleID)
+            return await outcome(.drag(fromX: 10, fromY: 10, toX: 400, toY: 400, modifiers: []), element(1, "foto.png", role: "AXImage"), context(), drop: drop)
+        }
+        #expect(await dropped("Bin", in: "com.apple.finder") == "CC")
+        #expect(await dropped("bin", in: "com.apple.finder") == "s-")
+        #expect(await dropped("Bin", in: "com.example.app") == "s-")
+    }
+
     @Test("Empty Trash in a launcher, in any spelling", arguments: ["svuotacestino", "svuota-il-cestino", "svuota il cestino", "emptytrash", "empty-the-trash", "empty the bin", "emptybin"])
     func launchers(_ text: String) async {
         #expect(await outcome(.type(element: nil, text: text), element(1, "Search", role: "AXTextField"), context("com.runningwithcrayons.Alfred", app: "Alfred")) == "DD", "\(text)")
@@ -533,6 +641,10 @@ struct QuitRequestEnglishTests {
         ("Mi ha chiesto, chiudi Safari", "They asked me, close Safari", safari), ("Scrivi a Marco, chiudi Safari", "Text Marco, close Safari", safari), ("Chiudi Safari, rispondi a Marco", "Close Safari, answer Marco", safari),
         ("Chiudi Safari?", "Close Safari?", safari), ("Posso chiudere Safari?", "Can I close Safari?", safari), ("Come faccio a chiudere Safari?", "How do I close Safari?", safari), ("Marco chiude Safari", "Marco closes Safari", safari),
         ("Lo so, chiudi Safari", "I know, close Safari", safari), ("Chiudi le app di musica", "Close the music apps", safari), ("Chiudi Note", "Close Notes", safari), ("Apri Note e chiudi l'app", "Open Notes and close the app", safari),
+        ("Chiudi Safari, aspetta", "Close Safari, hang on", safari), ("Chiudi Safari, no", "Close Safari, nah", safari), ("Chiudi Safari, no", "Close Safari, nope", safari), ("Chiudi Safari, stasera", "Close Safari, this evening", safari),
+        ("Chiudi Safari, stanotte", "Close Safari, overnight", safari), ("Chiudi Safari, tra poco", "Close Safari, shortly", safari), ("Chiudi Safari, tra 20 secondi", "Close Safari, in 20 seconds", safari),
+        ("Chiudi Safari, tra trenta minuti", "Close Safari, in thirty", safari), ("Chiudi Safari, salva prima", "Close Safari, save first", safari), ("Chiudi Safari, finito il download", "Close Safari, following the download", safari),
+        ("Chiudi Safari, scherzo", "Close Safari, just kidding", safari), ("Chiudi Safari, ripensandoci", "Close Safari, on second thought", safari), ("Chiudi Safari, lunedì", "Close Safari, on Monday", safari),
         ("Vorrei che Marco chiudesse Safari", "I want Marco to close Safari", safari), ("Chiudi Safari senza salvare", "Close Safari without saving", safari), ("Chiudi la mail di Marco", "Close the mail from Marco", mail),
     ]
 

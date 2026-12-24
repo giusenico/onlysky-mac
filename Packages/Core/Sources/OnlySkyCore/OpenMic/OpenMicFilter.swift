@@ -313,7 +313,7 @@ public struct OpenMicFilter: Sendable {
             // Certain when it is clearly addressed to OnlySky: a polite ask, "mi", or a verb with an attached
             // first-person pronoun. Otherwise it could be meant for someone else in the room.
             if stripped.modal || stripped.polite || stripped.clitic || startsWithFirstPerson(rest) {
-                return (.command, talk)
+                return (isErrandAtHome(rest) ? .unsure : .command, talk)
             }
             return (question || sentence.long ? .unsure : .likelyCommand, talk)
         }

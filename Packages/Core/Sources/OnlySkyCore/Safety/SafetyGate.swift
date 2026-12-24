@@ -306,7 +306,7 @@ public struct SafetyGate: Sendable {
         }
         let appDeniedLabels = SafetyLexicon.deniedLabels(forApp: context.bundleID)
         if let activated {
-            if let phrase = SafetyLexicon.firstPhrase(in: activatedText, from: SafetyLexicon.deniedLabelPhrases) {
+            if let phrase = SafetyLexicon.deniedPhrase(in: activatedText) {
                 return .decided(.deny(.deniedLabel, tr("azione vietata: \(phrase)", "blocked action: \(phrase)")))
             }
             if let labels = appDeniedLabels {
@@ -317,7 +317,7 @@ public struct SafetyGate: Sendable {
             }
         }
         for container in containers {
-            if let phrase = SafetyLexicon.firstPhrase(in: container, from: SafetyLexicon.deniedLabelPhrases) {
+            if let phrase = SafetyLexicon.deniedPhrase(in: container) {
                 return .decided(.deny(.deniedContainerLabel, tr("azione vietata (nell'elemento che lo contiene): \(phrase)", "blocked action (in the element around it): \(phrase)")))
             }
             if let labels = appDeniedLabels, labels.contains(container) {
@@ -325,7 +325,7 @@ public struct SafetyGate: Sendable {
             }
         }
         if let launcherText {
-            if let phrase = SafetyLexicon.firstPhrase(in: SafetyLexicon.matchForm(launcherText), from: SafetyLexicon.deniedLabelPhrases) {
+            if let phrase = SafetyLexicon.deniedPhrase(in: SafetyLexicon.matchForm(launcherText)) {
                 return .decided(.deny(.deniedLauncherCommand, tr("comando vietato nel launcher: \(phrase)", "blocked command in the launcher: \(phrase)")))
             }
             if let keyword = SafetyLexicon.compactDeniedForm(in: launcherText) {

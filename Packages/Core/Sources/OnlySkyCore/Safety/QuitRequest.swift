@@ -14,7 +14,7 @@ enum QuitRequest {
         let front = realNames(context)
         let said = TextNormalizer.words(context.utterance)
         guard !context.hasLaterWords, !front.isEmpty, said.allSatisfy({ !doubts.contains($0) }),
-              !said.indices.contains(where: { OpenMicFilter.starts(said[$0...], withAnyOf: laterPhrases) }),
+              !said.indices.contains(where: { OpenMicFilter.starts(said[$0...], withAnyOf: laterPhrases) || isInFigures(said[$0...]) }),
               !context.utterance.contains(where: EverydayTables.quotes.contains),
               // "Chiudi Chrome, Note è aperta": as a normalised word "è" would be the "e" of a list.
               !context.utterance.contains(#/(^|[^\p{L}])([èÈ]|[eE]['’](?=\s))(?!\p{L})/#) else { return false }
@@ -64,9 +64,15 @@ enum QuitRequest {
         "say", "saying", "asked", "asks", "wrote", "written", "replied", "answered", "repeats", "quote",
         "typing", "writing", "dictate", "answer", "respond", "text",
         "hour", "minute", "noon", "midnight", "by", "finished", "done",
+        "hang", "nah", "nope", "seconds", "secondi", "evening", "overnight", "shortly", "save", "salva", "following",
+        "scherzo", "scherzavo", "ripensandoci", "kidding", "joking", "thought", "thoughts",
+        "lunedi", "martedi", "mercoledi", "giovedi", "venerdi", "sabato", "domenica", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
     ]).union(OpenMicTables.timeWords)
     /// "Tra un attimo", said after the order: "in" alone is also a place.
-    private static let laterPhrases = OpenMicTables.longestFirst(["in a", "in an", "in one", "in half", "in about", "in two", "in five", "in ten"])
+    private static let laterPhrases = OpenMicTables.longestFirst(["in a", "in an", "in one", "in half", "in about", "in two", "in five", "in ten"]
+        + ["three", "four", "six", "seven", "eight", "nine", "fifteen", "twenty", "thirty", "forty", "fifty", "sixty"].map { "in \($0)" })
+    /// "In 20".
+    private static func isInFigures(_ words: ArraySlice<String>) -> Bool { words.first == "in" && words.dropFirst().first?.allSatisfy(\.isNumber) == true }
 
     /// `EverydayTables.fillers` with the English twins of "subito", "un attimo", "mi".
     private static let fillers = OpenMicTables.longestFirst(EverydayTables.fillers.map { $0.joined(separator: " ") } + [
