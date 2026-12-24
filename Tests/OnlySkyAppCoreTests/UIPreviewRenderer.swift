@@ -315,7 +315,7 @@ enum BarScenes {
             ("07-reply-writing", content([.heard(sentence), .state(.thinking), .replyPartial(tr("Ho aperto le impostazioni del Wi-Fi e sto", "I opened Wi-Fi settings and now I’m"))])),
             ("08-reply", content([.heard(sentence), .state(.idle), .spoke(tr("Ho aperto le impostazioni del Wi-Fi e acceso il Bluetooth. Il Mac ora vede le cuffie.", "I opened Wi-Fi settings and turned on Bluetooth. Your Mac can see the headphones now."))])),
             ("09-question", content([.heard(tr("manda il file a Marco", "send the file to Alex")), .state(.idle), .spoke(tr("Quale Marco: Rossi o Bianchi?", "Which Alex: Reed or Stone?"))])),
-            ("10-awaiting", content([.heard(tr("svuota il cestino", "empty the trash")), .state(.awaitingConfirmation)])),
+            ("10-awaiting", content([.heard(tr("invia la mail a Marta", "send the email to Marta")), .state(.awaitingConfirmation)])),
             ("11-warning-cap", content([.spoke(tr("Attenzione: questo mese ho speso $85.00 di credito API su un tetto mensile di $100.00 (oltre l'80%).", "Heads up: this month I’ve spent $85.00 of API credit out of your $100.00 monthly limit (over 80%)."))])),
             ("12-error-file", content([.failed(tr("Non riesco a leggere il registro della spesa mensile (/Users/someone/Library/Application Support/OnlySky/usage/2026-12.json).", "I can’t read the monthly spending record (/Users/someone/Library/Application Support/OnlySky/usage/2026-12.json)."))])),
             ("13-ignored", content(continuous: true, [.ignoredSpeech(tr("«che ore sono a Tokyo» — non è un comando per il Mac", "“what time is it in Tokyo” — not a command for the Mac"))])),

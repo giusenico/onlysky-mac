@@ -7,6 +7,7 @@ All notable changes, newest first. Versions follow [Semantic Versioning](https:/
 - **English.** The interface and everything OnlySky writes are in English and Italian: Settings › General › Language, or the language of the Mac.
 - **English voice.** You choose what you speak: English, Italian, or both.
 - **A download.** The app is built and packaged by GitHub from this source, with a signed statement of where it comes from.
+- **Safety.** Labels whose words are apart now ask too: "Book 2 tickets", "Cancel Prime membership", "Move 3 items to Trash". So do pre-orders, bids, free trials and going live, in both languages.
 - The tests no longer hang on a slow Mac.
 - The built app no longer carries the word lists of a voice it does not use (GPL-3.0 and CC BY-SA), and carries the licences of what it contains.
 
