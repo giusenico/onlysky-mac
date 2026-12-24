@@ -1,0 +1,525 @@
+// OnlySkyAppCore — the approval panel's logic, behind `ConfirmationAsking` (the app wraps it).
+//
+// Rules: only a trusted click on the panel's button approves, pressed and released on it
+// (`ApprovalKeyClassifier.isTrusted`), and only if it was pressed — by the event's own timestamp — at least
+// `armingDelay` after the panel appeared. A `type` action shows its whole text; when it does not fit, the button is
+// refused (with a visible hint) until the text's end has been shown once, and the arming delay then counts
+// from that moment. Trusted ↓ / Page Down / End scroll the text. While such a text is read, every trusted
+// scroll of its box (those keys, or a wheel/trackpad event from the HID system) restarts the 30 s countdown,
+// never past `maxReadingTime` from the panel's appearance (Kit's own backstop is 120 s); scrolls posted by
+// OnlySky or any other process never do. Everything else keeps the plain 30 s. So a click already on its way to the user's app cannot approve an
+// action they have not seen. Esc denies at once, no other key answers, 30 s without an answer is
+// "denied". The presenter is told to dismiss — order the panel out and give focus back to the app that was
+// frontmost — *before* `request` returns, because the session then waits for that app to be frontmost again.
+//
+// One request at a time: a request that arrives while another is on screen is denied at once (never
+// queued). The session asks one confirmation at a time, so this only happens when a stopped turn's panel
+// is still closing; denying is the safe answer, and a queued request could be approved later, out of context.
+// Cancelling the waiting task (the turn was stopped) or `denyPending()` (the session is being replaced)
+// denies and dismisses.
+//
+// What it names always comes from the request itself (Kit reads label, role and frame from one control): the
+// label, else the role in words. The planner's own request (`PlannerConfirmationText`) has two parts that must
+// never be mixed up: the control Kit found on screen, to which the approval is bound, and the model's summary,
+// always marked «Descrizione di OnlySky». Without a control, only the description, and a line saying that a
+// risky next action is asked again (Kit's gate does).
+import Combine
+import CoreGraphics
+import Foundation
+import os
+import OnlySkyContract
+import OnlySkyCore
+import OnlySkyKit
+
+/// What the panel shows. Texts are plain Italian, sanitised and clipped.
+public struct ApprovalPrompt: Equatable, Sendable {
+    public let id: Int
+    public let request: ConfirmationRequest
+    /// When the request becomes "denied" if unanswered, as first set (`ApprovalModel.deadline` has the
+    /// current one: it moves while a long typed text is scrolled).
+    public let deadline: Date
+
+    public init(id: Int, request: ConfirmationRequest, deadline: Date) {
+        self.id = id
+        self.request = request
+        self.deadline = deadline
+    }
+
+    /// What asks for the confirmation, and so what the panel shows as the thing approved.
+    public enum Kind: Equatable, Sendable {
+        /// The gate, for one action: the action in words, its element, the reason, the location.
+        case action
+        /// The planner, bound to a control on screen: the control, then OnlySky's description.
+        case boundPlanner
+        /// The planner, bound to nothing: OnlySky's description, and that a risky action is asked again.
+        case unboundPlanner
+    }
+
+    public var kind: Kind {
+        guard PlannerConfirmationText.summary(in: request) != nil else { return .action }
+        return PlannerConfirmationText.isBound(request) ? .boundPlanner : .unboundPlanner
+    }
+
+    /// The app the action is for, shown in its own row (first, with the app's icon) — never as a text line
+    /// that a label could imitate.
+    public var appName: String {
+        let name = ItalianText.clean(request.appName, maxLength: ItalianText.maxLabelLength)
+        return name.trimmingCharacters(in: .whitespaces).isEmpty ? "sconosciuta" : name
+    }
+
+    /// "Premere «Invia»", "Premere un pulsante", "Premere questo elemento"; for a `type`, where it goes and a
+    /// pointer to the box with the whole text. Never an id or coordinates.
+    public var actionText: String {
+        guard case .type(let element, _) = request.action else {
+            return ItalianText.capitalized(ItalianText.describe(request.action, targetLabel: request.targetLabel, targetRole: request.targetRole))
+        }
+        if let named = quotedLabel ?? request.targetRole.flatMap(ActionLine.roleName) { return "Scrivere il testo qui sotto in \(named)" }
+        if element != nil { return "Scrivere il testo qui sotto in \(ItalianText.unnamedElement)" }
+        return "Scrivere il testo qui sotto"
+    }
+
+    /// The target's label, sanitised, clipped and quoted; nil when there is nothing visible in it.
+    private var quotedLabel: String? {
+        request.targetLabel.flatMap { ItalianText.quotedIfVisible($0, maxLength: ItalianText.maxLabelLength) }
+    }
+
+    /// The DSL's own cap on typed text; anything beyond it is cut visibly (never silently).
+    public static let typedTextCap = 2000
+    public static let typedHeader = "Testo da scrivere"
+
+    /// The whole text a `type` would write, made visible (`ItalianText.typedForApproval`); nil otherwise.
+    public var typedText: String? {
+        guard case .type(_, let text) = request.action else { return nil }
+        return ItalianText.typedForApproval(text, cap: Self.typedTextCap)
+    }
+
+    /// «412 caratteri» / «1 carattere»: the text's real length; nil for other actions.
+    public var typedCountText: String? {
+        guard case .type(_, let text) = request.action else { return nil }
+        let count = text.count
+        return count == 1 ? "1 carattere" : "\(ItalianText.grouped(count)) caratteri"
+    }
+
+    /// "Elemento: «Invia»"; nil without a label.
+    public var targetText: String? {
+        quotedLabel.map { "Elemento: \($0)" }
+    }
+
+    public var reasonText: String {
+        "Motivo: \(ItalianText.clean(request.reason, maxLength: 200))"
+    }
+
+    // MARK: - The planner's own confirmation (`request_confirmation`)
+
+    /// The title of an action's confirmation.
+    public static let actionHeading = "Confermi questa azione?"
+    /// Kit keeps the summary to one line of at most 200 characters; past that the cut is visible.
+    public static let plannerSummaryCap = 200
+    public static let plannerEmptySummary = "Nessun dettaglio."
+
+    /// Above the control, and above the model's words: which is which.
+    public static let controlCaption = "Elemento sullo schermo"
+    public static let descriptionCaption = "Descrizione di OnlySky"
+    /// The control's label is what gets approved and has two lines to itself: longer than other labels, so an
+    /// amount or a name further in is not cut off.
+    static let maxControlLabelLength = 85
+    /// A control with no label and no role that says anything.
+    static let unnamedControl = "un elemento"
+    /// Unbound: approving lets the planner go on, and covers no action.
+    public static let askedAgain = "Se la prossima azione è rischiosa, te lo chiedo di nuovo."
+
+    /// Bound planner request: the control on screen that the approval covers — its label («Acquista ora»), else
+    /// its role in words («Un pulsante»). Never the model's words; nil for the other requests.
+    public var controlText: String? {
+        controlName.map(ItalianText.capitalized)
+    }
+
+    private var controlName: String? {
+        guard kind == .boundPlanner else { return nil }
+        let label = request.targetLabel.flatMap { ItalianText.quotedIfVisible($0, maxLength: Self.maxControlLabelLength) }
+        return label ?? request.targetRole.flatMap(ActionLine.roleName) ?? Self.unnamedControl
+    }
+
+    /// Unbound planner request: nothing is approved beyond going on; nil for the other requests.
+    public var askedAgainText: String? {
+        kind == .unboundPlanner ? Self.askedAgain : nil
+    }
+
+    /// The planner's summary when it asks for a confirmation itself (Kit's `PlannerConfirmationText`), made
+    /// visible like typed text (nothing hidden, no direction tricks), each run of spaces as one, and shown as
+    /// plain text — never markup or links; nil for an action's confirmation.
+    public var plannerSummary: String? {
+        guard let summary = PlannerConfirmationText.summary(in: request) else { return nil }
+        let words = summary.split { $0.isWhitespace && !$0.isNewline }.joined(separator: " ")
+        let shown = ItalianText.typedForApproval(words, cap: Self.plannerSummaryCap)
+        return shown.isEmpty ? Self.plannerEmptySummary : shown
+    }
+
+    /// The panel's title: Kit's heading for the planner's request, «Confermi questa azione?» otherwise.
+    public var headingText: String {
+        kind == .action ? Self.actionHeading : PlannerConfirmationText.heading
+    }
+
+    public static let sendTitle = "Invia"
+    public static let confirmTitle = "Conferma"
+
+    /// The button's title: «Invia» when what is approved sends something, else «Conferma». One of two fixed words, never text from the
+    /// screen or the model.
+    public var approveTitle: String {
+        let said: String
+        switch kind {
+        case .action:
+            let quoted = request.reason.split(separator: "«", maxSplits: 1).dropFirst().first
+            said = request.reason.hasPrefix("invio di ") ? request.reason : quoted.map(String.init) ?? request.targetLabel ?? ""
+        case .boundPlanner: said = request.targetLabel ?? ""
+        case .unboundPlanner: said = plannerSummary ?? ""
+        }
+        let first = TextNormalizer.normalize(said).split(separator: " ").first { !["sto", "per", "ora", "adesso"].contains($0) }
+        return first.map { Self.sendWords.contains(String($0)) } == true ? Self.sendTitle : Self.confirmTitle
+    }
+
+    private static let sendWords: Set<String> = [
+        "invia", "invio", "inviare", "invialo", "inviala", "inoltra", "inoltro", "inoltrare", "manda", "mando", "mandare", "spedisci",
+        "spedisco", "spedire", "send", "sending",
+    ]
+
+    /// The action, its element and the gate's reason: not for the planner's request (it has no action of its
+    /// own, and its reason is the heading).
+    public var showsActionDetails: Bool { kind == .action }
+
+    /// What VoiceOver reads for the planner's request, after the heading: the control first, then the
+    /// description, each named for what it is; nil otherwise (the rows are read one by one).
+    public var voiceOverText: String? {
+        guard let plannerSummary else { return nil }
+        return [
+            controlName.map { "\(Self.controlCaption): \($0)" },
+            "\(Self.descriptionCaption): \(plannerSummary)",
+            askedAgainText,
+        ].compactMap { $0.map(Self.sentence) }.joined(separator: " ")
+    }
+
+    /// `text` ending with a full stop unless it already ends a sentence.
+    private static func sentence(_ text: String) -> String {
+        text.last.map { ".?!…".contains($0) } ?? true ? text : text + "."
+    }
+
+    public static let locationShownText = "Posizione: riquadro tratteggiato sullo schermo"
+    public static let locationUnavailableText = "Posizione non disponibile"
+
+    /// Where the action will land (top-left screen points): the request's frame when it is usable.
+    public var targetFrame: CGRect? {
+        request.targetFrame.flatMap { OverlayGeometry.isUsable($0) ? $0 : nil }
+    }
+
+    /// The panel's location line: the dashed highlight when one is drawn (a frame on no screen draws none).
+    public func locationText(highlighted: Bool) -> String {
+        highlighted ? Self.locationShownText : Self.locationUnavailableText
+    }
+}
+
+/// The window side of the approval: shows and hides the panel.
+@MainActor
+public protocol ApprovalPresenting: AnyObject {
+    func present(_ prompt: ApprovalPrompt)
+    /// Must order the panel out and re-activate the previously frontmost app (when needed) before returning.
+    func dismiss()
+}
+
+@MainActor
+public final class ApprovalModel: ObservableObject {
+    public static let timeout: TimeInterval = 30
+    /// The hard ceiling, from the panel's appearance, for countdowns restarted by scrolling a long typed
+    /// text. Kit denies on its own after 120 s: stay under it.
+    public static let maxReadingTime: TimeInterval = 110
+    /// A click begun less than this after the panel appeared (by the event's timestamp) is ignored; Esc works at once.
+    public static let armingDelay: TimeInterval = 0.7
+    public static let clickToFocusText = "Clicca qui per usare Esc"
+    public static let untrustedKeyText = "Tasto non accettato: l'input non risulta dalla tastiera fisica"
+    public static let untrustedClickText = "Clic non accettato: non risulta dal mouse o dal trackpad"
+    public static let scrollToReadText = "Scorri per leggere tutto"
+    public static let mustScrollText = "Per approvare, scorri prima fino alla fine del testo"
+    /// ↓ and Page Down page through the typed text; End jumps to its end (trusted key-downs only).
+    static let pageDownKeys: Set<UInt16> = [125, 121]
+    static let endKey: UInt16 = 119
+    static let logger = Logger(subsystem: "local.onlysky.app", category: "approval")
+
+    @Published public private(set) var prompt: ApprovalPrompt?
+    /// The panel is up but did not become key: Esc needs a click first (the button works anyway).
+    @Published public private(set) var needsClickToFocus = false
+    /// A click on the button or an Esc arrived but failed the trust check: what the panel says about it, instead of waiting
+    /// silently for the timeout.
+    @Published public private(set) var untrustedNotice: String?
+    /// The button counts now: the panel has been up for `armingDelay` and a long text was read to its end.
+    @Published public private(set) var isArmed = false
+    /// The typed text does not fit and its end has not been shown yet: the button is refused.
+    @Published public private(set) var needsScrollToEnd = false
+    /// The button was clicked before the end was shown: the panel says what to do.
+    @Published public private(set) var mustScrollNotice = false
+    /// The latest scroll asked for from the keyboard (the panel's text box performs it).
+    @Published public private(set) var scrollRequest: ApprovalScrollRequest?
+    /// When the pending request is denied if unanswered: what the panel's countdown shows. Nil with no panel.
+    @Published public private(set) var deadline: Date?
+    /// What the owner said for the task while the panel is up: shown as heard. It never approves; a correction closes the panel (Kit
+    /// withdraws the request).
+    @Published public private(set) var heard: String?
+    public weak var presenter: ApprovalPresenting?
+    /// Called with every refused click / Esc (after it is logged), for tests and diagnostics.
+    public var onUntrustedKey: ((ApprovalKeyDiagnostic) -> Void)?
+    /// Called once per request, right after the panel was dismissed (any outcome), before `request` returns:
+    /// the host retries hiding itself, which it skips while an approval is pending.
+    public var onFinished: (() -> Void)?
+
+    /// A request is waiting for its answer.
+    public var isPending: Bool { continuation != nil }
+
+    private let scheduler: Scheduling
+    private let uptime: @MainActor () -> TimeInterval
+    private var nextID = 1
+    private var continuation: CheckedContinuation<Bool, Never>?
+    private var presentedAt: TimeInterval?
+    /// When the typed text's end was first shown (arming counts from there when it overflowed).
+    private var endShownAt: TimeInterval?
+    private var nextScrollID = 1
+    /// The typed text's box overflows (as last reported): only then do scrolls restart the countdown.
+    private var textOverflows = false
+    /// `scheduler.now` when the panel appeared: the ceiling counts from here.
+    private var presentedDate: Date?
+    /// The button was pressed by a click that counts, and not released yet.
+    private var isPressed = false
+    private var timeoutWork: ScheduledWork?
+    private var armingWork: ScheduledWork?
+
+    /// `uptime`: seconds since start-up, the clock of `NSEvent.timestamp`.
+    public init(
+        scheduler: Scheduling,
+        uptime: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) {
+        self.scheduler = scheduler
+        self.uptime = uptime
+    }
+
+    /// Shows the panel and returns the user's answer. The panel is dismissed before this returns.
+    public func request(_ request: ConfirmationRequest) async -> Bool {
+        guard prompt == nil else { return false }
+        let id = nextID
+        nextID += 1
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                guard !Task.isCancelled else {
+                    continuation.resume(returning: false)
+                    return
+                }
+                begin(id: id, request: request, continuation: continuation)
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.resolve(id: id, approved: false) }
+        }
+    }
+
+    /// A key-down or modifier change while the panel is up. Returns true when it answered the request.
+    @discardableResult
+    public func handleKey(_ event: ApprovalKeyEvent) -> Bool {
+        guard let prompt else { return false }
+        if let kind = Self.scrollKind(of: event) {
+            if ApprovalKeyClassifier.isTrusted(event) {
+                scrollRequest = ApprovalScrollRequest(id: nextScrollID, kind: kind)
+                nextScrollID += 1
+                restartCountdown()
+            }
+            return false
+        }
+        if !ApprovalKeyClassifier.isTrusted(event), !event.isRepeat, ApprovalKeyClassifier.intent(of: event) != .ignore {
+            reportUntrusted(event, Self.untrustedKeyText)
+            return false
+        }
+        guard ApprovalKeyClassifier.classify(event) == .deny else { return false }
+        resolve(id: prompt.id, approved: false)
+        return true
+    }
+
+    /// The mouse went down on the button: it counts only from the mouse or the trackpad, not too early, the text read.
+    public func buttonPressed(_ event: ApprovalKeyEvent) {
+        isPressed = false
+        guard prompt != nil else { return }
+        guard ApprovalKeyClassifier.isTrusted(event) else {
+            reportUntrusted(event, Self.untrustedClickText)
+            return
+        }
+        guard !needsScrollToEnd else {
+            mustScrollNotice = true
+            return
+        }
+        isPressed = isArmed(for: event)
+    }
+
+    /// The mouse went up after `buttonPressed`. Approves when it did so on the button (`inside`). Returns true when it answered.
+    @discardableResult
+    public func buttonReleased(_ event: ApprovalKeyEvent, inside: Bool) -> Bool {
+        guard let prompt, isPressed else { return false }
+        isPressed = false
+        guard inside, ApprovalKeyClassifier.isTrusted(event) else { return false }
+        resolve(id: prompt.id, approved: true)
+        return true
+    }
+
+    /// The panel became key (or failed to).
+    public func panelKeyStatusChanged(isKey: Bool) {
+        guard prompt != nil else { return }
+        needsClickToFocus = !isKey
+    }
+
+    /// The panel measured the typed text: `true` when it does not fit without scrolling. Until its end has
+    /// been shown, the button is refused.
+    public func typedTextOverflows(_ overflows: Bool) {
+        guard prompt != nil else { return }
+        textOverflows = overflows
+        needsScrollToEnd = overflows && endShownAt == nil
+    }
+
+    /// A wheel or trackpad event over the typed-text box, its CGEvent read like a key event: when trusted
+    /// (HID system, no process, no marker), it restarts the countdown of an overflowing text.
+    public func userScrolledTypedText(_ event: ApprovalKeyEvent) {
+        guard prompt != nil, ApprovalKeyClassifier.isTrusted(event) else { return }
+        restartCountdown()
+    }
+
+    /// The typed text's end is visible: the arming delay starts again from now (once per request).
+    public func typedTextScrolledToEnd() {
+        guard prompt != nil, endShownAt == nil else { return }
+        endShownAt = uptime()
+        needsScrollToEnd = false
+        mustScrollNotice = false
+        arm()
+    }
+
+    /// The panel's last line.
+    public static let onlyClickText = "Vale solo il tuo clic: la voce non approva mai."
+    public static func heardText(_ said: String) -> String {
+        "Vale solo il tuo clic. Ho sentito: «\(ItalianText.clean(said, maxLength: ItalianText.maxLabelLength))»"
+    }
+
+    /// The owner's words were kept for the task (`SessionEvent.instructionQueued`).
+    public func ownerSaid(_ text: String) {
+        guard prompt != nil else { return }
+        heard = text
+    }
+
+    /// Answers a pending request "denied" and dismisses the panel (the session is being replaced).
+    public func denyPending() {
+        guard let prompt else { return }
+        resolve(id: prompt.id, approved: false)
+    }
+
+    /// Logged publicly (ids and a flag only, nothing typed) so a live test can tell why keys are refused.
+    private func reportUntrusted(_ event: ApprovalKeyEvent, _ notice: String) {
+        let diagnostic = ApprovalKeyDiagnostic(event)
+        let state = diagnostic.sourceStateID.map(String.init) ?? "illeggibile"
+        let pid = diagnostic.sourcePID.map(String.init) ?? "illeggibile"
+        Self.logger.notice(
+            "approval key refused: keyCode=\(diagnostic.keyCode, privacy: .public) stateID=\(state, privacy: .public) sourcePID=\(pid, privacy: .public) marker=\(diagnostic.markerMatched, privacy: .public)"
+        )
+        untrustedNotice = notice
+        onUntrustedKey?(diagnostic)
+    }
+
+    /// 30 s from now, capped at `maxReadingTime` after the panel appeared; never earlier than the current
+    /// deadline. Only while the typed text overflows its box.
+    private func restartCountdown() {
+        guard let prompt, textOverflows, let presentedDate, let current = deadline else { return }
+        let now = scheduler.now
+        let restarted = min(now.addingTimeInterval(Self.timeout), presentedDate.addingTimeInterval(Self.maxReadingTime))
+        guard restarted > current else { return }
+        deadline = restarted
+        timeoutWork?.cancel()
+        let id = prompt.id
+        timeoutWork = scheduler.schedule(after: restarted.timeIntervalSince(now)) { [weak self] in
+            self?.resolve(id: id, approved: false)
+        }
+    }
+
+    private func isArmed(for event: ApprovalKeyEvent) -> Bool {
+        guard let presentedAt, let pressedAt = event.timestamp, pressedAt.isFinite else { return false }
+        return pressedAt - max(presentedAt, endShownAt ?? presentedAt) >= Self.armingDelay
+    }
+
+    /// `armingDelay` from now the button counts (`isArmed(for:)` decides, by the click's own time): the panel shows it.
+    private func arm() {
+        isArmed = false
+        armingWork?.cancel()
+        armingWork = scheduler.schedule(after: Self.armingDelay) { [weak self] in
+            guard let self, self.prompt != nil, !self.needsScrollToEnd else { return }
+            self.isArmed = true
+        }
+    }
+
+    private static func scrollKind(of event: ApprovalKeyEvent) -> ApprovalScrollRequest.Kind? {
+        guard event.kind == .keyDown, !event.command, !event.option, !event.control else { return nil }
+        if pageDownKeys.contains(event.keyCode) { return .pageDown }
+        return event.keyCode == endKey ? .end : nil
+    }
+
+    private func begin(id: Int, request: ConfirmationRequest, continuation: CheckedContinuation<Bool, Never>) {
+        guard prompt == nil else {
+            continuation.resume(returning: false)
+            return
+        }
+        let now = scheduler.now
+        let newPrompt = ApprovalPrompt(id: id, request: request, deadline: now.addingTimeInterval(Self.timeout))
+        self.continuation = continuation
+        presentedAt = uptime()
+        presentedDate = now
+        deadline = newPrompt.deadline
+        isPressed = false
+        needsClickToFocus = false
+        untrustedNotice = nil
+        heard = nil
+        resetTypedTextState()
+        prompt = newPrompt
+        timeoutWork = scheduler.schedule(after: Self.timeout) { [weak self] in
+            self?.resolve(id: id, approved: false)
+        }
+        arm()
+        presenter?.present(newPrompt)
+    }
+
+    private func resetTypedTextState() {
+        endShownAt = nil
+        textOverflows = false
+        needsScrollToEnd = false
+        mustScrollNotice = false
+        scrollRequest = nil
+    }
+
+    /// Ends request `id` (no-op if it is not the current one): dismiss first, then answer.
+    private func resolve(id: Int, approved: Bool) {
+        guard let current = prompt, current.id == id, let continuation else { return }
+        timeoutWork?.cancel()
+        timeoutWork = nil
+        self.continuation = nil
+        presentedAt = nil
+        presentedDate = nil
+        deadline = nil
+        armingWork?.cancel()
+        armingWork = nil
+        isArmed = false
+        isPressed = false
+        needsClickToFocus = false
+        untrustedNotice = nil
+        heard = nil
+        resetTypedTextState()
+        prompt = nil
+        presenter?.dismiss()
+        onFinished?()
+        continuation.resume(returning: approved)
+    }
+}
+
+/// A scroll of the typed-text box asked for from the keyboard; `id` tells two equal requests apart.
+public struct ApprovalScrollRequest: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case pageDown, end
+    }
+
+    public let id: Int
+    public let kind: Kind
+}

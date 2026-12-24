@@ -1,0 +1,48 @@
+name: Something does not work
+description: OnlySky did the wrong thing, or nothing at all
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Do not paste your journal, your API key or pictures with private things in them.** For security problems use the Security tab instead.
+        Va bene anche in italiano.
+  - type: textarea
+    id: what
+    attributes:
+      label: What you said or typed, what happened, what you expected
+      description: The exact sentence helps. Replace names and private words with invented ones.
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options: ["Guide (Guida)", "Act (Azione)", "Not sure"]
+    validations:
+      required: true
+  - type: dropdown
+    id: input
+    attributes:
+      label: How you asked
+      options: ["Holding the talk key", "Continuous listening", "Typed in the menu", "Command line"]
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App in front
+      placeholder: Safari 26, Notes…
+  - type: input
+    id: system
+    attributes:
+      label: macOS version and Mac
+      placeholder: macOS 26.4, MacBook Air M3
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `swift run onlysky doctor` (optional)
+      description: Read it before pasting it.
+      render: text

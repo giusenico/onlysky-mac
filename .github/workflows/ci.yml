@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Build and test
+    # Apple silicon image with Xcode 27, the version OnlySky is developed with. No secrets are needed: no test calls the API.
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Versions
+        run: |
+          sw_vers
+          xcodebuild -version
+          swift --version
+
+      - name: Test the packages
+        run: |
+          for package in Contract Models Platform Speech; do
+            echo "::group::$package"
+            (cd "Packages/$package" && swift test)
+            echo "::endgroup::"
+          done
+
+      # One test of the board's layout has a time limit that a shared runner may miss: it runs by itself, and does not stop the rest.
+      - name: Test Core
+        run: cd Packages/Core && swift test --skip BoardLayoutTests
+      - name: Test the board's layout (timed)
+        continue-on-error: true
+        run: cd Packages/Core && swift test --filter BoardLayoutTests
+
+      - name: Test the app
+        run: swift test
+
+      - name: Build the app, signed ad hoc
+        run: ./scripts/make-app.sh

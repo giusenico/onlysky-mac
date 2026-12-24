@@ -1,0 +1,96 @@
+// OnlySkyAppCore — the "Spesa" row of the status menu: this month's API spend against the monthly cap
+// (Kit's `Session.monthlySpend`), in Italian money, with a thin bar that turns amber from 80%
+// and red at 100%. Every state also has its own words, so it never depends on colour alone.
+import Combine
+import Foundation
+import OnlySkyKit
+
+public struct SpendPresentation: Equatable, Sendable {
+    public enum Level: Equatable, Sendable {
+        case normal
+        /// From `warningFraction` of the cap: amber.
+        case warning
+        /// The cap is reached (model routes are refused): red.
+        case reached
+        /// The month's ledger cannot be read or written (model routes are refused).
+        case unreadable
+    }
+
+    public static let sectionTitle = "Spesa"
+    public static let warningFraction = MonthlySpend.warningFraction
+    public static let warningText = "Oltre l'80% del tetto mensile"
+    public static let reachedText = "Limite mensile raggiunto: funzionano solo i comandi locali"
+    public static let unreadableTitle = "Registro della spesa illeggibile"
+    /// Kit keeps the ledger here (`MonthlyLedger.defaultDirectory`); Kit's message names the exact file.
+    public static let ledgerFolder = "~/Library/Application Support/OnlySky/usage/"
+
+    public let title: String
+    /// The line under the bar; nil below the warning threshold.
+    public let detail: String?
+    /// How full the bar is, 0…1.
+    public let fraction: Double
+    public let level: Level
+    /// Kit's full message when the ledger is unreadable (it names the file).
+    public let toolTip: String?
+
+    public init(_ spend: MonthlySpend) {
+        if let unreadable = spend.unreadable {
+            title = Self.unreadableTitle
+            detail = Self.ledgerFolder
+            fraction = 0
+            level = .unreadable
+            toolTip = unreadable
+            return
+        }
+        let spent = Self.finiteNonNegative(spend.spentUSD)
+        let cap = Self.finiteNonNegative(spend.capUSD)
+        title = "Questo mese: \(Self.dollars(spent)) di \(Self.capText(cap))"
+        fraction = cap > 0 ? min(1, spent / cap) : 1
+        toolTip = nil
+        if spend.capReached {
+            level = .reached
+            detail = Self.reachedText
+        } else if spent >= cap * Self.warningFraction {
+            level = .warning
+            detail = Self.warningText
+        } else {
+            level = .normal
+            detail = nil
+        }
+    }
+
+    /// What VoiceOver reads for the row.
+    public var accessibilityText: String {
+        ([Self.sectionTitle, title] + (detail.map { [$0] } ?? [])).joined(separator: ". ")
+    }
+
+    /// "$1.234,50": two decimals, decimal comma, dots between thousands (fixed, whatever the system locale).
+    public static func dollars(_ usd: Double) -> String {
+        let cents = Int((finiteNonNegative(usd) * 100).rounded())
+        return "$\(ItalianText.grouped(cents / 100)),\(String(format: "%02d", cents % 100))"
+    }
+
+    /// The cap: "$100" when whole, "$12,50" otherwise.
+    public static func capText(_ usd: Double) -> String {
+        let cents = Int((finiteNonNegative(usd) * 100).rounded())
+        return cents % 100 == 0 ? "$\(ItalianText.grouped(cents / 100))" : dollars(usd)
+    }
+
+    private static func finiteNonNegative(_ value: Double) -> Double {
+        value.isFinite ? max(0, value) : 0
+    }
+}
+
+/// The figure the menu shows, refreshed by `SessionCoordinator` (session built, turn finished, menu opened).
+@MainActor
+public final class SpendStatus: ObservableObject {
+    @Published public private(set) var spend: MonthlySpend?
+
+    public init() {}
+
+    public var presentation: SpendPresentation? { spend.map(SpendPresentation.init) }
+
+    public func update(_ newSpend: MonthlySpend?) {
+        if newSpend != spend { spend = newSpend }
+    }
+}

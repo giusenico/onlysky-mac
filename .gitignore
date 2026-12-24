@@ -1,0 +1,27 @@
+# Build products
+.build/
+build/
+.swiftpm/
+DerivedData/
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+*.app
+*.dSYM/
+
+# macOS
+.DS_Store
+
+# Never publish these: keys, signing material, OnlySky's own data
+.env
+.env.*
+*.p12
+*.cer
+*.mobileprovision
+*.provisionprofile
+/journal/
+/usage/
+/tasks/
+voice.json
+*.jsonl
+*.log

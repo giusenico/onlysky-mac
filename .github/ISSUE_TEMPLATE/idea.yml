@@ -1,0 +1,22 @@
+name: Idea
+description: Something OnlySky should do, or do differently
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you are trying to do
+      description: The need first, then the solution if you have one. Va bene anche in italiano.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: What happens today
+  - type: checkboxes
+    id: risk
+    attributes:
+      label: Would it
+      options:
+        - label: make OnlySky ask for confirmation less often
+        - label: send something new outside the Mac

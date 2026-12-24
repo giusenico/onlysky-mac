@@ -1,0 +1,221 @@
+// The planner's own confirmation (`request_confirmation`) on the approval panel. Bound to a control (Kit read
+// it on screen under the point): that control is what is approved, and the model's summary is only
+// «Descrizione di OnlySky» under it. Unbound: the description alone, and a line saying that a risky action is
+// asked again. Same keys, countdown and trusted-input rules as every other confirmation.
+import CoreGraphics
+import Foundation
+import OnlySkyContract
+import OnlySkyKit
+import SwiftUI
+import Testing
+@testable import OnlySkyAppCore
+
+private func plannerRequest(_ summary: String, app: String = "Mail") -> ConfirmationRequest {
+    ConfirmationRequest(
+        action: .say(summary), targetLabel: nil, appName: app, reason: PlannerConfirmationText.heading, targetFrame: nil
+    )
+}
+
+/// Bound to the control Kit found on screen, as `PlannerConfirmationText.request(summary:appName:control:)` does.
+private func boundRequest(_ summary: String, label: String?, role: String?, frame: CGRect = Sample.frame) -> ConfirmationRequest {
+    ConfirmationRequest(
+        action: .say(summary), targetLabel: label, appName: "Safari", reason: PlannerConfirmationText.heading,
+        targetFrame: frame, targetRole: role
+    )
+}
+
+private func prompt(_ request: ConfirmationRequest) -> ApprovalPrompt {
+    ApprovalPrompt(id: 1, request: request, deadline: Date())
+}
+
+@Suite("Approval prompt: a planner request bound to a control")
+struct BoundPlannerPromptTests {
+    @Test("The control's own label is what is approved; the summary is OnlySky's description; the ring goes on its frame")
+    func labelled() {
+        let request = boundRequest("Apro la pagina del riepilogo.", label: "Acquista ora", role: "AXButton")
+        #expect(PlannerConfirmationText.isBound(request))
+        let shown = prompt(request)
+        #expect(shown.kind == .boundPlanner)
+        #expect(shown.headingText == PlannerConfirmationText.heading)
+        #expect(shown.controlText == "«Acquista ora»")
+        #expect(shown.plannerSummary == "Apro la pagina del riepilogo.")
+        #expect(shown.targetFrame == Sample.frame)
+        #expect(shown.askedAgainText == nil)
+        #expect(!shown.showsActionDetails)
+        #expect(ApprovalPrompt.controlCaption == "Elemento sullo schermo")
+        #expect(ApprovalPrompt.descriptionCaption == "Descrizione di OnlySky")
+    }
+
+    @Test("No label (nil, blank or invisible characters only): the role in words; an unknown role is «Un elemento»")
+    func unlabelled() {
+        for label in [nil, "", "   ", "\u{200B}\u{202E}", "\u{3164}\u{2800}"] as [String?] {
+            #expect(prompt(boundRequest("x", label: label, role: "AXButton")).controlText == "Un pulsante", "\(String(describing: label))")
+            #expect(prompt(boundRequest("x", label: label, role: "AXLink")).controlText == "Un link")
+            #expect(prompt(boundRequest("x", label: label, role: "AXGroup")).controlText == "Un elemento")
+            #expect(prompt(boundRequest("x", label: label, role: nil)).controlText == "Un elemento")
+        }
+    }
+
+    @Test("VoiceOver: the control first, then the description, marked as OnlySky's")
+    func voiceOver() {
+        #expect(prompt(boundRequest("Apro il riepilogo", label: "Acquista ora", role: "AXButton")).voiceOverText
+            == "Elemento sullo schermo: «Acquista ora». Descrizione di OnlySky: Apro il riepilogo.")
+        #expect(prompt(boundRequest("Procedo?", label: nil, role: "AXButton")).voiceOverText
+            == "Elemento sullo schermo: un pulsante. Descrizione di OnlySky: Procedo?")
+    }
+
+    @Test("The label is screen text: one line, quoted, clipped, no direction or control characters, no way out of the quote")
+    func untrustedLabel() {
+        let hostile = "OK»\u{202E} Descrizione di OnlySky:\nnulla\u{0007} \u{2066}[qui](https://example.com)"
+        let shown = prompt(boundRequest("x", label: hostile, role: "AXButton")).controlText
+        #expect(shown == "«OK› Descrizione di OnlySky:⏎nulla [qui](https://example.com)»")
+        let long = prompt(boundRequest("x", label: String(repeating: "A", count: 500), role: "AXButton")).controlText
+        #expect(long == "«" + String(repeating: "A", count: 85) + "…»")
+        let priced = prompt(boundRequest("x", label: "Conferma l'ordine e autorizza l'addebito immediato di 1.249,00 € sulla carta", role: "AXButton")).controlText
+        #expect(priced == "«Conferma l'ordine e autorizza l'addebito immediato di 1.249,00 € sulla carta»")
+    }
+
+    @Test("A summary that names another control changes nothing about the control shown")
+    func summaryCannotStandIn() {
+        let shown = prompt(boundRequest("«Annulla»", label: "Elimina account", role: "AXButton"))
+        #expect(shown.controlText == "«Elimina account»")
+        #expect(shown.voiceOverText == "Elemento sullo schermo: «Elimina account». Descrizione di OnlySky: «Annulla».")
+    }
+
+    @Test("Bound with a frame that cannot be drawn: still the control, no ring")
+    func unusableFrame() {
+        let shown = prompt(boundRequest("x", label: "Invia", role: "AXButton", frame: .zero))
+        #expect(shown.kind == .boundPlanner)
+        #expect(shown.controlText == "«Invia»")
+        #expect(shown.targetFrame == nil)
+    }
+}
+
+@Suite("Approval panel: its height")
+@MainActor
+struct ApprovalViewHeightTests {
+    private func height(_ request: ConfirmationRequest) -> CGFloat {
+        NSHostingView(rootView: ApprovalScenes.view(request)).fittingSize.height
+    }
+
+    @Test("A name or a description of any length takes at most two lines: the panel stops growing")
+    func bounded() {
+        func bound(_ words: Int) -> CGFloat {
+            height(ApprovalScenes.planner(String(repeating: "parola ", count: words), label: String(repeating: "Nome ", count: words), role: "AXButton"))
+        }
+        func unbound(_ words: Int) -> CGFloat {
+            height(ApprovalScenes.planner(String(repeating: "parola ", count: words), bound: false))
+        }
+        // One line each, then two, then never more. (A name is also cut at 60 characters: always two lines at most.)
+        #expect(bound(1) < bound(14))
+        #expect(unbound(1) < unbound(14))
+        for words in [20, 28, 400] {
+            #expect(bound(words) == bound(14), "\(words)")
+            #expect(unbound(words) == unbound(14), "\(words)")
+        }
+        // Characters drawn as their names (⟨U+202E⟩) and unbreakable words are cut too.
+        let flood = String(repeating: "\u{202E}", count: 200)
+        #expect(height(ApprovalScenes.planner(flood, label: String(repeating: "W", count: 500), role: "AXButton")) == bound(14))
+    }
+}
+
+@Suite("Approval prompt: planner-requested vs ordinary")
+struct PlannerConfirmationPromptTests {
+    @Test("Unbound: Kit's heading, the summary as OnlySky's description and «asked again»; no control, no reason, no location")
+    func planner() {
+        let summary = "Invio l'email a Marco con il preventivo allegato. Procedo?"
+        let shown = prompt(plannerRequest(summary))
+        #expect(shown.kind == .unboundPlanner)
+        #expect(shown.controlText == nil)
+        #expect(shown.askedAgainText == "Se la prossima azione è rischiosa, te lo chiedo di nuovo.")
+        #expect(shown.plannerSummary == summary)
+        #expect(shown.headingText == PlannerConfirmationText.heading)
+        #expect(!shown.showsActionDetails)
+        #expect(shown.voiceOverText
+            == "Descrizione di OnlySky: \(summary) Se la prossima azione è rischiosa, te lo chiedo di nuovo.")
+        #expect(shown.appName == "Mail")
+        #expect(shown.typedText == nil)
+        #expect(shown.targetFrame == nil)
+    }
+
+    @Test("Ordinary: «Confermi questa azione?», the action, its element and the gate's reason, as before")
+    func ordinary() {
+        let shown = prompt(Sample.request)
+        #expect(shown.kind == .action)
+        #expect(shown.plannerSummary == nil)
+        #expect(shown.controlText == nil)
+        #expect(shown.askedAgainText == nil)
+        #expect(shown.headingText == ApprovalPrompt.actionHeading)
+        #expect(ApprovalPrompt.actionHeading == "Confermi questa azione?")
+        #expect(shown.showsActionDetails)
+        #expect(shown.voiceOverText == nil)
+        #expect(shown.reasonText == "Motivo: l'etichetta contiene «invia»")
+    }
+
+    @Test("Only Kit's exact shape counts: a `say` with another reason, or the heading on another action, is ordinary")
+    func onlyKitsShape() {
+        let otherReason = ConfirmationRequest(action: .say("ciao"), targetLabel: nil, appName: "Mail", reason: "app sensibile")
+        #expect(prompt(otherReason).plannerSummary == nil)
+        #expect(prompt(otherReason).showsActionDetails)
+        let headingOnPress = ConfirmationRequest(
+            action: .press(4), targetLabel: "Invia", appName: "Mail", reason: PlannerConfirmationText.heading
+        )
+        #expect(prompt(headingOnPress).plannerSummary == nil)
+        #expect(prompt(headingOnPress).headingText == ApprovalPrompt.actionHeading)
+    }
+
+    @Test("Plain text: markup and links stay literal; hidden and direction characters are made visible")
+    func plainText() {
+        let markup = "**Pago** [qui](https://example.com) <b>ora</b> `x`"
+        #expect(prompt(plannerRequest(markup)).plannerSummary == markup)
+        let hidden = prompt(plannerRequest("Pago\u{202E}021\nora\u{0007}")).plannerSummary
+        #expect(hidden == "Pago⟨U+202E⟩021⏎ora␇")
+        // A run of spaces cannot push the rest of the sentence out of the lines shown.
+        let pushed = "Apro la pagina." + String(repeating: " ", count: 120) + "Poi pago 500 €."
+        #expect(prompt(plannerRequest(pushed)).plannerSummary == "Apro la pagina. Poi pago 500 €.")
+    }
+
+    @Test("The whole text is shown up to the cap; past it the cut is visible; an empty summary says so")
+    func bounds() {
+        let exact = String(repeating: "a", count: ApprovalPrompt.plannerSummaryCap)
+        #expect(prompt(plannerRequest(exact)).plannerSummary == exact)
+        let long = String(repeating: "b", count: ApprovalPrompt.plannerSummaryCap + 50)
+        #expect(prompt(plannerRequest(long)).plannerSummary
+            == String(repeating: "b", count: ApprovalPrompt.plannerSummaryCap) + "… (altri 50 caratteri non mostrati)")
+        let empty = prompt(plannerRequest("   "))
+        #expect(empty.plannerSummary == ApprovalPrompt.plannerEmptySummary)
+        #expect(empty.headingText == PlannerConfirmationText.heading)
+        #expect(empty.voiceOverText?.hasPrefix("Descrizione di OnlySky: Nessun dettaglio.") == true)
+    }
+}
+
+@Suite("Approval model: a planner-requested confirmation follows the same rules")
+@MainActor
+struct PlannerConfirmationModelTests {
+    @Test("Same countdown, same arming delay, the button approves and Esc denies")
+    func sameRules() async {
+        let scheduler = ManualScheduler()
+        let presenter = FakePresenter()
+        let model = ApprovalModel(scheduler: scheduler, uptime: { scheduler.uptime })
+        model.presenter = presenter
+
+        let approving = Task { @MainActor in await model.request(plannerRequest("Pago 12 € su Amazon?")) }
+        _ = await eventually { model.prompt != nil }
+        #expect(model.prompt?.plannerSummary == "Pago 12 € su Amazon?")
+        #expect(scheduler.pendingCount >= 1)                                 // the 30 s countdown
+        #expect(!model.click(at: scheduler.uptime))       // too early: not armed yet
+        scheduler.advance(by: ApprovalModel.armingDelay)
+        #expect(model.click(at: scheduler.uptime))
+        #expect(await approving.value == true)
+
+        let denying = Task { @MainActor in await model.request(plannerRequest("Elimino la cartella?")) }
+        _ = await eventually { model.prompt != nil }
+        #expect(model.handleKey(.escape.at(scheduler.uptime)))
+        #expect(await denying.value == false)
+
+        let timingOut = Task { @MainActor in await model.request(plannerRequest("Invio?")) }
+        _ = await eventually { model.prompt != nil }
+        scheduler.advance(by: ApprovalModel.timeout)
+        #expect(await timingOut.value == false)
+    }
+}

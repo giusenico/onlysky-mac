@@ -1,0 +1,576 @@
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.png">
+    <img src="assets/logo-light.png" alt="OnlySky" width="360">
+  </picture>
+</h1>
+
+<p align="center">
+  <a href="https://github.com/giusenico/onlysky-mac/actions/workflows/ci.yml"><img src="https://github.com/giusenico/onlysky-mac/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT"></a>
+  <img src="https://img.shields.io/badge/macOS-26%2B-111111?logo=apple&logoColor=white" alt="macOS 26+">
+  <img src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white" alt="Swift 6">
+  <img src="https://img.shields.io/badge/Apple%20silicon-M1%2B-555555" alt="Apple silicon">
+</p>
+
+<p align="center"><b>Ask your Mac. It gets it done.</b><br>An open-source voice agent for macOS: it listens, looks at the screen and acts. You approve what matters, with a click.</p>
+
+<p align="center"><a href="#install">Install</a> · <a href="#how-to-use-it">How to use it</a> · <a href="#safety">Safety</a> · <a href="#privacy-what-leaves-your-mac-and-when">Privacy</a> · <a href="#what-it-costs">Costs</a> · <a href="#architecture">Architecture</a><br><sub><a href="README.it.md">Leggimi in italiano</a></sub></p>
+
+<p align="center">
+  <img src="assets/demo-en.gif" alt="OnlySky in motion: the bar at the bottom listens, writes the request down, thinks, moves its pointer to the Bluetooth switch, clicks it and replies in writing." width="640"><br>
+  <sub>An illustration made with the app's real bar, which is in Italian. The settings window is an example.</sub>
+</p>
+
+Talk to your Mac and it does what you ask. OnlySky is a menu-bar app for macOS, written in Swift. It listens to you, works out what you want and
+then either **shows you where to click** or **does it for you**: it moves the pointer, clicks, types and scrolls in the app in front of you.
+
+- Simple commands («apri Safari», «scorri giù», "scroll down") run on the Mac itself, with no model and no cost.
+- Anything harder goes to Claude, through **your own** Anthropic API key.
+- Speech is turned into text on the Mac. The audio never leaves it.
+- Sending, paying, deleting and other risky actions wait for a **real click of yours**. Your voice can never approve them.
+
+
+> **Status: early (0.1.0).** It still gets things wrong, and it controls a real computer: read [Safety](#safety) before you switch it to Act mode.
+
+> **Language.** OnlySky understands commands in Italian and English, but its interface and its written messages are in Italian only for now. The
+> labels you need are translated [below](#the-italian-labels-you-will-meet). See also [the caveat about English speech](#languages).
+
+## What it does
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark-en.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/hero-light-en.png">
+    <img src="assets/hero-light-en.png" alt="Ask your Mac. It gets it done. The OnlySky pointer clicks a Bluetooth switch while the bar below reports the step.">
+  </picture>
+</p>
+
+| You say | What happens |
+|---|---|
+| «apri Safari», «scorri giù», "open a new tab in Safari" | Done at once, on the Mac, with no model |
+| «clicca Invia» | Finds the control with that name in the window in front and clicks it |
+| «cerca voli per Roma» | Opens a new tab in your default browser and searches |
+| «cosa c'è sullo schermo?», «riassumi questa pagina» | Looks at the screen, or reads the whole text of the window, and answers in writing |
+| «apri le Note e scrivi la lista della spesa» | Works through several steps and apps, looking at the screen as it goes |
+| «mostrami dove si attiva la modalità scura» | Points at the control and explains, without clicking |
+| «cerchia i due titoli più importanti» | Draws marks over the screen; clicks pass through them |
+| «fammi uno schema mentre parlo» | Opens a board and draws a diagram while you talk |
+| «in background, …» | Hands a long job to your own Claude Code, if you have it installed |
+| «ricorda che per la musica uso Spotify» | Keeps the preference for next time |
+| «ferma» / "stop", or Esc twice | Stops everything |
+
+You can change your mind while it works («lascia stare, apri Spotify») or add something («e mettilo in grassetto»).
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/board-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/board-light.png">
+    <img src="assets/board-light.png" alt="The live board: a flow chart drawn while somebody explains how an expense is approved." width="620">
+  </picture>
+  <br><sub>The live board, drawn while you talk.</sub>
+</p>
+
+## What it does not do
+
+- It does not approve anything by itself, and it does not type passwords: while a password field has the keyboard, it neither acts nor looks.
+- It does not work inside password managers or Keychain Access, nor on its own windows.
+- It sees the main display only, and it does not drag things from one app to another.
+- It has no wake word. With continuous listening on, a sentence from a video, a call or another person can be taken for a request.
+- Recognising your voice («Ascolta solo me») is a convenience, not a lock: a recording can fool it.
+- It is not an accessibility product and has not been tested as one.
+
+## Requirements
+
+| | |
+|---|---|
+| macOS | 26.0 or later |
+| Mac | Apple silicon. The speech model refuses to load on Intel Macs, and OnlySky has never been tried on one |
+| To build | Xcode with the macOS 26 SDK or later. Developed and tested with Xcode 27.3 (Swift 6.4); older versions are untested |
+| Disk | About 500 MB for the speech model, and 2–4 GB for the build folders |
+| Anthropic API key | For everything but the instant commands and the clicks by label. [Create one here](https://platform.claude.com/) |
+| Claude Code | Optional, only for «in background …» |
+
+There is no ready-made download: you build it from source.
+
+## Install
+
+```bash
+git clone https://github.com/giusenico/onlysky-mac.git
+cd onlysky-mac
+./scripts/setup.sh          # checks your Mac, builds build/OnlySky.app, tells you what is next
+open build/OnlySky.app
+```
+
+`./scripts/setup.sh --check` only checks, and builds nothing. `scripts/make-app.sh` is the build step alone.
+
+At the first start a window takes you through the permissions and the speech model:
+
+1. **Grant the permissions** (see the next section). Each one is asked only when you click its button.
+2. **Download the speech model** («Prepara la voce»): about 480 MB, once. Until then you can type your requests in the menu.
+3. **Add your API key**: menu › Impostazioni… › Chiave API. Or in Terminal, where it is neither shown nor kept in the shell history (macOS may then ask
+   once whether the app may read it):
+
+   ```bash
+   swift run onlysky key set
+   ```
+
+OnlySky lives in the menu bar (a small cloud) and has no Dock icon.
+
+### Permissions, and why
+
+| macOS permission | Why |
+|---|---|
+| Accessibility | To read the controls of the app in front, move the pointer, click, type, and notice the talk key and Esc |
+| Screen & System Audio Recording | To look at the screen when a request needs it, and to notice when the screen has settled after an action. It does not record the system's audio |
+| Microphone | To hear you while you hold the talk key, or all the time if you switch on continuous listening |
+
+If Accessibility alone does not let it notice the talk key, OnlySky also asks for Input Monitoring. It does not use Apple's Speech Recognition permission.
+
+### Signing: what happens after a rebuild
+
+macOS ties permissions to the app's signature. `make-app.sh` signs with the first code-signing identity on your Mac, or with the one named by
+`ONLYSKY_SIGN_IDENTITY` (its SHA-1 or its exact name, as `security find-identity -v -p codesigning` lists it).
+
+**With no identity it signs "ad hoc", and it says so.** The app works, but to macOS every rebuild is a new app:
+
+- the permissions have to be given again. If a switch in System Settings is already on but nothing works, remove OnlySky from that list with «−»
+  and add it again;
+- the Keychain may ask again whether OnlySky may read your API key.
+
+To avoid this, add an Apple Account to Xcode (Settings › Accounts, then Manage Certificates › + › Apple Development; a free account is enough) and build
+again.
+
+## How to use it
+
+<p align="center">
+  <img src="assets/modes-en.png" alt="Two modes. Guide points at the right place and never clicks or types. Act moves the pointer, clicks, types and scrolls. Esc twice stops everything, in both modes.">
+</p>
+
+**Talk.** Hold the right Option key (⌥), speak, let go. A short tap on the same key turns continuous listening on or off: from then on you just talk.
+You can also type in the menu. The key can be changed in the settings.
+
+**Two modes.**
+
+- **Guide** («Guida») is the default at every start: OnlySky points and explains, and touches nothing.
+- **Act** («Azione») really uses your pointer and keyboard. It goes back to Guide at the next start unless you tick «Ricorda».
+
+Guide uses the same models as Act, so it sends the same things to Claude and costs the same.
+
+**Stop it.** Esc twice, quickly, stops everything and turns the microphone off. Saying «ferma» stops the task. Any click, scroll or key of yours pauses
+the task; it goes on by itself a moment after you stop. Moving the pointer alone does not pause it.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/states-dark-en.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/states-light-en.png">
+    <img src="assets/states-light-en.png" alt="The bar in six states: listening, thinking, acting, waiting for the owner's click, your turn, reply.">
+  </picture>
+</p>
+
+### The Italian labels you will meet
+
+| Label | Meaning |
+|---|---|
+| Guida / Azione | Guide mode / Act mode |
+| Ascolto continuo | Continuous listening |
+| Ferma tutto | Stop everything |
+| Altro › Permessi e voce… | More › Permissions and voice… |
+| Altro › Apri il diario | More › Open the journal |
+| Impostazioni… | Settings: Generale (general), Voce (voice), Sicurezza (safety), Limiti (limits), Chiave API (API key) |
+| Invia / Conferma | The button that approves an action (Send / Confirm). Esc says no |
+| Solo azioni importanti / Chiedi anche nei casi dubbi | Confirm important actions only / also when in doubt |
+| Prepara la voce | Download and load the speech model |
+| Leggi le risposte ad alta voce | Read the replies aloud (off by default) |
+| Esci da OnlySky | Quit |
+
+### Languages
+
+The command tables know Italian and English, and the downloaded speech model is asked for both. But OnlySky also runs Apple's on-device recogniser beside
+it, **in Italian only**, when macOS already has that language installed, and it usually prefers Apple's text. So English speech may be written down badly
+on a Mac that has Italian dictation. The language is fixed in `AppleTranscriber.swift`; making it a setting is
+[a wanted contribution](CONTRIBUTING.md#good-places-to-start).
+
+## What it costs
+
+You pay Anthropic directly. OnlySky itself has no server and charges nothing.
+
+These are **estimates worked out from the price list, not measurements**:
+
+| | Estimate |
+|---|---|
+| Instant commands, clicks by label | $0 |
+| A short command for the fast model (Haiku 5.5, text only) | about $0.001 |
+| One step of a task that looks at the screen (Sonnet 5.6) | about $0.01–0.05; a short task $0.05–0.30 |
+| "Think hard" («pensa bene»), or a task longer than 10 steps (Opus 5.6) | about twice Sonnet |
+| Checking whether a doubtful sentence was for OnlySky | about $0.0001 each, at most 20 a minute |
+| Talking to the live board | about $0.01–0.02 a minute |
+| «In background …» | runs in your own Claude Code and counts against that plan |
+
+The app counts with these prices, in US dollars per million tokens (`Pricing.swift`): Haiku 5.5 0.10 in / 0.50 out (0.50 / 2.50 for prompts above 100,000
+tokens), Sonnet 5.6 2 / 10, Opus 5.6 4 / 20. They may have changed: check Anthropic's price list.
+
+There is a **monthly cap, $100 unless you change it** (Settings › Limiti, from $1), with a warning at 80 %. It can be passed by one request at most. Set it
+low to begin with. A single task has a time limit (300 seconds since you last spoke) but no spending limit of its own. To see what OnlySky counted:
+
+```bash
+swift run onlysky bench journal --days 7
+```
+
+Anthropic's console is the only official figure.
+
+## Privacy: what leaves your Mac, and when
+
+There is no OnlySky server, no account and no telemetry. The app itself talks to two places: Anthropic's API, and Hugging Face for the models you choose
+to download.
+
+| What | When | Goes to |
+|---|---|---|
+| **Audio** | Never | — |
+| Your sentence, your saved preferences, the name of the app and window in front, and the names of up to 150 of its controls | A request that needs the fast model | Anthropic |
+| All of that, plus **a picture of your main display**, the names of the open apps and, if needed, the text of the window in front | A request that needs to look, in Guide mode too | Anthropic |
+| The same request, picture included, **before OnlySky is sure that you were talking to it** | With continuous listening on, when a sentence sounds like an order. At most twice per sentence and 10 times a minute. If it was not for OnlySky, the answer is thrown away | Anthropic |
+| The text of a doubtful sentence, with your last exchanges | With continuous listening on, at most 20 times a minute | Anthropic |
+| Your message, your last exchanges and preferences, the date and the time zone | Chat | Anthropic |
+| **Everything the microphone hears, as text** | Only while the live board is drawing | Anthropic |
+| Your sentence, the action, the name of the control and of the app | When the safety check asks for a risk score | Anthropic |
+| The task you give to «in background …», and what Claude Code reads for it | Only for that task | Your Claude Code |
+| Your search words | «cerca …» | Your browser's search engine |
+| A download request | When you click a download button | Hugging Face |
+
+Never read, captured or touched: the excluded apps (1Password, Bitwarden, KeePassXC, LastPass, Passwords, Keychain Access, OnlySky itself and any you add).
+The contents of password fields are never sent. A password manager's pop-up *inside* a browser is a limit: it cannot be cut out of a picture of the screen.
+
+How long Anthropic keeps API requests is in Anthropic's own terms, and can differ by model.
+
+**Kept on your Mac**, readable by your user only:
+
+| Where | What |
+|---|---|
+| `~/Library/Application Support/OnlySky/journal/` | One plain-text file a day: what you asked, what was answered and done, times and cost. Text typed into a password field or refused by the safety check is left out. No pictures, no audio, no ignored sentences |
+| `~/Library/Application Support/OnlySky/usage/` | The month's spending |
+| `~/Library/Application Support/OnlySky/voice.json` | Your voiceprint, if you taught it one: numbers only |
+| `~/Library/Application Support/OnlySky/tasks/` | The folders of background tasks |
+| `~/Library/Application Support/FluidAudio/Models/` | The downloaded speech models |
+| Keychain, service `local.onlysky` | Your API key |
+
+The journal is not encrypted and the app never deletes it: do not dictate secrets, and delete old files when you like.
+
+## Models it downloads
+
+Nothing is downloaded without a click of yours.
+
+| Model | Size | For | When |
+|---|---|---|---|
+| Parakeet TDT 0.6B v3 (NVIDIA; Core ML version by FluidInference) | about 480 MB | Speech to text | «Prepara la voce» |
+| Silero VAD | about 1 MB | Noticing when somebody speaks | The first time you switch on continuous listening |
+| CAM++ | about 29 MB | Recognising your voice (optional) | Settings › Voce › La tua voce |
+
+Their licences are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Safety
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/approval-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/approval-light.png">
+    <img src="assets/approval-light.png" alt="The approval panel: Mail, press Send, with a Send button, Esc to cancel and a 30-second limit. Only a click counts: the voice never approves." width="620">
+  </picture>
+  <br><sub>The approval panel. The button wakes up after a moment, so that a click meant for something else cannot approve by accident.</sub>
+</p>
+
+OnlySky uses a real pointer and a real keyboard, driven by a language model that can be wrong or be misled by what is on the screen. What stands in between:
+
+1. **Guide mode by default.** Nothing is touched until you choose Act.
+2. **Every action goes through a gate** written in ordinary code, not in a prompt. Some actions are always refused; paying, sending, deleting, granting
+   permissions, and anything in System Settings or a terminal needs your confirmation.
+3. **Only a physical click approves.** Neither your voice, nor the model, nor a synthetic click can press that button. Esc says no. Correcting yourself out
+   loud withdraws the request.
+4. **Your hands win.** Any click or key of yours pauses the task. Esc twice stops everything.
+5. **What is on the screen is data, not orders.** The model is told never to follow instructions found in a page. This lowers the risk of prompt injection;
+   it does not remove it.
+6. **Secure input** (a password field, a protected terminal) blocks both acting and looking.
+
+Known gaps, so that you can judge for yourself:
+
+- With the default profile («Solo azioni importanti») a button with no name, or one that the app hides from Accessibility, can be clicked without asking.
+- A chat inside a web page may send a message with Return without a confirmation. In Messages, Mail and the listed chat apps, sending always asks.
+- For stricter behaviour choose «Chiedi anche nei casi dubbi» in Settings › Sicurezza.
+- Do not leave it in Act mode with continuous listening on in a room full of people, or next to a video.
+
+Found a way around the gate? Please report it privately: [SECURITY.md](SECURITY.md).
+
+## Architecture
+
+Six diagrams, from the whole down to a single action. Orange: a model, or something outside the app. Blue: you. Red: a stop. The text version, with the names of the files, is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+### 1. The whole thing
+
+Sound becomes text on the Mac. Only text, and a picture when the task needs one, goes to Claude. Nothing reaches your apps without passing the safety gate.
+
+```mermaid
+flowchart TB
+  you(["You"])
+  subgraph mac["Your Mac"]
+    speech["Speech to text<br/>Parakeet + Apple"]
+    session["Session: one request at a time"]
+    key[("API key,<br/>in the Keychain")]
+    disk[("Journal and<br/>spending, on disk")]
+    cc["Claude Code<br/>optional, long jobs"]
+    gate{{"Safety gate"}}
+    actor["Pointer and keyboard"]
+    apps["Your apps"]
+  end
+  api["Anthropic API<br/>Haiku, Sonnet, Opus"]
+  you -- "voice" --> speech --> session
+  you -- "typed text" --> session
+  session <-- "text, and a picture<br/>only if needed" --> api
+  key -.-> session
+  session --> disk
+  session -- "in background" --> cc
+  session -- "every action" --> gate
+  gate -- "allowed" --> actor --> apps
+  gate <-- "risky: a real click" --> you
+  apps -- "screen: controls, text, picture" --> session
+  class api,cc out
+  class gate stop
+  class you human
+  classDef out fill:#fde8d7,stroke:#c2571a,color:#3b1a05
+  classDef stop fill:#fbdcdc,stroke:#b42318,color:#450a0a
+  classDef human fill:#dcebfd,stroke:#1d5fbf,color:#0b2447
+```
+
+### 2. Modules
+
+An arrow means "uses". The four packages in the frame never import each other. All the decisions live in `OnlySkyCore`, which knows nothing of macOS or of the network, so they can be tested on their own. The app and the command line also import the packages directly, to put the real parts together.
+
+```mermaid
+flowchart TB
+  app["OnlySkyApp<br/>windows, menu bar"]
+  cli["onlysky<br/>command line"]
+  appcore["OnlySkyAppCore<br/>view models, texts, settings"]
+  kit["OnlySkyKit<br/>the session: puts the pieces together"]
+  subgraph pk[" "]
+    direction LR
+    core["OnlySkyCore<br/>grammar, router,<br/>safety gate, journal"]
+    models["OnlySkyModels<br/>Claude client, prompts,<br/>executor, planner, judge"]
+    platform["OnlySkyPlatform<br/>Accessibility, capture,<br/>pointer, microphone, Keychain"]
+    speech["OnlySkySpeech<br/>transcription, voice detection,<br/>speaker recognition"]
+  end
+  contract["OnlySkyContract<br/>shared types, protocols, action language"]
+  fluid["FluidAudio<br/>the only third-party package"]
+  app --> appcore --> kit
+  cli --> kit
+  kit --> core & models & platform & speech
+  core & models & platform & speech --> contract
+  speech --> fluid
+  class fluid out
+  classDef out fill:#fde8d7,stroke:#c2571a,color:#3b1a05
+  classDef stop fill:#fbdcdc,stroke:#b42318,color:#450a0a
+  classDef human fill:#dcebfd,stroke:#1d5fbf,color:#0b2447
+```
+
+### 3. Was that for me? From sound to a request
+
+With the talk key, everything you say is a request. With continuous listening, OnlySky first has to work out whether you were talking to it.
+
+```mermaid
+flowchart TB
+  typed["Typed text"]
+  key["Talk key held"]
+  mic["Continuous listening"]
+  vad["Silero VAD: cuts the sound<br/>into sentences"]
+  stt1["Transcription, on the Mac"]
+  stt2["Transcription, on the Mac"]
+  own{{"OnlySky's own voice?"}}
+  stop{{"A stop word, from anybody?"}}
+  other{{"Owner-only mode,<br/>and another voice?"}}
+  busy{{"Is a task running?"}}
+  filter{{"Local filter: is it for OnlySky?"}}
+  judge["Judge: Haiku 5.5<br/>gets the sentence, never the sound"]
+  turn(["A turn begins"])
+  drop["Dropped"]
+  halt["Everything stops"]
+  words["Answered in writing,<br/>no action possible"]
+  steer["Same checks, then: added to the task,<br/>answered beside it, or a new<br/>request in its place"]
+  mic --> vad --> stt2 --> own
+  key --> stt1 --> turn
+  typed --> turn
+  own -- no --> stop -- no --> other -- no --> busy -- no --> filter
+  own -- "yes" --> drop
+  stop -- "yes" --> halt
+  other -- "yes" --> drop
+  busy -- "yes" --> steer
+  filter -- "clearly yes" --> turn
+  filter -- "doubtful" --> judge
+  filter -- "clearly not" --> drop
+  judge -- "for OnlySky" --> turn
+  judge -- "just talk" --> words
+  judge -- "not for it" --> drop
+  class judge out
+  class halt stop
+  class typed,key,mic human
+  classDef out fill:#fde8d7,stroke:#c2571a,color:#3b1a05
+  classDef stop fill:#fbdcdc,stroke:#b42318,color:#450a0a
+  classDef human fill:#dcebfd,stroke:#1d5fbf,color:#0b2447
+```
+
+### 4. Which level does the work
+
+The cheapest and fastest level that can do the job is tried first. Questions about the screen always go to the planner. There is no level 2.
+
+```mermaid
+flowchart TB
+  turn["The sentence"] --> s{{"Stop word?"}}
+  s -- "yes" --> l0["Level 0: stop"]
+  s -- no --> c{{"Only chat?"}}
+  c -- "yes" --> talk["Reply in words<br/>Haiku 5.5, no tools"]
+  c -- no --> x{{"Excluded app in front?"}}
+  x -- "yes" --> only["Only «open another app» works.<br/>Nothing is sent"]
+  x -- no --> b{{"Starts with<br/>«in background»?"}}
+  b -- "yes" --> l6["Level 6: Claude Code"]
+  b -- no --> g{{"In the grammar,<br/>or a web search?"}}
+  g -- "yes" --> l1["Level 1: at once, no model"]
+  g -- no --> e{{"Names one control<br/>on the screen?"}}
+  e -- "yes" --> l3["Level 3: that control, no model"]
+  e -- no --> t{{"An order, with at least<br/>5 readable controls?"}}
+  t -- "yes" --> l4["Level 4: executor<br/>Haiku 5.5<br/>text only"]
+  t -- no --> l5["Level 5: planner<br/>Sonnet 5.6<br/>looks at the screen"]
+  l4 -- "cannot finish" --> l5
+  l5 -- "after 10 steps,<br/>or «think hard»" --> opus["Level 5 on Opus 5.6"]
+  class talk,l4,l5,opus,l6 out
+  class l0 stop
+  classDef out fill:#fde8d7,stroke:#c2571a,color:#3b1a05
+  classDef stop fill:#fbdcdc,stroke:#b42318,color:#450a0a
+  classDef human fill:#dcebfd,stroke:#1d5fbf,color:#0b2447
+```
+
+### 5. A task that needs to look, step by step
+
+Actions start while the answer is still being written, and what you say meanwhile joins the running task.
+
+```mermaid
+sequenceDiagram
+  actor U as You
+  participant S as Session<br/>OnlySkyKit
+  participant P as Planner<br/>OnlySkyModels
+  participant C as Claude<br/>Anthropic API
+  participant G as Safety gate<br/>OnlySkyCore
+  participant M as macOS actor<br/>OnlySkyPlatform
+  U->>S: a sentence
+  S->>M: read the controls, take a picture
+  M-->>S: element table + picture
+  S->>P: goal, context, screen
+  loop until the task is done
+    P->>C: request, streamed
+    C-->>P: tool calls, as they are written
+    P->>S: one action
+    S->>G: may it run?
+    alt risky
+      G-->>S: ask the owner
+      S->>U: approval panel
+      U-->>S: a real click
+    else ordinary
+      G-->>S: allowed
+    end
+    S->>M: click, type, scroll, open
+    M-->>S: done, and the screen is still again
+    S-->>P: result, new picture
+    opt you speak meanwhile
+      U->>S: «make it bold too»
+      S-->>P: goes with the next request
+    end
+  end
+  C-->>P: final words
+  P-->>S: reply
+  S-->>U: written on the bar
+  S->>S: one line in the journal
+```
+
+### 6. What every action goes through
+
+The gate is ordinary code, not a prompt: a model cannot talk its way past it. In the default profile the risk score is asked only for actions that carry a warning word; without an API key that step is skipped.
+
+```mermaid
+flowchart TB
+  a["One action, from any level"] --> r["The screen is read again and the target looked up"]
+  r --> ok{{"Still the same target?"}}
+  ok -- no --> back["Not done: the model<br/>is told and may try again"]
+  ok -- "yes" --> d{{"1. Forbidden?<br/>excluded app, password field, dangerous command"}}
+  d -- "yes" --> no["Refused, always"]
+  d -- no --> m{{"2. On the always-ask list?<br/>send, pay, delete, permissions, terminal…"}}
+  m -- no --> w{{"3. Sensitive words on the control?"}}
+  w -- no --> k{{"4. Risk score, if one is needed<br/>Haiku 5.5, from 0 to 1"}}
+  k -- "low, or not needed" --> fine["Allowed"]
+  k -- "high, or no answer" --> risky["Needs your approval"]
+  m -- "yes" --> risky
+  w -- "yes" --> risky
+  fine -- "Guide mode" --> show["Shows where, touches nothing"]
+  risky -- "Guide mode" --> show
+  risky -- "Act mode" --> ask{{"Approval panel: a real click?"}}
+  ask -- "click" --> again{{"Target unchanged?"}}
+  ask -- "Esc, time out,<br/>or a spoken correction" --> not["Not done"]
+  again -- no --> not
+  fine -- "Act mode" --> run["Pointer and keyboard,<br/>after one last check of the target"]
+  again -- "yes" --> run
+  run --> j[("Journal")]
+  class ask human
+  class no,not stop
+  class k out
+  classDef out fill:#fde8d7,stroke:#c2571a,color:#3b1a05
+  classDef stop fill:#fbdcdc,stroke:#b42318,color:#450a0a
+  classDef human fill:#dcebfd,stroke:#1d5fbf,color:#0b2447
+```
+
+## Troubleshooting
+
+| Problem | Try |
+|---|---|
+| The talk key does nothing | Grant Accessibility (menu › Altro › Permessi e voce…). It takes effect within a few seconds |
+| Permissions are on, but nothing works after a rebuild | See [Signing](#signing-what-happens-after-a-rebuild): remove OnlySky from the list with «−» and add it again |
+| macOS asks for your Keychain password | OnlySky is reading your API key and its signature has changed since you last allowed it. Choose Always Allow if you trust this build |
+| «Manca la chiave API» | No key saved: Settings › Chiave API |
+| It hears you but does nothing | You may be in Guide mode, or an excluded app or a password field is in front |
+| It answers sentences that were not for it | Turn continuous listening off and hold the key instead, or teach it your voice and choose «Ascolta solo me» |
+| It stopped halfway | Say «continua» within ten minutes |
+| It does not respond at all | ⌥⌘Esc and force it to quit. It only watches the keyboard, so it cannot block it |
+
+`swift run onlysky doctor` checks the system, permissions, key and tools without changing or asking for anything. Run from Terminal, it reports
+*Terminal's* permissions, not the app's.
+
+## Command line
+
+```bash
+swift run onlysky doctor                 # check the system; asks for nothing, changes nothing
+swift run onlysky run "scroll down"      # run one sentence in Guide mode; add --act to really do it
+swift run onlysky ax dump                # the controls OnlySky sees in the window in front
+swift run onlysky bench journal --days 7 # times and cost from your local journal, no network
+swift run onlysky bench ttft             # time to first token: real, paid requests
+swift run onlysky key set                # save your API key; `key status` says whether there is one
+```
+
+## Build and test
+
+```bash
+swift build
+swift test                                   # the app and its core
+for p in Contract Core Models Platform Speech; do (cd Packages/$p && swift test) || break; done
+./scripts/make-app.sh                        # build/OnlySky.app
+```
+
+The tests need no API key, no permission and no microphone, and they do not touch your Keychain. Those that do are off unless you set an environment
+variable: see [CONTRIBUTING.md](CONTRIBUTING.md). How the code is laid out: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Uninstall
+
+First remove the key (Settings › Chiave API › «Rimuovi chiave»). Then quit OnlySky, delete `build/OnlySky.app` and the folder
+`~/Library/Application Support/OnlySky` (and `FluidAudio` beside it, if no other app uses it), and take OnlySky off the lists in System Settings › Privacy &
+Security.
+
+## Licence
+
+[MIT](LICENSE). The parts made by others, and what each asks for, are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): read it before you give a **built** app to
+somebody else.
+
+OnlySky is an independent project, not made or endorsed by Anthropic or Apple.

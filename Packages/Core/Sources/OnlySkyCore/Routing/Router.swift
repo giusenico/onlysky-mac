@@ -1,0 +1,86 @@
+// OnlySkyCore — the local router: picks the cheapest level that can handle an utterance.
+import Foundation
+import OnlySkyContract
+
+public enum Route: Equatable, Sendable {
+    /// Level 0: a stop phrase (or an utterance with no words): stop everything, act on nothing.
+    case stop
+    /// Level 1: instant command from the grammar.
+    case instant([Action])
+    /// Level 1 too: search the web for this text, as spoken (`InstantGrammar.webSearch`). Core does not know which
+    /// browser to use: the session builds the actions.
+    case webSearch(String)
+    /// Level 3: one element matched by label.
+    case element(ElementMatch)
+    /// Level 4: the Haiku executor over the element table.
+    case executor
+    /// Level 5: the vision planner (screenshot): no snapshot, or too few actionable elements.
+    case planner
+    /// Level 6: a long task to run in the background; carries the task text.
+    case background(String)
+}
+
+extension Route {
+    /// Stable name for the journal (`TurnRecord.route`).
+    public var name: String {
+        switch self {
+        case .stop: return "stop"
+        case .instant, .webSearch: return "instant"
+        case .element: return "element"
+        case .executor: return "executor"
+        case .planner: return "planner"
+        case .background: return "background"
+        }
+    }
+}
+
+public struct Router: Sendable {
+    public let grammar: InstantGrammar
+    public let matcher: ElementMatcher
+    public let minActionableElements: Int
+
+    public init(grammar: InstantGrammar = .init(), matcher: ElementMatcher = .init(), minActionableElements: Int = 5) {
+        self.grammar = grammar
+        self.matcher = matcher
+        self.minActionableElements = minActionableElements
+    }
+
+    /// Order: stop → background request → instant grammar → web search → unique element → executor (enough enabled,
+    /// interactive elements) → planner. An utterance with no words routes to `.stop`: nothing to do, and
+    /// no model is called for it. Pass `whileRunning: true` while a task runs: "annulla"/"cancel" then stop
+    /// it instead of being Undo. `opensByItself`: false when a model is to pick the app (`PreferencePhrases.mayPickApp`): no instant
+    /// command that opens one, and no web search.
+    public func route(_ utterance: String, snapshot: UISnapshot?, whileRunning: Bool = false, opensByItself: Bool = true) -> Route {
+        if TextNormalizer.normalize(utterance).isEmpty || grammar.isStop(utterance, whileRunning: whileRunning) {
+            return .stop
+        }
+        if let task = Self.backgroundTask(utterance) { return .background(task) }
+        if let actions = grammar.match(utterance), opensByItself || !actions.contains(where: { if case .open = $0 { true } else { false } }) {
+            return .instant(actions)
+        }
+        if opensByItself, let query = grammar.webSearch(utterance) { return .webSearch(query) }
+        guard let snapshot else { return .planner }
+        if let match = matcher.match(utterance, in: snapshot) { return .element(match) }
+        let actionable = snapshot.elements.lazy.filter(ElementRoles.isActionable).count
+        return actionable >= minActionableElements ? .executor : .planner
+    }
+
+    // MARK: - Background requests
+
+    private static let backgroundMarkers = "(in background|in sottofondo|con calma|in the background)"
+    private static let prefixPattern = #"^\s*"# + backgroundMarkers + #"(?=$|[\s,:;.\-–—])[\s,:;.\-–—]*"#
+
+    /// "in background riordina i download", "con calma …", "in the background …" → the task text, as
+    /// spoken, without trailing sentence punctuation. Only a leading marker counts: "metti musica in
+    /// sottofondo" or "scorri giù con calma" are ordinary requests. Nil if nothing follows the marker.
+    static func backgroundTask(_ utterance: String) -> String? {
+        let options: String.CompareOptions = [.regularExpression, .caseInsensitive]
+        guard let marker = utterance.range(of: prefixPattern, options: options) else { return nil }
+        var text = String(utterance[marker.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        while let last = text.last, ".!?…".contains(last) {
+            text.removeLast()
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return TextNormalizer.normalize(text).isEmpty ? nil : text
+    }
+}
