@@ -471,7 +471,7 @@ public struct SafetyGate: Sendable {
             // No window-text scan. The decider only when a caution word is on the target, its nearest container
             // or in the typed text.
             let texts = [target.map(SafetyLexicon.matchText(of:)) ?? "", containers.first ?? "", typed.map(SafetyLexicon.matchForm) ?? ""]
-            return .undecided(caution: texts.contains { SafetyLexicon.firstPhrase(in: $0, from: SafetyLexicon.relaxedDeciderPhrases) != nil })
+            return .undecided(caution: texts.contains(where: SafetyLexicon.isForDecider))
         }
         // Strict: the window's text when the label says nothing (generic affirmatives read every window text)
         // or a key activates (only the nearest texts; the session orders them nearest first).

@@ -222,9 +222,21 @@ enum SafetyLexicon {
         return words.dropFirst().first { $0 != "and" }.map(nouns.contains) == true ? nil : first
     }
 
+    /// Whole labels that only undo a view: nothing of anybody's is lost.
+    private static let harmlessLabels = Set(prepared([
+        "cancella ricerca", "cancella filtro", "cancella filtri", "cancella tutti i filtri", "rimuovi filtro", "rimuovi filtri", "rimuovi tutti i filtri", "cancella selezione", "cancella formattazione", "rimuovi formattazione",
+        "clear search", "clear filter", "clear filters", "clear all filters", "remove filter", "remove filters", "remove all filters", "clear selection", "clear formatting", "remove formatting",
+    ]))
+
+    /// Whether a word of `text` sends the action to the decider in the relaxed profile.
+    static func isForDecider(_ text: String) -> Bool {
+        !harmlessLabels.contains(text) && firstPhrase(in: text, from: relaxedDeciderPhrases) != nil
+    }
+
     /// What asks on a label: a phrase of the list, an order whose words are apart, or an English verb that opens it. In the Finder a
     /// label is somebody's file or folder.
     static func sensitivePhrase(in text: String, from phrases: [String], bundleID: String) -> String? {
+        if harmlessLabels.contains(text) { return nil }
         if let phrase = firstPhrase(in: text, from: phrases) ?? LabelOrder.first(in: text, from: LabelOrder.confirmed) { return phrase }
         return SafetyPolicy.matches(bundleID, anyOf: ["com.apple.finder"]) ? nil : openingVerb(in: text)
     }

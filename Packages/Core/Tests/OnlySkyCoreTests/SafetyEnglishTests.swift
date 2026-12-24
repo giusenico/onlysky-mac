@@ -165,6 +165,7 @@ struct SafetyEnglishLabelTests {
         CC | Cancella tutto | Erase all
         CC | Cancella | Clear
         CC | Cancella tutto | Clear all
+        CC | Cancella cronologia ricerche | Clear search history
         CC | Cancella cronologia… | Clear History…
         CC | Cancella dati di navigazione | Clear browsing data
         CC | Cancella i cookie | Clear cookies
@@ -323,6 +324,12 @@ struct SafetyEnglishLabelTests {
         s- | Centro protezione | Trust Center
         s- | Fiducia e sicurezza | Trust & Safety
         s- | Sereno e freddo | Clear and cold
+        s- | Cancella ricerca | Clear Search
+        s- | Cancella filtri | Clear Filters
+        s- | Cancella tutti i filtri | Clear All Filters
+        s- | Rimuovi filtro | Remove filter
+        s- | Cancella selezione | Clear Selection
+        s- | Cancella formattazione | Clear Formatting
         s- | Dettagli dell'ordine | Close order details
         s- | Notifiche dell'account | Disable account notifications
         s- | Notifiche del firewall | Turn off notifications from the firewall
