@@ -21,8 +21,9 @@
 <p align="center"><a href="#installazione">Installazione</a> · <a href="#come-si-usa">Come si usa</a> · <a href="#sicurezza">Sicurezza</a> · <a href="#privacy-cosa-esce-dal-mac-e-quando">Privacy</a> · <a href="#quanto-costa">Costi</a> · <a href="#architettura">Architettura</a><br><sub><a href="README.md">Read this in English</a></sub></p>
 
 <p align="center">
-  <img src="assets/demo-it.gif" alt="OnlySky in azione: la barra in basso ascolta, scrive la richiesta, pensa, porta il puntatore sull'interruttore del Bluetooth, lo clicca e risponde per iscritto." width="640"><br>
-  <sub>Un'illustrazione fatta con la barra vera dell'app. La finestra delle impostazioni è un esempio.</sub>
+  <a href="https://github.com/giusenico/onlysky-mac/releases/download/v0.2.0/OnlySky-film-it.mp4"><img src="assets/film-it.webp" alt="OnlySky in azione: gli si chiede di accendere il Bluetooth e collegare le cuffie; guarda la finestra, porta il puntatore sull’interruttore e su Collega, li clicca e dice che è fatto." width="820"></a><br>
+  <b><a href="https://github.com/giusenico/onlysky-mac/releases/download/v0.2.0/OnlySky-film-it.mp4">Guarda il film</a></b><br>
+  <sub>69 secondi, con l’audio. È un’animazione: l’interfaccia è ridisegnata dall’app e le attese sono accorciate.</sub>
 </p>
 
 Parla al Mac e lui fa quello che chiedi. OnlySky è un'app per la barra dei menu di macOS, scritta in Swift. Ti ascolta, capisce cosa vuoi e poi **ti mostra
