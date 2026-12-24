@@ -19,14 +19,14 @@ private struct Remembering {
 
     var asked: [ConfirmationRequest] { rig.harness.confirmer.asked }
 
-    init(_ texts: [String], _ lines: [String] = [], voices: FakeVoices? = nil, planner: any VisionPlanning = FakePlanner([], outcome: .done(summary: "Fatto.")),
+    init(_ texts: [String], _ lines: [String] = [], voices: FakeVoices? = nil, heldSleeps: HeldSleeps? = nil, planner: any VisionPlanning = FakePlanner([], outcome: .done(summary: "Fatto.")),
          confirm: Bool = true, panel: (any ConfirmationAsking)? = nil) async throws {
         let store = OwnerPreferences(lines) { _ in }
         let mac = AppsOnScreen()
         rig = try await ListeningRig.make(
             texts, judge: judge, mode: .act, reader: mac.reader, actor: mac.actor, confirm: confirm,
             escalation: testEscalation(planner, runner: testRunner(TestLauncher(), tasksRoot: makeTasksRoot())), spokenReplies: false,
-            capturer: FakeCapturer(frame: PlannerSample.frame), voices: voices,
+            capturer: FakeCapturer(frame: PlannerSample.frame), heldSleeps: heldSleeps, voices: voices,
             wiring: {
                 $0.ownerPreferences = store
                 if let panel { $0.confirmer = panel }
@@ -215,7 +215,8 @@ struct MemoryQuestionTests {
     func stoppedMeanwhile(how: String) async throws {
         let (panel, hold) = (HeldPanel(), Latch())
         let voices = FakeVoices([.unsure(leansToOwner: false)], holds: [0: hold])
-        let made = try await Remembering([said], voices: voices, panel: panel)
+        // The wait for the voice lasts until it is told: not over before the stop.
+        let made = try await Remembering([said], voices: voices, heldSleeps: HeldSleeps(atLeast: SessionTiming.live.speakerWaitMs), panel: panel)
         made.rig.listener.hear(0)
         #expect(await eventually { !voices.identified.isEmpty })
         if how == "escape" { made.rig.session.receive(.doubleEscape) } else { made.rig.session.stop() }

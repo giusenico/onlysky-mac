@@ -45,8 +45,7 @@ extension TurnRun {
 
     /// What ends the wait without the panel: a correction waiting for this turn, or `confirmationTimeoutMs` passed on the session's clock
     /// (polled in real time, as the watchdog does); nil when cancelled first.
-    private static func endWithoutPanel(_ timing: SessionTiming, _ session: Session, _ control: TurnControl) async -> ConfirmationAnswer? {
-        let start = timing.now()
+    private static func endWithoutPanel(since start: Date, _ timing: SessionTiming, _ session: Session, _ control: TurnControl) async -> ConfirmationAnswer? {
         let limit = TimeInterval(timing.confirmationTimeoutMs) / 1_000
         while !Task.isCancelled {
             if session.hasCorrection(for: control) { return .corrected }
@@ -99,7 +98,7 @@ extension TurnRun {
         // correction withdraws the panel, even one accepted just before the click.
         session.setConfirmationPending(true, for: control)
         var answer = await awaitUnlessCancelled(fallback: ConfirmationAnswer.answered(false), racing: { [session, control] in
-            await Self.endWithoutPanel(timing, session, control)
+            await Self.endWithoutPanel(since: start, timing, session, control)
         }) {
             .answered(await confirmer.confirm(request))
         }
