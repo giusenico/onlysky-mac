@@ -3,7 +3,9 @@
 // `claude --help` (Claude Code 2.1.353: `--no-chrome` "Turn off Claude in Chrome"; `--restricted`
 // removes WebFetch unless `--tools` names it; `--max-budget-usd <amount>` "Maximum dollar amount to
 // spend on API calls (only works with --print)") and https://code.claude.com/docs/en/cli-reference,
-// .../headless and .../tools-reference (December 2026).
+// .../headless and .../tools-reference (December 2026). `--no-session-persistence` "Don't save sessions to disk" and a
+// prompt "provided either through stdin or as a prompt argument": Claude Code 2.1.355. 2.1.158 has that flag
+// already and not yet `--restricted`, so no version that takes the rest refuses it.
 import Foundation
 import OnlySkyContract
 
@@ -25,8 +27,9 @@ enum ClaudeCodeInvocation {
     /// no `--permission-mode`, no `--bare` (it would ignore the plan login), no extra directories;
     /// `--no-chrome` keeps Claude in Chrome off.
     /// `--max-budget-usd` stops the task when Claude Code's cost estimate reaches `maxBudgetUSD`.
-    /// The task is the last argument, after `--`, so it can never be read as an option or a subcommand.
-    static func arguments(task: String, maxBudgetUSD: Double = defaultMaxBudgetUSD) -> [String] {
+    /// `--no-session-persistence`: no transcript of the task stays under ~/.claude.
+    /// The task is not here, where `ps` shows it to every account on the Mac: see `standardInput(task:)`.
+    static func arguments(maxBudgetUSD: Double = defaultMaxBudgetUSD) -> [String] {
         [
             "-p",
             "--model", model,
@@ -36,16 +39,18 @@ enum ClaudeCodeInvocation {
             "--restricted",
             "--strict-mcp-config",
             "--no-chrome",
+            "--no-session-persistence",
             "--permission-prompts", "none",
             "--tools", tools.joined(separator: ","),
             "--allowedTools", tools.joined(separator: ","),
             "--disallowedTools", "mcp__*",
             "--max-budget-usd", budgetArgument(maxBudgetUSD),
             "--append-system-prompt", systemAppendix,
-            "--",
-            framedTask(task),
         ]
     }
+
+    /// What `claude -p` reads as its prompt when no argument gives one. Only text: it can never be an option or a subcommand.
+    static func standardInput(task: String) -> Data { Data(framedTask(task).utf8) }
 
     /// The budget with two decimals, a dot and no grouping, built from whole cents with integer
     /// arithmetic only, so no locale can change it. A value that is not a finite positive number gives the

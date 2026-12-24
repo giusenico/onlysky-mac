@@ -96,10 +96,10 @@ public enum SessionEvent: Equatable, Sendable {
     /// screen points; the words are model text.
     case drawings(ScreenDrawing)
     /// Who may command, or what is known of the owner's voice, changed (`Session.voiceState`): the app remembers `onlyOwner`
-    /// from here. Also sent, unchanged, when the choice remembered could not be put back (`setOnlyOwner(_:restoring:)`).
+    /// from here.
     case voiceState(OwnerVoiceState)
     /// A line for the bar about whether OnlySky hears and whose voice it listens to: the microphone lost or back, a sentence refused because only the owner may command, the switch
-    /// said by voice, «solo io» that went off by itself. Whole and readable; it never holds what was said.
+    /// said by voice, «solo io» with nothing left to recognise the owner by. Whole and readable; it never holds what was said.
     case voiceNotice(String)
     /// Where the owner wants OnlySky's own writing and how big («spostati in alto a destra», «più grande»), in order: the app's
     /// to do and to remember. No turn: whatever runs goes on.

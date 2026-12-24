@@ -7,13 +7,25 @@ struct AppCandidate: Equatable, Sendable {
     let url: URL?
     let bundleID: String?
     let isRunning: Bool
+
+    private static let installFolders = [
+        "/Applications/", "/System/Applications/", "/System/Library/CoreServices/",
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path + "/",
+    ]
+
+    /// Where apps are installed: not one that runs from the Downloads folder or a disk image under a known name.
+    var isInstalled: Bool {
+        guard let path = url?.standardizedFileURL.path else { return false }
+        return Self.installFolders.contains { path.hasPrefix($0) }
+    }
 }
 
 /// Resolves a spoken app name against candidates by normalized comparison.
 ///
 /// Tiers, best first: exact name (also ignoring spaces: "text edit" → TextEdit); trailing words
 /// ("chrome" → Google Chrome); name prefix ("calc" → Calculator); word prefix inside the name.
-/// Partial tiers need at least 3 characters. Ties: running app, then shorter name, then alphabetical.
+/// Partial tiers need at least 3 characters. Ties: installed app (`AppCandidate.isInstalled`), then running app, then
+/// shorter name, then alphabetical.
 /// Only when none of these matches, a name that speech recognition got slightly wrong (`MisheardName`), and
 /// only if a single app can be meant.
 enum AppResolver {
@@ -38,14 +50,15 @@ enum AppResolver {
 
         struct Score: Comparable {
             let tier: Int
+            let notInstalled: Bool
             let notRunning: Bool
             let length: Int
             let name: String
             let index: Int
 
             static func < (a: Score, b: Score) -> Bool {
-                (a.tier, a.notRunning ? 1 : 0, a.length, a.name, a.index)
-                    < (b.tier, b.notRunning ? 1 : 0, b.length, b.name, b.index)
+                (a.tier, a.notInstalled ? 1 : 0, a.notRunning ? 1 : 0, a.length, a.name, a.index)
+                    < (b.tier, b.notInstalled ? 1 : 0, b.notRunning ? 1 : 0, b.length, b.name, b.index)
             }
         }
 
@@ -71,13 +84,22 @@ enum AppResolver {
                 } else {
                     continue
                 }
-                let score = Score(tier: tier, notRunning: !candidate.isRunning, length: name.count, name: name, index: index)
+                let score = Score(
+                    tier: tier, notInstalled: !candidate.isInstalled, notRunning: !candidate.isRunning, length: name.count, name: name, index: index
+                )
                 if best.map({ score < $0 }) ?? true { best = score }
             }
         }
         if let best { return candidates[best.index] }
         let alike = candidates.filter { $0.names.contains { SoundAlike.isHeard(compactQuery, as: $0) } }
-        return alike.first(where: \.isRunning) ?? alike.first ?? misheard(compactQuery, among: candidates)
+        return preferred(alike) ?? misheard(compactQuery, among: candidates)
+    }
+
+    /// Of apps that match equally well: the installed ones before the others, among them the running one, else the first.
+    private static func preferred(_ candidates: [AppCandidate]) -> AppCandidate? {
+        let installed = candidates.filter(\.isInstalled)
+        let eligible = installed.isEmpty ? candidates : installed
+        return eligible.first(where: \.isRunning) ?? eligible.first
     }
 
     /// The one app whose name is closest to `compactQuery`; nil when two different apps are equally close.
@@ -92,11 +114,11 @@ enum AppResolver {
             closest = distance
             found.append(candidate)
         }
-        // Copies of one app (same bundle ID) are not a doubt: the running one, else the first.
+        // Copies of one app (same bundle ID) are not a doubt.
         guard let first = found.first, found.allSatisfy({ $0 == first || ($0.bundleID != nil && $0.bundleID == first.bundleID) }) else {
             return nil
         }
-        return found.first(where: \.isRunning) ?? first
+        return preferred(found)
     }
 }
 

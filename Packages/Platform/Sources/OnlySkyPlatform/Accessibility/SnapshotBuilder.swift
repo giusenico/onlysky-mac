@@ -107,12 +107,16 @@ struct SnapshotBuilder<Environment: SnapshotEnvironment>: Sendable {
 
         var elements: [CollectedElement<Environment.Node>] = []
         var windowTitle: String?
+        var pageHost: String?
+        var choosesFile = false
         // Without a window there is nothing to ask for: the app may still be launching, and lose the request.
         var lacksTree = false
         if maxElements > 0, let window = environment.focusedWindow(of: app, deadline: deadline) {
             let result = collector.collect(root: window, maxElements: maxElements, deadline: deadline, clock: environment.uptime)
             elements = result.elements
             windowTitle = result.rootTitle
+            pageHost = result.pageHost
+            choosesFile = result.choosesFile
             lacksTree = !result.hasAppContent
         }
 
@@ -121,7 +125,9 @@ struct SnapshotBuilder<Environment: SnapshotEnvironment>: Sendable {
             bundleID: app.bundleID,
             windowTitle: windowTitle,
             elements: elements.map(\.element),
-            takenAt: environment.now()
+            takenAt: environment.now(),
+            pageHost: pageHost,
+            choosesFile: choosesFile
         )
         // Registered even when empty: the actor checks the pid before keys, scrolls and clicks.
         let registered = elements.map { collected in

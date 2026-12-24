@@ -8,12 +8,18 @@ public struct ProcessLaunchRequest: Equatable, Sendable {
     /// The child's complete environment: nothing else is inherited.
     public var environment: [String: String]
     public var workingDirectory: URL
+    /// What the child reads on its standard input, then the end of it; nil: nothing. The place for the owner's words:
+    /// any account on the Mac can read the arguments of a process (`ps`).
+    public var standardInput: Data?
 
-    public init(executable: URL, arguments: [String], environment: [String: String], workingDirectory: URL) {
+    public init(
+        executable: URL, arguments: [String], environment: [String: String], workingDirectory: URL, standardInput: Data? = nil
+    ) {
         self.executable = executable
         self.arguments = arguments
         self.environment = environment
         self.workingDirectory = workingDirectory
+        self.standardInput = standardInput
     }
 }
 
@@ -38,7 +44,7 @@ extension LaunchedProcess {
     }
 }
 
-/// Starts child processes. Tests use a fake: no test ever launches a real process.
+/// Starts child processes. The runner's tests use a fake: none of them launches a real process.
 public protocol ProcessLaunching: Sendable {
     func launch(_ request: ProcessLaunchRequest) throws -> any LaunchedProcess
 }

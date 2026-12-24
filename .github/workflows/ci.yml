@@ -19,7 +19,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -53,7 +53,9 @@ jobs:
       # The same app a release offers, and proof that it starts on a Mac that has never seen it.
       - name: Build, open and package the app
         run: ./scripts/package.sh --launch
-      - uses: actions/upload-artifact@v7
+      # Not from a pull request: an app built from a stranger's code must not look like one of ours.
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: OnlySky
           path: build/OnlySky.dmg*

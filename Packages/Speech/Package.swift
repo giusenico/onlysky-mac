@@ -22,7 +22,10 @@ let package = Package(
         ),
         .testTarget(
             name: "OnlySkySpeechTests",
-            dependencies: ["OnlySkySpeech", .product(name: "OnlySkyContract", package: "Contract")]
+            dependencies: [
+                "OnlySkySpeech", .product(name: "OnlySkyContract", package: "Contract"),
+                .product(name: "FluidAudio", package: "FluidAudio"),
+            ]
         ),
     ],
     swiftLanguageModes: [.v5]

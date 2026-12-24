@@ -85,7 +85,8 @@ struct TurnRecorderTests {
         recorder.append(.type(element: nil, text: "ciao"), outcome: .staleTarget)
         recorder.append(.key(chord([.cmd], "q")), outcome: .failed("timeout"))
         recorder.append(.press(4), outcome: "denied: app esclusa")
-        #expect(recorder.record.actions == ["press #3", "type \"ciao\"", "key cmd+q", "press #4"])
+        // A text that was never typed is not written down either.
+        #expect(recorder.record.actions == ["press #3", "type <redacted>", "key cmd+q", "press #4"])
         #expect(recorder.record.outcomes == ["ok", "staleTarget", "failed: timeout", "denied: app esclusa"])
     }
 

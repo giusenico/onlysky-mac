@@ -8,6 +8,7 @@
 // typed, nothing is typed: the turn goes on with the planner, which sees the screen and is told what is done and what is left.
 import Foundation
 import OnlySkyContract
+import OnlySkyCore
 
 extension TurnRun {
     func runWebSearch(_ query: String) async {
@@ -107,16 +108,5 @@ enum SearchFocus {
         ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField"].contains(element.role)
     }
 
-    /// What Safari, the Chrome family and Firefox call their address field, in Italian and English. Not just «indirizzo»: a
-    /// page's form has that too.
-    static let addressFieldNames = [
-        "barra degli indirizzi", "barra di ricerca e degli indirizzi", "inserisci un indirizzo", "inserisci l'indirizzo",
-        "campo di ricerca smart", "campo di ricerca intelligente",
-        "address and search bar", "address bar", "enter address", "smart search field",
-    ]
-
-    static func isAddressField(_ element: UIElement) -> Bool {
-        let label = element.label.lowercased().replacingOccurrences(of: "’", with: "'")
-        return addressFieldNames.contains { label.contains($0) }
-    }
+    static func isAddressField(_ element: UIElement) -> Bool { SafetyGate.isAddressBar(named: element.label) }
 }

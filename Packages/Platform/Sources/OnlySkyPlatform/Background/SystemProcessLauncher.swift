@@ -1,9 +1,11 @@
 // Starts a child with posix_spawn: the executable directly (no shell), argv entries passed as they
-// are, only the given environment, stdin from /dev/null, its own process group (so terminate() reaches
+// are, only the given environment, stdin from the request's text or /dev/null, its own process group (so terminate() reaches
 // everything it started), default signal dispositions, no inherited file descriptors (CLOEXEC default in
-// the child, FD_CLOEXEC on OnlySky's own pipe ends so no other spawn can inherit them). Every setup call
+// the child, FD_CLOEXEC on OnlySky's own pipe ends so no other spawn can inherit them), and none of
+// OnlySky's privacy permissions (see `disclaim`). Every setup call
 // is checked: a failure ends the launch with a readable error instead of a child with a broken setup.
-// Never exercised by unit tests (they use a fake launcher only); see the live-test list in the report.
+// Unit tests of the runner use a fake launcher; `ChildPermissionTests` and `ChildInputTests` start `/bin/sleep`,
+// `/bin/cat` and `/usr/bin/true` with this one.
 import Darwin
 import Foundation
 import os
@@ -40,13 +42,13 @@ final class SpawnedProcess: LaunchedProcess, @unchecked Sendable {
     static let stderrTailBytes = 4096
 
     let lines: AsyncStream<String>
-    private let pid: pid_t
+    let pid: pid_t
     private let lock = NSLock()
     private var status: Int32?
     private var waiters: [CheckedContinuation<Int32, Never>] = []
     private var terminationRequested = false
     private var groupSignalledAfterExit = false
-    /// Stops the stdout and stderr readers, which then close their read ends.
+    /// Stops the stdout and stderr readers and the stdin writer, which then close their ends.
     private let wake: ReaderWake
 
     init(_ request: ProcessLaunchRequest) throws {
@@ -59,26 +61,47 @@ final class SpawnedProcess: LaunchedProcess, @unchecked Sendable {
             close(output[1])
             throw ProcessLaunchError.pipeFailed(code)
         }
-        let descriptors = output + errors
+        // Without a text to give, the child reads /dev/null.
+        let text = request.standardInput ?? Data()
+        var input: [Int32] = []
+        if !text.isEmpty {
+            input = [-1, -1]
+            guard pipe(&input) == 0 else {
+                let code = errno
+                (output + errors).forEach { close($0) }
+                throw ProcessLaunchError.pipeFailed(code)
+            }
+        }
         var spawned = false
         defer {
-            // The child's ends are always closed here; the parent's read ends only when the launch failed.
+            // The child's ends are always closed here; the parent's ends only when the launch failed.
             close(output[1])
             close(errors[1])
+            if let readEnd = input.first { close(readEnd) }
             if !spawned {
                 close(output[0])
                 close(errors[0])
+                if let writeEnd = input.last { close(writeEnd) }
             }
         }
-        for descriptor in descriptors {
+        for descriptor in output + errors + input {
             try Self.check(fcntl(descriptor, F_SETFD, FD_CLOEXEC) == -1 ? errno : 0, "fcntl(FD_CLOEXEC)")
+        }
+        if let writeEnd = input.last {
+            // A child that exits before reading it all: the write fails, and no SIGPIPE ends OnlySky.
+            try Self.check(fcntl(writeEnd, F_SETNOSIGPIPE, 1) == -1 ? errno : 0, "fcntl(F_SETNOSIGPIPE)")
+            try Self.check(fcntl(writeEnd, F_SETFL, O_NONBLOCK) == -1 ? errno : 0, "fcntl(O_NONBLOCK)")
         }
         wake = try ReaderWake()
 
         var actions: posix_spawn_file_actions_t?
         try Self.check(posix_spawn_file_actions_init(&actions), "posix_spawn_file_actions_init")
         defer { posix_spawn_file_actions_destroy(&actions) }
-        try Self.check(posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0), "posix_spawn_file_actions_addopen")
+        if let readEnd = input.first {
+            try Self.check(posix_spawn_file_actions_adddup2(&actions, readEnd, STDIN_FILENO), "posix_spawn_file_actions_adddup2(stdin)")
+        } else {
+            try Self.check(posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0), "posix_spawn_file_actions_addopen")
+        }
         try Self.check(posix_spawn_file_actions_adddup2(&actions, output[1], STDOUT_FILENO), "posix_spawn_file_actions_adddup2(stdout)")
         try Self.check(posix_spawn_file_actions_adddup2(&actions, errors[1], STDERR_FILENO), "posix_spawn_file_actions_adddup2(stderr)")
         try Self.check(posix_spawn_file_actions_addchdir(&actions, request.workingDirectory.path), "posix_spawn_file_actions_addchdir")
@@ -95,6 +118,7 @@ final class SpawnedProcess: LaunchedProcess, @unchecked Sendable {
         var mask = sigset_t()
         sigemptyset(&mask)
         try Self.check(posix_spawnattr_setsigmask(&attributes, &mask), "posix_spawnattr_setsigmask")
+        try Self.disclaim(&attributes)
 
         let path = request.executable.path
         let argv = [path] + request.arguments
@@ -111,6 +135,7 @@ final class SpawnedProcess: LaunchedProcess, @unchecked Sendable {
         pid = child
         lines = Self.lineStream(reading: output[0], wake: wake)
         Self.drainStandardError(errors[0], wake: wake)
+        if let writeEnd = input.last { Self.feedStandardInput(writeEnd, with: text, wake: wake) }
         startWaiting()
     }
 
@@ -173,6 +198,22 @@ final class SpawnedProcess: LaunchedProcess, @unchecked Sendable {
         }
     }
 
+    typealias Disclaim = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
+
+    /// Makes the child answer for itself in the eyes of the system's privacy permissions. Without it macOS
+    /// holds OnlySky responsible, and any file at the place `claude` is looked for would see the screen and
+    /// use Accessibility with OnlySky's permissions, unasked. The call is not in the public headers: if a
+    /// future system has not got it, the child is not started.
+    static func disclaim(_ attributes: inout posix_spawnattr_t?, with call: Disclaim? = systemDisclaim) throws {
+        guard let call else { throw ProcessLaunchError.setupFailed(step: "responsibility_spawnattrs_setdisclaim", code: ENOSYS) }
+        try check(call(&attributes, 1), "responsibility_spawnattrs_setdisclaim")
+    }
+
+    static var systemDisclaim: Disclaim? {
+        let everyImage = UnsafeMutableRawPointer(bitPattern: -2)
+        return dlsym(everyImage, "responsibility_spawnattrs_setdisclaim").map { unsafeBitCast($0, to: Disclaim.self) }
+    }
+
     /// Throws `setupFailed` for a non-zero result of a setup call (posix_spawn APIs return the error
     /// number; for fcntl the caller passes errno).
     static func check(_ code: Int32, _ step: String) throws {
@@ -204,11 +245,11 @@ final class SpawnedProcess: LaunchedProcess, @unchecked Sendable {
 
     // MARK: - Pipes
 
-    /// Waits until `descriptor` is readable (true) or `wake` was signalled or poll failed (false).
-    /// Only the reader thread that owns `descriptor` ever closes it, so its number cannot be reused
-    /// under a pending read.
-    private static func waitReadable(_ descriptor: Int32, wake: ReaderWake) -> Bool {
-        var fds = [pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0),
+    /// Waits until `descriptor` is ready for `events` (true) or `wake` was signalled or poll failed (false).
+    /// Only the thread that owns `descriptor` ever closes it, so its number cannot be reused under a
+    /// pending read or write.
+    private static func waitReady(_ descriptor: Int32, for events: Int32 = POLLIN, wake: ReaderWake) -> Bool {
+        var fds = [pollfd(fd: descriptor, events: Int16(events), revents: 0),
                    pollfd(fd: wake.readEnd, events: Int16(POLLIN), revents: 0)]
         while true {
             let ready = poll(&fds, 2, -1)
@@ -223,7 +264,7 @@ final class SpawnedProcess: LaunchedProcess, @unchecked Sendable {
         Thread.detachNewThread {
             var pending = Data()
             var chunk = [UInt8](repeating: 0, count: 64 * 1024)
-            while waitReadable(descriptor, wake: wake) {
+            while waitReady(descriptor, wake: wake) {
                 let count = read(descriptor, &chunk, chunk.count)
                 if count < 0 && errno == EINTR { continue }
                 guard count > 0 else { break }
@@ -241,12 +282,28 @@ final class SpawnedProcess: LaunchedProcess, @unchecked Sendable {
         return stream
     }
 
+    /// Writes `text` to the child, then closes the pipe, which is how the child knows that there is no more. On a
+    /// thread of its own: a child that does not read leaves the pipe full until it exits. One that exits or closes
+    /// its input before the end gets no more.
+    private static func feedStandardInput(_ descriptor: Int32, with text: Data, wake: ReaderWake) {
+        Thread.detachNewThread {
+            var rest = text
+            while !rest.isEmpty, waitReady(descriptor, for: POLLOUT, wake: wake) {
+                let count = rest.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
+                if count < 0 && (errno == EINTR || errno == EAGAIN) { continue }
+                guard count > 0 else { break }
+                rest = rest.dropFirst(count)
+            }
+            close(descriptor)
+        }
+    }
+
     /// Reads stderr so the child never blocks on a full pipe; keeps only the tail, logged as private data.
     private static func drainStandardError(_ descriptor: Int32, wake: ReaderWake) {
         Thread.detachNewThread {
             var tail = Data()
             var chunk = [UInt8](repeating: 0, count: 4096)
-            while waitReadable(descriptor, wake: wake) {
+            while waitReady(descriptor, wake: wake) {
                 let count = read(descriptor, &chunk, chunk.count)
                 if count < 0 && errno == EINTR { continue }
                 guard count > 0 else { break }
@@ -270,8 +327,8 @@ final class SpawnedProcess: LaunchedProcess, @unchecked Sendable {
     }
 }
 
-/// A pipe whose only use is to wake the reader threads of one child: once a byte is written, both
-/// readers stop and close their read ends. Both ends stay open while the process object or a reader
+/// A pipe whose only use is to wake the threads that read and write the pipes of one child: once a byte is
+/// written, they stop and close their ends. Both ends stay open while the process object or such a
 /// thread holds this, so the single write can never hit a pipe without a reader (no SIGPIPE).
 final class ReaderWake: @unchecked Sendable {
     let readEnd: Int32

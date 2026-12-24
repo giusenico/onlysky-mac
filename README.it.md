@@ -35,7 +35,7 @@ dove cliccare** oppure **lo fa al posto tuo**: muove il puntatore, clicca, scriv
 - Inviare, pagare, eliminare e le altre azioni rischiose aspettano un **tuo clic vero**. La voce non può mai approvarle.
 
 
-> **Stato: agli inizi (0.2.0).** Sbaglia ancora, e comanda un computer vero: leggi [Sicurezza](#sicurezza) prima di passare ad «Azione».
+> **Stato: agli inizi (0.2.1).** Sbaglia ancora, e comanda un computer vero: leggi [Sicurezza](#sicurezza) prima di passare ad «Azione».
 
 > **Due lingue.** Interfaccia, messaggi, comandi e voce funzionano in italiano e in inglese: vedi [Lingue](#lingue).
 
@@ -106,7 +106,8 @@ Non devi fidarti sulla parola. Il file lo costruisce GitHub dal codice che vedi 
 [riga di comando di GitHub](https://cli.github.com/) puoi controllarla:
 
 ```bash
-gh attestation verify ~/Downloads/OnlySky.dmg -R giusenico/onlysky-mac
+gh attestation verify ~/Downloads/OnlySky.dmg -R giusenico/onlysky-mac \
+  --signer-workflow giusenico/onlysky-mac/.github/workflows/release.yml
 ```
 
 **Aggiornamenti.** L'app non si aggiorna da sola. Per macOS una versione nuova è un'app nuova: togli OnlySky con «−» dagli elenchi Accessibilità e Registrazione schermo
@@ -131,12 +132,8 @@ Al primo avvio una finestra ti guida tra i permessi e il modello vocale:
 
 1. **Concedi i permessi** (vedi sotto). Ognuno viene chiesto solo quando clicchi il suo pulsante.
 2. **Scarica il modello vocale** («Prepara la voce»): circa 480 MB, una volta sola. Nel frattempo puoi scrivere le richieste nel menu.
-3. **Aggiungi la tua chiave API**, lì o più tardi in Impostazioni › Chiave API. Se hai compilato dal codice puoi farlo anche nel Terminale, dove non viene mostrata
-   né resta nella cronologia (macOS può poi chiederti una volta se l'app può leggerla):
-
-   ```bash
-   swift run onlysky key set
-   ```
+3. **Aggiungi la tua chiave API**, lì o più tardi in Impostazioni › Chiave API. L'app la tiene nel Portachiavi, dove
+   macOS non la lascia leggere ad altri programmi senza chiedertelo.
 
 OnlySky sta nella barra dei menu (una piccola nuvola) e non ha un'icona nel Dock.
 
@@ -259,14 +256,20 @@ Per quanto tempo Anthropic conserva le richieste lo dicono le sue condizioni, e 
 
 | Dove | Cosa |
 |---|---|
-| `~/Library/Application Support/OnlySky/journal/` | Il diario, un file di testo in chiaro al giorno: cosa hai chiesto, cosa ha risposto e fatto, tempi e costo. Il testo scritto in un campo password o rifiutato dal controllo di sicurezza non c'è. Niente immagini, audio o frasi ignorate |
+| `~/Library/Application Support/OnlySky/journal/` | Il diario, un file di testo in chiaro al giorno: cosa hai chiesto, cosa ha risposto e fatto, tempi e costo. Il testo destinato a un campo password, rifiutato dal controllo di sicurezza o mai scritto non c'è, e nemmeno ciò che somiglia a una chiave di Anthropic. Niente immagini, audio o frasi ignorate |
 | `~/Library/Application Support/OnlySky/usage/` | La spesa del mese |
 | `~/Library/Application Support/OnlySky/voice.json` | L'impronta della tua voce, se gliel'hai insegnata: solo numeri |
 | `~/Library/Application Support/OnlySky/tasks/` | Le cartelle dei compiti in background |
 | `~/Library/Application Support/FluidAudio/Models/` | I modelli vocali scaricati |
+| `~/Library/Preferences/local.onlysky.app.plist` | Le impostazioni e ciò che gli hai chiesto di ricordare |
+| `~/Library/Caches/local.onlysky.app/` | Ciò che macOS tiene da solo per ogni app; le risposte dell'API non vengono conservate |
 | Portachiavi, servizio `local.onlysky` | La chiave API |
 
-Il diario non è cifrato e l'app non lo cancella mai: non dettare segreti, ed elimina i file vecchi quando vuoi.
+Il diario non è cifrato e l'app non lo cancella mai: non dettare segreti, ed elimina i file vecchi quando vuoi. Una finestra privata del browser è una
+finestra come le altre: ciò che chiedi lì finisce nel diario, e un compito che guarda lo schermo ne invia l'immagine.
+
+I compiti in background non lasciano trascrizioni nella cronologia di Claude Code. Ciò che Claude Code tiene per conto suo in `~/.claude` è spiegato nella sua
+documentazione.
 
 ## I modelli che scarica
 
@@ -300,14 +303,19 @@ sono:
 3. **Approva solo un clic fisico.** Né la voce, né il modello, né un clic simulato possono premere quel pulsante. Esc dice di no. Se ti correggi a voce, la
    richiesta viene ritirata.
 4. **Le tue mani hanno la precedenza.** Un tuo clic o un tasto mette in pausa. Esc due volte ferma tutto.
-5. **Quello che c'è sullo schermo è un dato, non un ordine.** Al modello è detto di non seguire mai le istruzioni scritte in una pagina. Riduce il rischio di
-   «prompt injection», non lo elimina.
+5. **Quello che c'è sullo schermo è un dato, non un ordine.** Al modello è detto di non seguire mai le istruzioni scritte in una pagina, e il controllo chiede
+   prima di ciò da cui una pagina potrebbe guadagnare: un indirizzo che porta dati, un file da caricare, un messaggio a qualcuno che non hai nominato. Riduce il
+   rischio di «prompt injection», non lo elimina.
 6. **L'inserimento sicuro** (un campo password, un terminale protetto) blocca sia le azioni sia lo sguardo.
+7. **Ciò che resta chiede te.** «Ricorda che …» vale subito se la voce è riconosciuta come tua, con un clic quando non ne è sicuro. «Ascolta solo me» non si
+   spegne mai da solo.
 
 Limiti noti, così puoi giudicare da te:
 
 - Con il profilo predefinito («Solo azioni importanti») un pulsante senza nome, o che l'app nasconde all'Accessibilità, può essere cliccato senza chiedere.
-- Una chat dentro una pagina web può inviare un messaggio con Invio senza conferma. In Messaggi, Mail e nelle app di chat in elenco l'invio chiede sempre.
+- L'invio chiede in Messaggi, Mail, nelle app di chat, nelle chat più note dentro il browser e ovunque il pulsante lo dica. Una chat dentro un'altra pagina web può inviare con Invio senza chiedere.
+- OnlySky controlla gli indirizzi che apre e chiede quando uno potrebbe portare fuori qualcosa che non hai detto. Una pagina può ancora convincere il modello ad
+  aprirne uno corto e dall'aria normale.
 - Per un controllo più severo scegli «Chiedi anche nei casi dubbi» in Impostazioni › Sicurezza.
 - Non lasciarlo in Azione con l'ascolto continuo acceso in una stanza piena di gente, o accanto a un video.
 
@@ -559,7 +567,7 @@ swift run onlysky run "scorri giù"       # una frase in Guida; con --act la ese
 swift run onlysky ax dump                # i comandi che OnlySky vede nella finestra davanti
 swift run onlysky bench journal --days 7 # tempi e costo dal diario locale, senza rete
 swift run onlysky bench ttft             # tempo al primo token: richieste vere, a pagamento
-swift run onlysky key set                # salva la chiave API; `key status` dice se c'è
+swift run onlysky key set                # solo per usare OnlySky senza l'app: la chiave salvata qui è meno protetta che dalle Impostazioni
 
 swift build
 swift test                               # l'app e il suo nucleo
@@ -574,7 +582,7 @@ d'ambiente: vedi [CONTRIBUTING.md](CONTRIBUTING.md) (in inglese). Com'è fatto i
 
 Prima togli la chiave (Impostazioni › Chiave API › «Rimuovi chiave»). Poi esci da OnlySky, eliminala da Applicazioni (o `build/OnlySky.app`) e la cartella
 `~/Library/Application Support/OnlySky` (e `FluidAudio` lì accanto, se nessun'altra app la usa), e togli OnlySky dagli elenchi in Impostazioni di Sistema ›
-Privacy e sicurezza.
+Privacy e sicurezza. Le impostazioni si tolgono con `defaults delete local.onlysky.app`; anche `~/Library/Caches/local.onlysky.app` si può buttare.
 
 ## Licenza
 

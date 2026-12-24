@@ -264,10 +264,11 @@ public enum PlannerConfirmationText {
 
     /// The planner's own request: `.say(summary)` with the heading as its reason; with the `control` the
     /// approval is bound to, its label, frame and role (`targetLabel`, `targetFrame`, `targetRole`).
-    static func request(summary: String, appName: String, control: UIElement? = nil) -> ConfirmationRequest {
+    /// `sentText`: what the approval would send, where the summary does not say it.
+    static func request(summary: String, appName: String, control: UIElement? = nil, sentText: String? = nil, gateReason: String? = nil) -> ConfirmationRequest {
         ConfirmationRequest(
             action: .say(summary), targetLabel: control?.label, appName: appName, reason: heading,
-            targetFrame: control?.frame, targetRole: control?.role
+            targetFrame: control?.frame, targetRole: control?.role, sentText: sentText, gateReason: gateReason
         )
     }
 

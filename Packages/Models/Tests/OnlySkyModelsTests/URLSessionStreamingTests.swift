@@ -75,6 +75,18 @@ struct URLSessionStreamingTests {
         #expect(chunks.dropLast().allSatisfy { $0.last == 0x0A })
     }
 
+    @Test("a body past the limit ends as malformed: what waits to be read is bounded too")
+    func bodyTooLong() async throws {
+        StubURLProtocol.serve(.init(status: 200, headers: [:], chunks: Array(repeating: Data((String(repeating: "a", count: 99) + "\n").utf8), count: 50)))
+        let request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
+        let (_, short) = try await URLSessionStreaming(session: StubURLProtocol.session(), maxReplyBytes: 1_000).send(request)
+        let (chunks, error) = await collectResult(short)
+        #expect(chunks.count == 10)
+        #expect(error as? ClaudeError == .malformedStream)
+        let (_, whole) = try await URLSessionStreaming(session: StubURLProtocol.session(), maxReplyBytes: 5_000).send(request)
+        #expect(try await collect(whole).count == 50)
+    }
+
     @Test("an error status and its body pass through")
     func errorStatus() async throws {
         let body = #"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#

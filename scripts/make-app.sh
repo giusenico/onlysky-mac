@@ -18,7 +18,7 @@ APP="$ROOT/build/OnlySky.app"
 ENTITLEMENTS="$ROOT/build/OnlySky.entitlements"
 BUNDLE_ID="local.onlysky.app"
 EXECUTABLE="OnlySky"
-VERSION="${ONLYSKY_VERSION:-0.2.0}"
+VERSION="${ONLYSKY_VERSION:-0.2.1}"
 
 echo "==> Building OnlySkyApp (release)"
 swift build -c release --product OnlySkyApp

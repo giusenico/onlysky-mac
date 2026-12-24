@@ -190,7 +190,7 @@ struct EnglishWalkTests {
     private var approvals: [String] {
         ApprovalScenes.all.flatMap { _, request -> [String] in
             let prompt = ApprovalPrompt(id: 1, request: request, deadline: Date())
-            return [prompt.headingText, prompt.actionText, prompt.appName, prompt.reasonText, prompt.approveTitle]
+            return [prompt.headingText, prompt.actionText, prompt.appName, prompt.reasonText, prompt.approveTitle, prompt.boxHeader]
                 + [prompt.typedCountText, prompt.targetText, prompt.controlText, prompt.askedAgainText, prompt.plannerSummary].compactMap(\.self)
         }
     }

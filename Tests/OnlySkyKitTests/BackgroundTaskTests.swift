@@ -36,7 +36,10 @@ struct BackgroundTaskTests {
         #expect(harness.session.state == .background)
         #expect(harness.journal.records.count == 1)
         #expect(launcher.requests.count == 1)
-        #expect(launcher.requests.first?.arguments.last?.contains("<task>\nriordina i download\n</task>") == true)
+        // On the standard input: any program of the Mac may read another's arguments.
+        let given = String(data: launcher.requests.first?.standardInput ?? Data(), encoding: .utf8)
+        #expect(given?.contains("<task>\nriordina i download\n</task>") == true)
+        #expect(launcher.requests.first?.arguments.joined().contains("riordina") == false)
         #expect(await eventually { harness.speaker.spoken.contains("Avvio in background: riordina i download") })
 
         let process = try #require(launcher.processes.first)

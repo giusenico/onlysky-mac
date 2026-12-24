@@ -84,9 +84,10 @@ public final class ClaudeCodeRunner: Sendable {
         }
         let request = ProcessLaunchRequest(
             executable: executable,
-            arguments: ClaudeCodeInvocation.arguments(task: task, maxBudgetUSD: maxBudgetUSD),
+            arguments: ClaudeCodeInvocation.arguments(maxBudgetUSD: maxBudgetUSD),
             environment: ClaudeCodeInvocation.childEnvironment(from: environment),
-            workingDirectory: directory
+            workingDirectory: directory,
+            standardInput: ClaudeCodeInvocation.standardInput(task: task)
         )
         let process: any LaunchedProcess
         do {

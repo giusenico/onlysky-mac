@@ -108,13 +108,22 @@ public struct UISnapshot: Equatable, Sendable {
     public let windowTitle: String?
     public let elements: [UIElement]
     public let takenAt: Date
+    /// The host of the page the window shows («web.whatsapp.com»), as the browser itself gives it: no text of the page can change it.
+    public let pageHost: String?
+    /// The system's window that picks a file to open is in front (never the one that saves).
+    public let choosesFile: Bool
 
-    public init(appName: String, bundleID: String, windowTitle: String?, elements: [UIElement], takenAt: Date) {
+    public init(
+        appName: String, bundleID: String, windowTitle: String?, elements: [UIElement], takenAt: Date,
+        pageHost: String? = nil, choosesFile: Bool = false
+    ) {
         self.appName = appName
         self.bundleID = bundleID
         self.windowTitle = windowTitle
         self.elements = elements
         self.takenAt = takenAt
+        self.pageHost = pageHost
+        self.choosesFile = choosesFile
     }
 
     /// The element whose `id` equals `id`, or `nil` if the table has none.
@@ -265,6 +274,12 @@ public struct GateContext: Equatable, Sendable {
     public let holdsDraft: Bool
     /// Every name the app goes by, in the owner's language and in its own («Scacchi», «Chess»); `appName` need not be among them.
     public let appNames: [String]
+    /// See `UISnapshot.pageHost`.
+    public let pageHost: String?
+    /// See `UISnapshot.choosesFile`.
+    public let choosesFile: Bool
+    /// This turn's last action selected everything there is.
+    public let selectsAll: Bool
 
     public init(
         utterance: String,
@@ -275,7 +290,10 @@ public struct GateContext: Equatable, Sendable {
         typedRun: String = "",
         hasLaterWords: Bool = false,
         holdsDraft: Bool = false,
-        appNames: [String] = []
+        appNames: [String] = [],
+        pageHost: String? = nil,
+        choosesFile: Bool = false,
+        selectsAll: Bool = false
     ) {
         self.utterance = utterance
         self.appName = appName
@@ -286,6 +304,9 @@ public struct GateContext: Equatable, Sendable {
         self.hasLaterWords = hasLaterWords
         self.holdsDraft = holdsDraft
         self.appNames = appNames
+        self.pageHost = pageHost
+        self.choosesFile = choosesFile
+        self.selectsAll = selectsAll
     }
 }
 
@@ -300,10 +321,14 @@ public struct ConfirmationRequest: Equatable, Sendable {
     /// The target's Accessibility role ("AXButton"…), for the panel to name a control that has no label; nil
     /// when no target is known.
     public let targetRole: String?
+    /// What an approved send would send, when the words of the request do not say it: shown whole, like a typed text.
+    public let sentText: String?
+    /// What the safety checks would ask of the same click, when the words of the request do not say it: one panel says both.
+    public let gateReason: String?
 
     public init(
         action: Action, targetLabel: String?, appName: String, reason: String, targetFrame: CGRect? = nil,
-        targetRole: String? = nil
+        targetRole: String? = nil, sentText: String? = nil, gateReason: String? = nil
     ) {
         self.action = action
         self.targetLabel = targetLabel
@@ -311,6 +336,8 @@ public struct ConfirmationRequest: Equatable, Sendable {
         self.reason = reason
         self.targetFrame = targetFrame
         self.targetRole = targetRole
+        self.sentText = sentText
+        self.gateReason = gateReason
     }
 }
 
@@ -318,7 +345,8 @@ public struct ConfirmationRequest: Equatable, Sendable {
 extension ConfirmationRequest {
     public static func == (lhs: ConfirmationRequest, rhs: ConfirmationRequest) -> Bool {
         guard lhs.action == rhs.action, lhs.targetLabel == rhs.targetLabel, lhs.appName == rhs.appName,
-              lhs.reason == rhs.reason, lhs.targetRole == rhs.targetRole else { return false }
+              lhs.reason == rhs.reason, lhs.targetRole == rhs.targetRole, lhs.sentText == rhs.sentText,
+              lhs.gateReason == rhs.gateReason else { return false }
         switch (lhs.targetFrame, rhs.targetFrame) {
         case (nil, nil):
             return true

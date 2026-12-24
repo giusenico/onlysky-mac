@@ -280,33 +280,33 @@ struct OnlyOwnerTests {
         #expect(none.session.setOnlyOwner(false))
     }
 
-    @Test("It goes off by itself, said once, when the voice, its model or both are gone; the sentence counts as for everybody", arguments: [
+    @Test("It stays on when the voice, its model or both are gone: nobody is heard, the bar says why, and the way out is by hand", arguments: [
         (false, true), (true, false),
     ])
     func gone(voice: Bool, model: Bool) async throws {
-        let made = try await make([command, "Apri Mail."], [.other(1)])
+        let made = try await make([command, "Fermati.", "Apri Mail."], [.other(1)])
         made.voices.state.withLock { ($0.isVoiceLearned, $0.isModelOnDisk, $0.isReady) = (voice, model, model) }
-        #expect(await made.rig.hearTurn(0))
-        #expect(await made.rig.hearTurn(1))
-        #expect(!made.onlyOwner)
+        #expect(await made.hearNotice(0))
+        #expect(made.onlyOwner)
         #expect(made.rig.events.voiceNotices == [Messages.onlyOwnerGone])
-        #expect(made.rig.events.voiceStates.last?.onlyOwner == false)
-        #expect(made.rig.events.voiceStates.count == 2)
+        #expect(made.rig.events.voiceStates.last == OwnerVoiceState(isModelOnDisk: model, isVoiceLearned: voice, onlyOwner: true))
+        #expect(made.rig.harness.journal.records.isEmpty)
+        #expect(made.rig.session.setOnlyOwner(false))
+        #expect(await made.rig.hearTurn(2))
     }
 
-    @Test("And when the recogniser fails three times in a row, not when it cannot tell")
+    @Test("And when the recogniser fails three times in a row, not when it cannot tell: said once")
     func broken() async throws {
         let texts = Array(repeating: command, count: 6)
         let (vague, broken) = (FakeVoices.Voice.fails(SpeakerRecognizerError.tooLittleSpeech), FakeVoices.Voice.fails(FakeError(message: "rotto")))
         let made = try await make(texts, [broken, broken, vague, broken, broken, broken])
-        for index in 0..<5 { #expect(await made.hearNotice(index)) }
-        #expect(made.onlyOwner)
-        #expect(await made.hearNotice(5))
-        #expect(await eventually { !made.onlyOwner })
+        for index in 0..<6 { #expect(await made.hearNotice(index)) }
+        #expect(await eventually { made.rig.events.voiceNotices.contains(Messages.onlyOwnerGone) })
         #expect(made.rig.events.voiceNotices.filter { $0 == Messages.onlyOwnerGone }.count == 1)
+        #expect(made.onlyOwner && made.rig.harness.journal.records.isEmpty)
     }
 
-    @Test("While the model is loading: refused, with the way out, and no sign of people talking; if it does not load, off by itself", arguments: [true, false])
+    @Test("While the model is loading: refused, with the way out, and no sign of people talking; one that does not load is tried again", arguments: [true, false])
     func loading(loads: Bool) async throws {
         let hold = Latch()
         let voices = FakeVoices([.owner], prepareHold: hold) { state in
@@ -319,10 +319,15 @@ struct OnlyOwnerTests {
         #expect(!made.talking)
         #expect(voices.state.current.prepares == 1)
         hold.signal()
-        #expect(await eventually { voices.isReady || !made.onlyOwner })
-        #expect(await made.rig.hearTurn(1))
-        #expect(made.onlyOwner == loads)
-        #expect(made.rig.events.voiceNotices.count == (loads ? 1 : 2))
+        if loads {
+            #expect(await eventually { voices.isReady })
+            #expect(await made.rig.hearTurn(1))
+        } else {
+            #expect(await eventually { made.rig.events.voiceNotices.last == Messages.onlyOwnerGone })
+            #expect(await made.hearNotice(1))
+            #expect(await eventually { voices.state.current.prepares == 2 })
+        }
+        #expect(made.onlyOwner)
     }
 
     @Test("OnlySky's own voice heard back is no stranger's: nothing on the bar")
@@ -359,7 +364,7 @@ struct OnlyOwnerTests {
 
 @Suite("The switch")
 struct SpeakerModeSwitchTests {
-    @Test("Without a voice learned, or its model, it cannot be turned on; put back at launch, it says that it is gone and that it is off")
+    @Test("Without a voice learned, or its model, it cannot be turned on; put back at launch it is on all the same, and says that nobody is heard")
     func cannot() async throws {
         let noVoice = Harness(speakerIdentifier: FakeVoices { $0.isVoiceLearned = false })
         #expect(!noVoice.session.setOnlyOwner(true))
@@ -374,10 +379,10 @@ struct SpeakerModeSwitchTests {
         #expect(!nothing.session.voiceState.onlyOwner)
 
         let launched = Harness(speakerIdentifier: FakeVoices { $0.isVoiceLearned = false })
-        #expect(!launched.session.setOnlyOwner(true, restoring: true))
+        #expect(launched.session.setOnlyOwner(true, restoring: true))
         #expect(await eventually { launched.events.voiceStates.count == 1 })
         #expect(launched.events.voiceNotices == [Messages.onlyOwnerGone])
-        #expect(launched.events.voiceStates == [OwnerVoiceState(isModelOnDisk: true, isVoiceLearned: false, onlyOwner: false)])
+        #expect(launched.events.voiceStates == [OwnerVoiceState(isModelOnDisk: true, isVoiceLearned: false, onlyOwner: true)])
     }
 
     @Test("By hand: the state and its event, no line; the same again says nothing")

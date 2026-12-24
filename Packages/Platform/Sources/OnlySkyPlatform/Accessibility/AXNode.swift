@@ -30,6 +30,21 @@ protocol AXNode {
     /// All the text of a page or of a text area in one read, at most `maxCharacters`; nil when the element cannot give it.
     /// Callers never invoke it on secure fields.
     func readWholeText(maxCharacters: Int) -> String?
+    /// One attribute that `readInfo()` leaves out, as text: only few elements are asked for it.
+    func readAttribute(_ attribute: AXSingleAttribute) -> String?
+}
+
+/// What only few elements are asked for, each with a call of its own.
+enum AXSingleAttribute: String {
+    /// The address of the page a web area shows, given by the browser: nothing written in the page is part of it.
+    case url = "AXURL"
+    /// The name an app's code gives a window or a control. Not the `id` of a page's element, which is `AXDOMIdentifier`.
+    case identifier = "AXIdentifier"
+}
+
+extension AXNode {
+    /// Default for doubles that have none.
+    func readAttribute(_ attribute: AXSingleAttribute) -> String? { nil }
 }
 
 /// Role sets used to decide which elements enter the table.
@@ -60,6 +75,9 @@ enum ElementRoles {
 
     /// The page of a browser, or of an app made with one.
     static let webArea = "AXWebArea"
+
+    /// A window, and what the system lays on one: a sheet is a direct child of its window.
+    static let windows: Set<String> = ["AXWindow", "AXSheet"]
 
     /// Roles whose value is worth showing (never read for secure fields).
     static let valueBearing: Set<String> = [

@@ -31,6 +31,7 @@ extension TurnRun {
         defer {
             session.endActivityGrace(for: control)
             actionApproved = false
+            approvedCode = nil
             approvedTable = nil
             confirmationIndex = nil
             pointCheck = nil
@@ -180,11 +181,12 @@ extension TurnRun {
                 markOnce(.executed)
                 return .proceed
             }
-            if let approval, covers(approval, action, target: target, code: judgement.code) {
+            if let approval, covers(approval, action, target: target, code: judgement.code, reason: reason) {
                 // The owner just approved this very control, or this very send, on the planner's panel: not asked twice. Still
                 // judged (a denial above stays a denial) and still checked by the platform at the click.
                 noteConfirmation(code: judgement.code, reason: reason, waitMs: 0, result: .approved, via: Self.plannerRequestedCode)
                 actionApproved = true
+                approvedCode = judgement.code
                 return await execute(action, target: target, next: next)
             }
             guard case .approved(let refreshed) = await confirm(action, target: target, reason: reason, code: judgement.code) else {
@@ -299,7 +301,10 @@ extension TurnRun {
             outcome = await deps.actor.perform(action, snapshot: table)
         }
         recordTypedRun(action, performed: outcome == .ok, target: target)
-        if outcome == .ok { noteDraft(action, target: target) }
+        if outcome == .ok {
+            noteDraft(action, target: target)
+            noteSelection(action, target: target)
+        }
         session.endActivityGrace(for: control)
         if outcome == .staleTarget, actionApproved {
             // Nothing was performed: what the user approved is gone, relabelled or moved. Not re-planned.
@@ -532,14 +537,9 @@ extension TurnRun {
         return isTerminalApp(bundleID: context.bundleID, appName: context.appName)
     }
 
-    /// The gate's terminal words, matched against the words of the bundle ID and the app name.
-    static let terminalWords: Set<String> = [
-        "terminal", "terminale", "iterm", "iterm2", "ghostty", "warp", "kitty", "alacritty", "wezterm", "hyper", "shell", "console",
-    ]
-
+    /// As the gate knows them.
     static func isTerminalApp(bundleID: String, appName: String) -> Bool {
-        let words = (bundleID + " " + appName).lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
-        return !Set(words).isDisjoint(with: terminalWords)
+        SafetyPolicy.isTerminalApp(bundleID: bundleID, appName: appName)
     }
 
     /// The gate's context from the current table: what contains the click point or the target, and the
@@ -554,8 +554,9 @@ extension TurnRun {
             utterance: utterance, appName: snapshot.appName, bundleID: snapshot.bundleID,
             containerLabels: Self.containerLabels(for: action, target: target, in: snapshot),
             windowTexts: Self.windowTexts(in: snapshot, near: Self.anchor(for: action, target: target, in: snapshot)),
-            typedRun: typedRun(for: action), hasLaterWords: laterWords, holdsDraft: draftBundleID == snapshot.bundleID,
-            appNames: Self.quits(action) ? deps.appNames?(snapshot.bundleID) ?? [] : []
+            typedRun: typedRun(for: action), hasLaterWords: laterWords, holdsDraft: holdsDraft,
+            appNames: Self.quits(action) ? deps.appNames?(snapshot.bundleID) ?? [] : [],
+            pageHost: snapshot.pageHost, choosesFile: snapshot.choosesFile, selectsAll: allSelectedIn == snapshot.bundleID
         )
     }
 

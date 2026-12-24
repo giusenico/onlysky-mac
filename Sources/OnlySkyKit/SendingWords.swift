@@ -19,6 +19,12 @@ enum SendingWords {
         return false
     }
 
+    /// A button with this name sends what is written.
+    static func names(_ label: String) -> Bool {
+        let words = TextNormalizer.normalize(label).split(separator: " ").map(String.init)
+        return words.count <= 4 && words.first.map { first in verbs.contains(first) || alsoNouns.contains(first) && first != "pubblico" } == true
+    }
+
     private static func saysSending(_ words: [String], at index: Int) -> Bool {
         let word = words[index]
         let before = index > 0 ? words[index - 1] : nil
@@ -69,18 +75,20 @@ enum SendingWords {
 
     private static let verbs: Set<String> = {
         var all: Set<String> = [
-            "mando", "spedisco", "spedisci", "rispondo", "rispondi", "send", "sends", "sending", "replying", "forwarding",
+            "mando", "spedisco", "spedisci", "rispondo", "rispondi", "twitto", "send", "sends", "sending", "replying", "forwarding", "publish", "publishes", "publishing",
+            "submit", "submits", "submitting", "posting", "tweeting",
         ]
-        for (imperative, infinitive) in [("invia", "inviar"), ("manda", "mandar"), ("inoltra", "inoltrar"), ("spedisci", "spedir"), ("rispondi", "risponder")] {
+        for (imperative, infinitive) in [("pubblica", "pubblicar"), ("posta", "postar"), ("twitta", "twittar"), ("invia", "inviar"), ("manda", "mandar"), ("inoltra", "inoltrar"), ("spedisci", "spedir"), ("rispondi", "risponder")] {
             all.formUnion([imperative, infinitive + "e"])
             all.formUnion(clitics.flatMap { [imperative + $0, infinitive + $0] })
         }
-        return all
+        // «La posta», «una pagina pubblica».
+        return all.subtracting(["posta", "pubblica"])
     }()
-    private static let participles: Set<String> = Set(["inviat", "mandat", "inoltrat", "spedit"].flatMap { stem in ["o", "a", "i", "e"].map { stem + $0 } })
-        .union(["sent", "forwarded"])
+    private static let participles: Set<String> = Set(["inviat", "mandat", "inoltrat", "spedit", "pubblicat", "postat", "twittat"].flatMap { stem in ["o", "a", "i", "e"].map { stem + $0 } })
+        .union(["sent", "forwarded", "published", "posted", "submitted", "tweeted"])
     private static let passives: Set<String> = ["verra", "verranno", "sara", "saranno", "viene", "vengono", "essere", "be", "is", "being"]
-    private static let alsoNouns: Set<String> = ["invio", "inoltro", "reply", "forward"]
+    private static let alsoNouns: Set<String> = ["invio", "inoltro", "posto", "pubblico", "posta", "pubblica", "reply", "forward", "post", "tweet"]
     private static let openers: Set<String> = ["ora", "adesso", "poi", "e", "to", "ll", "will", "now", "and", "then", "i"]
     private static let objects: Set<String> = [
         "il", "lo", "la", "l", "i", "gli", "le", "un", "uno", "una", "a", "ad", "al", "alla", "ai", "agli", "alle", "questo", "questa", "questi", "queste",

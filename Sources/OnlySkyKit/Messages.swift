@@ -35,7 +35,8 @@ enum Messages {
         case .unauthorized:
             return keyRejected
         case .rateLimited(let retryAfter):
-            if let retryAfter, retryAfter.isFinite, retryAfter > 0 {
+            // A header anybody could send: only a wait that makes sense is said (and fits an Int).
+            if let retryAfter, retryAfter > 0, retryAfter <= 86_400 {
                 return tr("Troppe richieste all'API di Claude (429): riprova tra \(Int(retryAfter.rounded(.up))) s.",
                     "Too many requests to the Claude API (429): try again in \(Int(retryAfter.rounded(.up))) s.")
             }
@@ -439,6 +440,12 @@ enum Messages {
             "I’ll remember it, starting with your next request: “\(scrub(line))”.") : tr("Me lo ricordo: «\(scrub(line))».",
             "I’ll remember it: “\(scrub(line))”.")
     }
+    /// Asked about while a task runs: the question comes when it is over.
+    static var rememberedLater: String {
+        tr("Quando ho finito ti chiedo se devo ricordarmelo sempre.",
+           "When I’m done I’ll ask you whether to always remember that.")
+    }
+    static var memoryUnchanged: String { tr("Va bene, non cambio quello che ricordo.", "All right, I’m not changing what I remember.") }
     static func allRemembered(_ lines: [String]) -> String {
         tr("Mi ricordo: \(lines.map { "«\(scrub($0))»" }.joined(separator: ", ")).",
             "I remember: \(lines.map { "“\(scrub($0))”" }.joined(separator: ", ")).")
@@ -705,10 +712,10 @@ enum Messages {
     }
     static var onlyOwnerOn: String { tr("Da ora ascolto solo te.", "From now on I only listen to you.") }
     static var onlyOwnerOff: String { tr("Da ora ascolto tutti.", "From now on I listen to everyone.") }
-    /// «Solo io» went off by itself: the learned voice or its model is gone, or does not work.
+    /// «Solo io» with the learned voice or its model gone, or not working: it stays on, and nobody is told from anybody else.
     static var onlyOwnerGone: String {
-        tr("Non riesco più a riconoscere la tua voce: da ora ascolto tutti. Si rimedia in Impostazioni › Voce.",
-           "I can’t recognize your voice any more: from now on I listen to everyone. You can fix this in Settings › Voice.")
+        tr("Non riesco a riconoscere la tua voce, quindi non ascolto nessuno: usa il tasto per parlare o rimedia in Impostazioni › Voce.",
+           "I can’t recognize your voice, so I’m not listening to anyone: use the talk key, or fix this in Settings › Voice.")
     }
     static var onlyOwnerForgotten: String {
         tr("Ho dimenticato la tua voce: da ora ascolto tutti.",

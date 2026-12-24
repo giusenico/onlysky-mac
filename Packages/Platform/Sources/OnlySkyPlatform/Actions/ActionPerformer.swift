@@ -129,8 +129,9 @@ protocol ActorEnvironment: Sendable {
 ///   mid-text and says how far it got);
 /// - with a snapshot, every input action requires the snapshot's process to still be frontmost
 ///   (live Accessibility pid; bundle ID for snapshots this process did not take), otherwise
-///   `.staleTarget`: re-checked after the layout lookup for keys, before every scroll notch, and
-///   after hovering for point clicks;
+///   `.staleTarget`: re-checked after the layout lookup for keys, before every scroll notch, after
+///   hovering for point clicks, and while typing (`typeKeystrokes`: once something was typed it is
+///   `.failed`, saying how far it got);
 /// - `#N` is read again (role, label, frame within 40 pt, still present), otherwise `.staleTarget`;
 /// - the real pointer travels to the target in view (`glide(to:)`, up to 320 ms, calm 640) before every click,
 ///   gesture, hover and scroll, and before AXPress and `type #N`; so whatever was found or checked before it
@@ -159,6 +160,9 @@ struct ActionPerformer: Sendable {
     /// Between moving the cursor onto the target and the final check before the click, so overlays
     /// that appear on hover (menus, popovers) are on screen when the check runs.
     static let hoverPauseMs = 50
+    /// While typing, a live read of the app in front that took t is followed by the next after this many t at the soonest: a
+    /// quick one comes before every character, a slow one makes a long text at most a quarter slower.
+    static let frontReadSpacing = 4.0
 
     /// Reasons of a `.staleTarget`, besides those of a point (`PointExpectationRule.refusal`).
     static let evicted = "old table"
@@ -177,6 +181,14 @@ struct ActionPerformer: Sendable {
         .failed(tr("\(SecureInputProbe.refusalMessage) (digitazione interrotta dopo \(sent) di \(total) caratteri)",
             "\(SecureInputProbe.refusalMessage) (typing interrupted after \(sent) of \(total) characters)"))
     }
+
+    /// Another app came to the front while typing: `sent` of `total` characters went out. Not `.staleTarget`, after which
+    /// the caller would type the whole text again.
+    static func otherAppInterrupted(sent: Int, of total: Int) -> ActionOutcome {
+        .failed(tr("l'app in cui scrivevo non risulta più davanti (digitazione interrotta dopo \(sent) di \(total) caratteri)",
+            "the app I was typing in no longer seems to be in front (typing interrupted after \(sent) of \(total) characters)"))
+    }
+
     static var noPostingPermission: ActionOutcome {
         .failed(tr("permesso Accessibilità mancante: impossibile inviare eventi", "Accessibility permission missing: can’t send events"))
     }
@@ -314,7 +326,7 @@ struct ActionPerformer: Sendable {
             if let refusal = secureInputRefusal() { return refusal }
             guard !text.isEmpty else { return .ok }
             guard environment.canPostEvents() else { return Self.noPostingPermission }
-            return await typeKeystrokes(text, failure: tr("digitazione non riuscita", "typing failed"))
+            return await typeKeystrokes(text, snapshot: snapshot, failure: tr("digitazione non riuscita", "typing failed"))
         case .key(let chord):
             return await key(chord, snapshot: snapshot)
         case .scroll(let direction, let amount):
@@ -375,13 +387,17 @@ struct ActionPerformer: Sendable {
     /// `.staleTarget` when the app the snapshot (and so the gate) was about is no longer in front.
     /// Nil when there is no snapshot to compare with, or the same process is still frontmost.
     private func frontmostMismatch(_ snapshot: UISnapshot?) -> ActionOutcome? {
+        mismatchReason(snapshot).map(stale)
+    }
+
+    private func mismatchReason(_ snapshot: UISnapshot?) -> String? {
         guard let snapshot else { return nil }
         // Live read only: a stale NSWorkspace value must never make a mismatch look like a match.
-        guard let front = environment.frontmostReader.forStaleCheck() else { return stale("front app unknown") }
+        guard let front = environment.frontmostReader.forStaleCheck() else { return "front app unknown" }
         if let pid = environment.snapshotPID(for: snapshot) {
-            return front.pid == pid ? nil : stale(Self.otherApp)
+            return front.pid == pid ? nil : Self.otherApp
         }
-        return front.bundleID == snapshot.bundleID ? nil : stale(Self.otherApp)
+        return front.bundleID == snapshot.bundleID ? nil : Self.otherApp
     }
 
     private func secureInputRefusal() -> ActionOutcome? {
@@ -647,17 +663,32 @@ struct ActionPerformer: Sendable {
         case .unknown: return .failed(unverified)
         }
         if let refusal = secureInputRefusal() { return refusal }
-        return await typeKeystrokes(text, failure: tr("digitazione non riuscita in #\(id)", "typing failed in #\(id)"))
+        return await typeKeystrokes(text, snapshot: snapshot, failure: tr("digitazione non riuscita in #\(id)", "typing failed in #\(id)"))
     }
 
     /// One character at a time, checking secure keyboard input before each: if it comes on (focus
-    /// moved to a password field, an app turned it on) typing stops and says how far it got.
-    private func typeKeystrokes(_ text: String, failure: String) async -> ActionOutcome {
+    /// moved to a password field, an app turned it on) typing stops and says how far it got. The same when the
+    /// snapshot's app is no longer in front: the rest of the text is not for the one that is. The live read may wait
+    /// for an app busy with what was just typed, so it is spaced (`frontReadSpacing`); between two of them NSWorkspace,
+    /// which costs nothing, only says when to read again at once.
+    private func typeKeystrokes(_ text: String, snapshot: UISnapshot?, failure: String) async -> ActionOutcome {
         let total = text.count
         var sent = 0
+        var nextRead = environment.uptime()
+        var workspacePID = environment.frontmostReader.workspace()?.pid
         for character in text {
             if environment.secureEventInputEnabled() {
                 return sent == 0 ? Self.secureEventInputRefusal : Self.secureInputInterrupted(sent: sent, of: total)
+            }
+            let now = environment.uptime()
+            let namedPID = environment.frontmostReader.workspace()?.pid
+            if now >= nextRead || namedPID != workspacePID {
+                if let reason = mismatchReason(snapshot) {
+                    return sent == 0 ? stale(reason) : Self.otherAppInterrupted(sent: sent, of: total)
+                }
+                let read = environment.uptime()
+                nextRead = read + (read - now) * Self.frontReadSpacing
+                workspacePID = namedPID
             }
             guard await environment.typeText(String(character)) else { return .failed(failure) }
             sent += 1

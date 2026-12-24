@@ -120,7 +120,10 @@ final class FluidSileroEngine: VoiceActivityEngine {
     static let sharedModel = LocalFirstModel<VadManager>(
         isCached: { SileroVAD.isModelCached },
         loadFromCache: { try await FluidSileroEngine.loadFromDisk() },
-        download: { try await VadManager(config: .default) })
+        download: {
+            ModelSource.pin()
+            return try await VadManager(config: .default)
+        })
 
     private let model: LocalFirstModel<VadManager>
     private let streamState = Mutex(VadStreamState.initial())
@@ -144,6 +147,7 @@ final class FluidSileroEngine: VoiceActivityEngine {
 
     /// FluidAudio's documented download-free path: the compiled bundle straight from the cache folder.
     static func loadFromDisk() async throws -> VadManager {
+        ModelSource.pin()
         let bundle = SileroVAD.modelDirectory.appendingPathComponent(ModelNames.VAD.sileroVadFile, isDirectory: true)
         let configuration = MLModelConfiguration()
         configuration.computeUnits = VadConfig.default.computeUnits

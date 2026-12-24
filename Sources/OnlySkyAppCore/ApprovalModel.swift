@@ -53,10 +53,12 @@ public struct ApprovalPrompt: Equatable, Sendable {
         case boundPlanner
         /// The planner, bound to nothing: OnlySky's description, and that a risky action is asked again.
         case unboundPlanner
+        /// What to remember, or forget, for good, said by a voice that is not surely the owner's: the lines, whole.
+        case memory
     }
 
     public var kind: Kind {
-        guard PlannerConfirmationText.summary(in: request) != nil else { return .action }
+        guard PlannerConfirmationText.summary(in: request) != nil else { return MemoryQuestion.summary(in: request) == nil ? .action : .memory }
         return PlannerConfirmationText.isBound(request) ? .boundPlanner : .unboundPlanner
     }
 
@@ -87,15 +89,32 @@ public struct ApprovalPrompt: Equatable, Sendable {
     public static let typedTextCap = 2000
     public static var typedHeader: String { tr("Testo da scrivere", "Text to type") }
 
-    /// The whole text a `type` would write, made visible (`DisplayText.typedForApproval`); nil otherwise.
+    /// The text that must be read before approving: what a `type` would write, what an approved send would send, the lines to remember.
+    private var boxedText: String? {
+        switch kind {
+        case .action: if case .type(_, let text) = request.action { text } else { nil }
+        case .boundPlanner, .unboundPlanner: request.sentText
+        case .memory: MemoryQuestion.summary(in: request)
+        }
+    }
+
+    /// It whole, made visible (`DisplayText.typedForApproval`); nil when there is none.
     public var typedText: String? {
-        guard case .type(_, let text) = request.action else { return nil }
-        return DisplayText.typedForApproval(text, cap: Self.typedTextCap)
+        boxedText.map { DisplayText.typedForApproval($0, cap: Self.typedTextCap) }
+    }
+
+    /// What the text is; `typedHeader` for a `type`.
+    public var boxHeader: String {
+        switch kind {
+        case .action: Self.typedHeader
+        case .boundPlanner, .unboundPlanner: tr("Testo che verrà inviato", "Text that will be sent")
+        case .memory: tr("Quello che ho sentito", "What I heard")
+        }
     }
 
     /// «412 caratteri» / «1 carattere»: the text's real length; nil for other actions.
     public var typedCountText: String? {
-        guard case .type(_, let text) = request.action else { return nil }
+        guard let text = boxedText else { return nil }
         guard text.count != 1 else { return tr("1 carattere", "1 character") }
         let count = DisplayText.grouped(text.count)
         return tr("\(count) caratteri", "\(count) characters")
@@ -144,9 +163,16 @@ public struct ApprovalPrompt: Equatable, Sendable {
         return label ?? request.targetRole.flatMap(ActionLine.roleName) ?? Self.unnamedControl
     }
 
-    /// Unbound planner request: nothing is approved beyond going on; nil for the other requests.
+    /// Bound planner request: why the gate would have asked about the same control, where its name does not tell.
+    public var gateText: String? {
+        guard kind == .boundPlanner, let reason = request.gateReason else { return nil }
+        let shown = DisplayText.clean(reason, maxLength: 200)
+        return tr("Attenzione: \(shown)", "Note: \(shown)")
+    }
+
+    /// Unbound planner request: nothing is approved beyond going on; nil for the other requests, and where the text to send is shown: it covers that.
     public var askedAgainText: String? {
-        kind == .unboundPlanner ? Self.askedAgain : nil
+        kind == .unboundPlanner && request.sentText == nil ? Self.askedAgain : nil
     }
 
     /// The planner's summary when it asks for a confirmation itself (Kit's `PlannerConfirmationText`), made
@@ -159,9 +185,13 @@ public struct ApprovalPrompt: Equatable, Sendable {
         return shown.isEmpty ? Self.plannerEmptySummary : shown
     }
 
-    /// The panel's title: Kit's heading for the planner's request, `actionHeading` otherwise.
+    /// The panel's title: Kit's own for the planner's request and for what to remember, `actionHeading` otherwise.
     public var headingText: String {
-        kind == .action ? Self.actionHeading : PlannerConfirmationText.heading
+        switch kind {
+        case .action: Self.actionHeading
+        case .boundPlanner, .unboundPlanner: PlannerConfirmationText.heading
+        case .memory: request.reason
+        }
     }
 
     public static var sendTitle: String { tr("Invia", "Send") }
@@ -178,6 +208,7 @@ public struct ApprovalPrompt: Equatable, Sendable {
             said = saysSending ? request.reason : quoted.map(String.init) ?? request.targetLabel ?? ""
         case .boundPlanner: said = request.targetLabel ?? ""
         case .unboundPlanner: said = plannerSummary ?? ""
+        case .memory: said = ""
         }
         let first = TextNormalizer.normalize(said).split(separator: " ").first { !Self.wordsBeforeTheVerb.contains(String($0)) }
         return first.map { Self.sendWords.contains(String($0)) } == true ? Self.sendTitle : Self.confirmTitle
@@ -206,6 +237,7 @@ public struct ApprovalPrompt: Equatable, Sendable {
         guard let plannerSummary else { return nil }
         return [
             controlName.map { "\(Self.controlCaption): \($0)" },
+            gateText,
             "\(Self.descriptionCaption): \(plannerSummary)",
             askedAgainText,
         ].compactMap { $0.map(Self.sentence) }.joined(separator: " ")

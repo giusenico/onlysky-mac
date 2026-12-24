@@ -167,6 +167,7 @@ final class FluidCampPlusEngine: SpeakerEmbeddingEngine {
             isCached: { SpeakerRecognizer.isModelCached },
             load: { try await Self.loadFromDisk(SpeakerRecognizer.modelDirectory) },
             download: { progress in
+                ModelSource.pin()
                 // `force` clears what an interrupted download left: without it FluidAudio takes that for whole.
                 _ = try await CampPlusModels.download(force: true) { step in
                     progress(min(1, step.fractionCompleted * 2))  // its second half is for a compilation not done here
@@ -195,6 +196,7 @@ final class FluidCampPlusEngine: SpeakerEmbeddingEngine {
     /// it anew for every sentence of another length: 74 ms a sentence instead of 6, for the same print (cosine
     /// 1.000 on 148 clips, M4 Pro). It also leaves the GPU to the others.
     private static func loadFromDisk(_ folder: URL) async throws -> any VoiceEmbedding {
+        ModelSource.pin()
         let configuration = MLModelConfiguration()
         configuration.computeUnits = .cpuOnly
         func load(_ bundle: String) async throws -> MLModel {

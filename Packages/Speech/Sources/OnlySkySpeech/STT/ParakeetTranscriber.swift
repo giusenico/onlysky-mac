@@ -225,17 +225,34 @@ final class FluidParakeetEngine: SpeechRecognitionEngine {
     typealias Load = @Sendable () async throws -> any ParakeetDecoding
 
     /// Downloads (first run) and loads Parakeet v3. Runs only from `prepare()`.
-    static let defaultLoad: Load = {
-        let models = try await AsrModels.downloadAndLoad(version: .v3)
-        let manager = AsrManager(config: .default)
-        try await manager.loadModels(models)
-        return manager
+    static let defaultLoad: Load = load(folder: ParakeetTranscriber.modelDirectory)
+
+    /// The model in `folder` if it is there and loads, with no request at all; else FluidAudio's own way, which downloads what is missing or
+    /// wrong. That way alone would check the copies of before `ModelSource` against the network, and not start without one.
+    static func load(folder: URL) -> Load {
+        {
+            if AsrModels.modelsExist(at: folder, version: .v3) {
+                do {
+                    return try await loadFromDisk(folder)
+                } catch {
+                    speechLog.error("Parakeet on disk does not load (\(String(reflecting: type(of: error)), privacy: .public)): downloading what is wrong")
+                }
+            }
+            ModelSource.pin()
+            let models = try await AsrModels.downloadAndLoad(to: folder, version: .v3)
+            let manager = AsrManager(config: .default)
+            try await manager.loadModels(models)
+            return manager
+        }
     }
 
     /// The same model from disk alone: whatever is missing or broken there is an error, never a download.
-    static let loadFromDisk: Load = {
+    static let loadFromDisk: Load = { try await loadFromDisk(ParakeetTranscriber.modelDirectory) }
+
+    private static func loadFromDisk(_ folder: URL) async throws -> any ParakeetDecoding {
+        ModelSource.pin()
         let manager = AsrManager(config: .default)
-        try await manager.loadModels(try AsrModels.loadLocal(from: ParakeetTranscriber.modelDirectory, version: .v3))
+        try await manager.loadModels(try AsrModels.loadLocal(from: folder, version: .v3))
         return manager
     }
 

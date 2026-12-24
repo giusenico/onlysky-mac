@@ -354,6 +354,12 @@ public final class ReasonedJSONLJournal: ReasonedJournalWriting, @unchecked Send
         return failures
     }
 
+    /// An API key read aloud or typed in the wrong place is in no line, wherever in it the words are. None of its characters is escaped in JSON.
+    private static func withoutKeys(_ line: Data) -> Data {
+        guard let text = String(data: line, encoding: .utf8), text.contains("sk-ant-") else { return line }
+        return Data(text.replacingOccurrences(of: #"sk-ant-[A-Za-z0-9_\-]+"#, with: "[redacted]", options: .regularExpression).utf8)
+    }
+
     /// Without reasons: every entry "".
     public func append(_ record: TurnRecord) {
         append(record, details: JournalDetails())
@@ -409,10 +415,11 @@ public final class ReasonedJSONLJournal: ReasonedJournalWriting, @unchecked Send
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        guard var data = try? encoder.encode(line) else {
+        guard let encoded = try? encoder.encode(line) else {
             countFailure()
             return
         }
+        var data = Self.withoutKeys(encoded)
         data.append(0x0A)
 
         lock.lock()

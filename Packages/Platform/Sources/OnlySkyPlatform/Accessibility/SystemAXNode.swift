@@ -147,6 +147,12 @@ final class SystemAXNode: AXNode, ActionTarget, @unchecked Sendable {
         }
     }
 
+    func readAttribute(_ attribute: AXSingleAttribute) -> String? {
+        applyTimeout(Self.readTimeout)
+        guard let value = copyAttribute(attribute.rawValue) else { return nil }
+        return Self.string(value) ?? (value as? URL)?.absoluteString
+    }
+
     // MARK: ActionTarget
 
     func observe() -> ObservedElement? {

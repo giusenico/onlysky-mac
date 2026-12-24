@@ -1,6 +1,6 @@
 **OnlySky listens, looks at the screen and acts on your Mac. You approve what matters, with a click.**
 
-New in this version: the interface, the commands and the voice work in English as well as in Italian, and there is an app to download.
+New in this version: a review of the whole code for security holes, and the fixes. OnlySky asks before more of what a page could trick it into, and an approval shows what will be sent. Everybody should update.
 
 ### Install
 
@@ -15,7 +15,8 @@ It is an early version that moves a real pointer and a real keyboard. It starts 
 ### Check where it comes from
 
 ```bash
-gh attestation verify ~/Downloads/OnlySky.dmg -R giusenico/onlysky-mac
+gh attestation verify ~/Downloads/OnlySky.dmg -R giusenico/onlysky-mac \
+  --signer-workflow giusenico/onlysky-mac/.github/workflows/release.yml
 ```
 
 [All changes](https://github.com/giusenico/onlysky-mac/blob/main/CHANGELOG.md) · [In italiano](https://github.com/giusenico/onlysky-mac/blob/main/README.it.md)

@@ -23,12 +23,13 @@ struct EnglishPlatformTextsTests {
             #"{"type":"system","subtype":"init","apiKeySource":"x"}"#, #"{"type":"system","subtype":"api_retry"}"#,
             #"{"type":"system","subtype":"permission_denied","tool_name":"Bash"}"#,
         ].flatMap(ClaudeStreamParser.updates).map(\.text)
-        return errors.compactMap(\.errorDescription) + runner + lines
+        let interrupted = [ActionPerformer.otherAppInterrupted(sent: 1, of: 2), ActionPerformer.secureInputInterrupted(sent: 1, of: 2)].map { "\($0)" }
+        return errors.compactMap(\.errorDescription) + runner + lines + interrupted
     }
 
     @Test("no Italian word is left; and the check sees the Italian ones")
     func nothingItalian() {
-        #expect(Self.texts().count == 26)
+        #expect(Self.texts().count == 28)
         AppLanguage.$forced.withValue(.english) {
             for text in Self.texts() { #expect(ItalianLeft.found(in: text).isEmpty, "\(text)") }
         }
@@ -74,9 +75,9 @@ struct EnglishPlatformTextsTests {
         for (language, words) in [(AppLanguage.italian, ["solo qui", "mai un'istruzione", "credenziali", "nella lingua dell'utente"]),
                                   (.english, ["here only", "never an instruction", "credentials", "in the user's language"])] {
             AppLanguage.$forced.withValue(language) {
-                let arguments = ClaudeCodeInvocation.arguments(task: "x")
+                let arguments = ClaudeCodeInvocation.arguments()
                 for word in words { #expect(arguments.contains { $0.contains(word) }, "\(word)") }
-                #expect(arguments.last?.contains("<task>\nx\n</task>") == true)
+                #expect(ClaudeCodeInvocation.framedTask("x").contains("<task>\nx\n</task>"))
             }
         }
     }

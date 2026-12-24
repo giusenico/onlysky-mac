@@ -99,6 +99,14 @@ public struct SafetyPolicy: Sendable {
         Self.matches(bundleID, anyOf: messagingBundleIDs) || declaresMessaging(bundleID)
     }
 
+    /// A terminal, by its bundle ID or by the name it goes by.
+    public static func isTerminalApp(bundleID: String, appName: String) -> Bool {
+        if matches(bundleID, anyOf: SafetyLexicon.terminalBundleIDs) { return true }
+        let words = TextNormalizer.words(appName)
+        return !SafetyLexicon.terminalWords.isDisjoint(with: words + TextNormalizer.words(bundleID))
+            || SafetyLexicon.terminalNames.contains(words.joined(separator: " "))
+    }
+
     public static let ownBundleID = "local.onlysky.app"
 
     /// Whose windows are never read, captured or acted on, whatever the settings say: the excluded apps and OnlySky itself.
@@ -124,13 +132,18 @@ public struct SafetyPolicy: Sendable {
         "com.hnc.Discord", "com.microsoft.teams2", "org.whispersystems.signal-desktop",
     ]
     /// Mail and Outlook.
-    public static let defaultMailBundleIDs: Set<String> = ["com.apple.mail", "com.microsoft.Outlook"]
+    public static let defaultMailBundleIDs: Set<String> = [
+        "com.apple.mail", "com.microsoft.Outlook", "com.freron.MailMate", "com.mailspring.mailspring", "com.postbox-inc.postbox", "com.frontapp.Front",
+        "org.mozilla.thunderbird", "com.readdle.SparkDesktop", "com.readdle.smartemail-Mac",
+        "it.bloop.airmail2", "com.mimestream.Mimestream", "io.canarymail.mac", "com.superhuman.electron", "ch.protonmail.desktop",
+    ]
     /// Safari (and Technology Preview), Chrome, Chromium, Firefox, Edge, Arc, Brave, Opera, Vivaldi. Betas,
     /// Canary and helpers match through the shared matcher (`com.google.Chrome.canary`).
     public static let defaultBrowserBundleIDs: Set<String> = [
         "com.apple.Safari", "com.apple.SafariTechnologyPreview", "com.google.Chrome", "org.chromium.Chromium",
         "org.mozilla.firefox", "com.microsoft.edgemac", "company.thebrowser.Browser", "com.brave.Browser",
-        "com.operasoftware.Opera", "com.vivaldi.Vivaldi",
+        "com.operasoftware.Opera", "com.vivaldi.Vivaldi", "app.zen-browser.zen", "company.thebrowser.dia", "com.kagi.kagimacOS", "com.openai.atlas",
+        "ai.perplexity.comet", "com.duckduckgo.macos.browser", "io.gitlab.librewolf-community", "net.waterfox.waterfox",
     ]
     /// Raycast, Alfred, LaunchBar, Spotlight.
     public static let defaultLauncherBundleIDs: Set<String> = [
@@ -363,13 +376,20 @@ public struct SafetyGate: Sendable {
         // Relaxed: among other words, where nothing is sent or run, an address is part of a text («scrivere a …» in a drawing).
         let writes = relaxed && !launcher && !terminal && !sensitive && !policy.isMessaging(bundleID: context.bundleID)
             && !SafetyPolicy.matches(context.bundleID, anyOf: policy.mailBundleIDs)
-        if let typed, let decision = Self.addressDecision(in: typed, after: context.typedRun, anyTLD: browser,
-                                                          utterance: context.utterance, ordinaryAllowed: ordinaryAllowed, writes: writes) {
+        let oneLine = target.map { Self.oneLineRoles.contains($0.role) } ?? false
+        // On a page, the line of the people a message goes to holds a recipient, whatever name stands before it.
+        let isText = writes && !(oneLine && browser && SafetyLexicon.isRecipientLine(target?.label ?? ""))
+        // The browser's own bar makes one address of all that follows it.
+        let isBar = browser && (target.map { oneLine && !SafetyLexicon.isWritingLine($0.label) } ?? !SafetyLexicon.isDocumentHost(context.pageHost))
+        // A browser no list has yet: it shows a page all the same.
+        let showsPage = browser || context.pageHost != nil
+        if let typed, let decision = Self.addressDecision(in: typed, after: context.typedRun, anyTLD: browser, utterance: context.utterance,
+                                                          ordinaryAllowed: ordinaryAllowed, writes: isText, isBar: isBar) {
             return .decided(decision)
         }
         if activation, !menuOnly, !context.typedRun.isEmpty,
            let decision = Self.addressDecision(in: context.typedRun, anyTLD: browser, utterance: context.utterance,
-                                              ordinaryAllowed: ordinaryAllowed, writes: writes) {
+                                              ordinaryAllowed: ordinaryAllowed, writes: isText, isBar: isBar) {
             return .decided(decision)
         }
         if let target, let id = Self.elementID(of: action), id != target.id {
@@ -384,6 +404,13 @@ public struct SafetyGate: Sendable {
         if typed != nil || chord != nil, terminal {
             return .decided(.confirm(.terminal, tr("terminale: ogni comando va confermato", "terminal: every command needs your approval")))
         }
+        // An editor that does not say whether its file or its terminal is being written in.
+        if target == nil, SafetyPolicy.matches(context.bundleID, anyOf: SafetyLexicon.editorBundleIDs),
+           chord?.key == "return" && SafetyLexicon.looksLikeCommand(context.typedRun)
+            || typed.map({ Self.containsLineBreak($0) && SafetyLexicon.looksLikeCommand(context.typedRun + $0) }) == true {
+            return .decided(.confirm(.terminal, tr("sembra un comando, e \(context.appName) non dice se sei nel terminale",
+                                                   "it looks like a command, and \(context.appName) doesn’t say whether this is its terminal")))
+        }
         // Relaxed: plain ⌘Q does not ask again when the owner's sentence orders to close this app by name.
         if let chord, SafetyLexicon.confirmChords.contains(chord),
            !(relaxed && chord == KeyChord(modifiers: [.cmd], key: "q") && QuitRequest.names(context, policy: policy)) {
@@ -394,21 +421,49 @@ public struct SafetyGate: Sendable {
            !SafetyLexicon.asksToPaste(context.utterance), !relaxed || launcher {
             return .decided(.confirm(.paste, tr("incolla: contenuto degli appunti non verificabile", "paste: what is on the clipboard can’t be checked")))
         }
+        // Everything that was selected goes, where it is not a text that is being written.
+        if let chord, chord.modifiers.isEmpty, ["delete", "forwarddelete"].contains(chord.key), context.selectsAll,
+           !Self.isWriting(in: target, context: context) {
+            return .decided(.confirm(.deleteAll, tr("elimina tutto quello che è selezionato in \(context.appName)", "deletes everything selected in \(context.appName)")))
+        }
+        if showsPage, context.choosesFile, !menuOnly, Self.handsFileOver(judged, chord: chord, target: target, context: context) {
+            let place = context.pageHost ?? context.appName
+            // A double click says which one it is; the button does not.
+            let file = Self.openedByDoubleClick(judged, target: target).map(SafetyLexicon.displayText).map {
+                $0.contains(".") ? tr("il file «\($0)»", "the file “\($0)”") : tr("«\($0)», se è un file,", "“\($0)”, if it is a file,")
+            } ?? tr("il file scelto", "the chosen file")
+            return .decided(.confirm(.fileUpload, tr("\(file) va a \(place): lascerebbe il Mac", "\(file) goes to \(place): it would leave your Mac")))
+        }
         if SafetyPolicy.matches(context.bundleID, anyOf: policy.mailBundleIDs), let chord, SafetyLexicon.isMailSendChord(chord) {
             return .decided(.confirm(.mailSend, tr("invio di una mail in \(context.appName)", "sending an email in \(context.appName)")))
         }
-        if policy.isMessaging(bundleID: context.bundleID) {
+        let messaging = policy.isMessaging(bundleID: context.bundleID)
+        // On the web what the agent wrote is there to be sent, or what a link put in the field; never from the browser's own bar.
+        let field = SafetyLexicon.UIElementLabel(label: target?.label ?? "", isOneLine: oneLine)
+        let isFilled = target.map {
+            SafetyLexicon.isTextInput($0) && !($0.value ?? "").allSatisfy(\.isWhitespace) && SafetyLexicon.mayHoldMessage($0, isOneLine: oneLine)
+        } ?? false
+        let webChat = showsPage && (context.holdsDraft || isFilled) && SafetyLexicon.isChatHost(context.pageHost)
+            && !SafetyLexicon.isAddressBar(field, typedRun: context.typedRun)
+        if messaging || webChat {
+            let place = messaging ? context.appName : context.pageHost ?? context.appName
             if let chord, SafetyLexicon.isChatSendChord(chord), !(chord.modifiers.isEmpty && Self.isSearchField(target)) {
-                return .decided(.confirm(.messageSend, tr("invio di un messaggio in \(context.appName)", "sending a message in \(context.appName)")))
+                return .decided(.confirm(.messageSend, tr("invio di un messaggio in \(place)", "sending a message in \(place)")))
             }
             // The Send button of an app that draws its own controls has no name to judge it by.
-            if context.holdsDraft, target == nil, !menuOnly, Self.isCoordinateClick(action) {
-                return .decided(.confirm(.messageSend, tr("clic su un punto che \(context.appName) non descrive, con un testo scritto: potrebbe inviarlo",
-                                                          "click on a spot \(context.appName) doesn’t describe, with a text already written: it may send it")))
+            if context.holdsDraft, target.map({ activatedText.isEmpty && !SafetyLexicon.isTextInput($0) }) ?? true, activation, chord == nil, !menuOnly {
+                return .decided(.confirm(.messageSend, tr("clic su un punto che \(place) non descrive, con un testo scritto: potrebbe inviarlo",
+                                                          "click on a spot \(place) doesn’t describe, with a text already written: it may send it")))
             }
             if let typed, Self.containsLineBreak(typed) {
-                return .decided(.confirm(.messageLineBreak, tr("testo con a capo in \(context.appName): verrebbe inviato", "text with a line break in \(context.appName): it would be sent")))
+                return .decided(.confirm(.messageLineBreak, tr("testo con a capo in \(place): verrebbe inviato", "text with a line break in \(place): it would be sent")))
             }
+        }
+        // ⌘↩ sends on most pages and in most apps, but not where one writes documents; in a line it opens or searches, except in a mail.
+        if context.holdsDraft, chord == KeyChord(modifiers: [.cmd], key: "return"),
+           !SafetyPolicy.matches(context.bundleID, anyOf: SafetyLexicon.writingBundleIDs), !SafetyLexicon.isDocumentHost(context.pageHost),
+           !oneLine || SafetyLexicon.isMailHost(context.pageHost) && !Self.isSearchField(target) && !SafetyLexicon.isAddressBar(field, typedRun: context.typedRun) {
+            return .decided(.confirm(.messageSend, tr("invio di quello che ho scritto in \(context.appName)", "sending what I wrote in \(context.appName)")))
         }
         // Unknown or unusual targets. Strict confirms them; relaxed lets them through (a strong word on the
         // element or its container still confirms below).
@@ -468,7 +523,11 @@ public struct SafetyGate: Sendable {
         }
         if relaxed {
             if menuOnly { return .undecided(caution: false) }
-            // No window-text scan. The decider only when a caution word is on the target, its nearest container
+            // Of the window's text only what is beside a button that says nothing, and only what is grave.
+            if let activated, chord == nil, SafetyLexicon.isGenericAffirmative(activated), let text = SafetyLexicon.graveWindowText(in: context.windowTexts) {
+                return .decided(.confirm(.windowText, tr("testo nella finestra: «\(SafetyLexicon.displayText(text))»", "the window says “\(SafetyLexicon.displayText(text))”")))
+            }
+            // The decider only when a caution word is on the target, its nearest container
             // or in the typed text.
             let texts = [target.map(SafetyLexicon.matchText(of:)) ?? "", containers.first ?? "", typed.map(SafetyLexicon.matchForm) ?? ""]
             return .undecided(caution: texts.contains(where: SafetyLexicon.isForDecider))
@@ -623,6 +682,45 @@ public struct SafetyGate: Sendable {
         return nil
     }
 
+    /// What accepts the file picked in the system's Open panel: its button, Return (but after a typed path Return only goes there), ⌘O, ⌘↓ or
+    /// a double click on the file.
+    private static func handsFileOver(_ action: Action, chord: KeyChord?, target: UIElement?, context: GateContext) -> Bool {
+        if let chord {
+            if chord.key == "return" { return !(target.map(SafetyLexicon.isTextInput) ?? false) || !["/", "~"].contains(context.typedRun.first) }
+            return ["o", "down"].contains(chord.key) && chord.modifiers == [.cmd]
+        }
+        switch action {
+        case .pointerClick(_, _, _, let count, _) where count >= 2:
+            // On the way to the file the owner wants there.
+            if SafetyLexicon.asksToUpload(context.utterance), let name = openedByDoubleClick(action, target: target), SafetyLexicon.isUsualFolder(name) { return false }
+            // In a list the names of the files are text fields too: a word is selected only where one writes.
+            return !(target.map { SafetyLexicon.isTextInput($0) && ($0.focused || isSearchField($0)) } ?? false)
+        case .press, .clickElement, .clickPoint, .pointerClick:
+            return target.map { $0.role == "AXButton" && SafetyLexicon.acceptsFile(SafetyLexicon.matchText(of: $0)) } ?? false
+        case .type(_, let text):
+            return containsLineBreak(text) && !["/", "~"].contains((context.typedRun + text).first)
+        default:
+            return false
+        }
+    }
+
+    /// The name a double click opens.
+    private static func openedByDoubleClick(_ action: Action, target: UIElement?) -> String? {
+        guard case .pointerClick(_, _, _, let count, _) = action, count >= 2 else { return nil }
+        return [target?.label, target?.value].compactMap { $0 }.first { !$0.allSatisfy(\.isWhitespace) }
+    }
+
+    /// The focus is in a text: a field, the page or the group an app writes in, or an editor that does not say.
+    private static func isWriting(in target: UIElement?, context: GateContext) -> Bool {
+        // A page may as well show files or photos, whatever was written there before.
+        let host = context.pageHost
+        let draft = context.holdsDraft && (host == nil || SafetyLexicon.isDocumentHost(host) || SafetyLexicon.isMailHost(host) || SafetyLexicon.isChatHost(host))
+        guard let target else { return draft || SafetyPolicy.matches(context.bundleID, anyOf: SafetyLexicon.editorBundleIDs) }
+        return SafetyLexicon.isTextInput(target) || draft && ["AXWebArea", "AXGroup", "AXScrollArea"].contains(target.role)
+    }
+
+    private static let oneLineRoles: Set<String> = ["AXTextField", "AXComboBox", "AXSearchField"]
+
     /// `pointerClick` counts the platform posts (single, double, triple).
     static let validClickCounts = 1...3
 
@@ -652,22 +750,27 @@ public struct SafetyGate: Sendable {
     }
 
     /// Confirm for an address the owner did not say (unless `ordinaryAllowed` and it is an ordinary web address),
-    /// a confusable or punycode host, or a query/fragment longer than 40 characters; nil when every address in
-    /// `typed` (read after `run`) passes, or there is none.
+    /// a confusable or punycode host, or an address that may carry something out (`carriesOut`); nil when every address in
+    /// `typed` (read after `run`) passes, or there is none. `isBar`: it may be a browser's own bar.
     private static func addressDecision(in typed: String, after run: String = "", anyTLD: Bool, utterance: String,
-                                        ordinaryAllowed: Bool, writes: Bool) -> GateDecision? {
+                                        ordinaryAllowed: Bool, writes: Bool, isBar: Bool) -> GateDecision? {
+        func asksForLength(_ address: SafetyLexicon.TypedAddress) -> GateDecision? {
+            guard SafetyLexicon.carriesOut(address, utterance: utterance) else { return nil }
+            let shown = SafetyLexicon.displayText(address.text)
+            return .confirm(.addressLongParameters, tr("indirizzo lungo, che può portare fuori dei dati: «\(shown)»", "long address, which may carry data out: “\(shown)”"))
+        }
         let addresses = SafetyLexicon.addresses(in: typed, after: run, anyTLD: anyTLD)
+        if isBar, !addresses.contains(where: \.isConfusable), let line = SafetyLexicon.addressOfWholeLine(run + typed), let decision = asksForLength(line) { return decision }
         // A recipient or a destination stands alone, or after a word or two ("A:").
-        let inText = writes && !addresses.isEmpty
+        let inText = writes && !addresses.isEmpty && !addresses.contains { $0.text.contains("@") && (run + typed).contains("<\($0.text)") }
             && (run + typed).split(whereSeparator: \.isWhitespace).count { $0.contains(where: \.isLetter) } >= addresses.count + 4
         for address in addresses {
             let shown = SafetyLexicon.displayText(address.text)
             if address.isConfusable {
                 return .confirm(.addressConfusable, tr("indirizzo con caratteri non latini o punycode: «\(shown)»", "address with non-Latin or punycode characters: “\(shown)”"))
             }
-            if address.longestParameter > 40 {
-                return .confirm(.addressLongParameters, tr("indirizzo con parametri lunghi: «\(shown)»", "address with long parameters: “\(shown)”"))
-            }
+            // Among other words it goes nowhere: a browser's bar searches for them.
+            if !inText, let decision = asksForLength(address) { return decision }
             let ordinary = SafetyLexicon.isOrdinaryWebAddress(address)
             if !SafetyLexicon.isSpoken(address, in: utterance), !(ordinaryAllowed && ordinary),
                !(inText && (ordinary || SafetyLexicon.isPlainMailAddress(address))) {
@@ -681,6 +784,21 @@ public struct SafetyGate: Sendable {
     static func canonical(_ chord: KeyChord) -> KeyChord {
         KeyChord(modifiers: chord.modifiers.subtracting([.fn]), key: ActionParser.canonicalKeyName(chord.key))
     }
+
+    public func isBrowser(_ bundleID: String) -> Bool { SafetyPolicy.matches(bundleID, anyOf: policy.browserBundleIDs) }
+
+    /// `text`, typed in this app, is an address and nothing else: a browser opens it.
+    public func opensPage(_ text: String, in bundleID: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isBrowser(bundleID), !text.contains(where: \.isWhitespace) else { return false }
+        return SafetyLexicon.addresses(in: text, anyTLD: true).first?.text.count == text.count
+    }
+
+    /// The page of a chat or of a mail on the web.
+    public static func sendsWhatIsWritten(onPageOf host: String?) -> Bool { SafetyLexicon.isChatHost(host) || SafetyLexicon.isMailHost(host) }
+
+    /// Whether a field with this name is a browser's own bar.
+    public static func isAddressBar(named label: String) -> Bool { SafetyLexicon.isAddressBar(named: label) }
 
     /// Where something is looked for, never where a message is written (a text area): Return there sends nothing.
     public static func isSearchField(_ target: UIElement?) -> Bool {

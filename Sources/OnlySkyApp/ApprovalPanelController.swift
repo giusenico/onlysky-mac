@@ -207,6 +207,8 @@ final class ApprovalPanelController: ApprovalPresenting {
 
     /// Icon and bundle id from the system when the frontmost app is the one the request names.
     private func identity(for prompt: ApprovalPrompt) -> ApprovalAppIdentity {
+        // OnlySky's own question, about what it remembers.
+        guard prompt.kind != .memory else { return ApprovalAppIdentity(icon: NSApp.applicationIconImage, bundleID: Bundle.main.bundleIdentifier) }
         guard let app = previousApp, app.localizedName == prompt.request.appName else { return ApprovalAppIdentity() }
         return ApprovalAppIdentity(icon: app.icon, bundleID: app.bundleIdentifier)
     }

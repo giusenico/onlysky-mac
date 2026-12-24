@@ -300,6 +300,7 @@ final class FluidKokoroEngine: KokoroEngine {
         self.voice = voice
         self.speed = speed
         loader = OnceLoader {
+            ModelSource.pin()
             let manager = KokoroAneManager(variant: .english, defaultVoice: voice)
             try await manager.initialize()
             return manager

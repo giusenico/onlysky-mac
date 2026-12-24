@@ -91,7 +91,7 @@ struct OnlyOwnerTests {
         #expect(alone.remembered == false)
     }
 
-    @Test("Given back to a new session only when remembered; if Kit cannot, it is forgotten and asked no more")
+    @Test("Given back to a new session only when remembered, and never forgotten by itself, whatever Kit is missing")
     func restored() {
         let store = freshStore()
         let rig = VoiceRig(learned, store: store)
@@ -109,10 +109,8 @@ struct OnlyOwnerTests {
         gone.session.refusesOnlyOwner = true
         gone.model.sessionBuilt(gone.session)
         #expect(gone.session.log == ["restore"])
-        #expect(!gone.model.state.onlyOwner)
-        #expect(gone.remembered == false)
-        gone.model.sessionBuilt(gone.session)
-        #expect(gone.session.log == ["restore"])
+        #expect(gone.model.state.onlyOwner)
+        #expect(gone.remembered == true)
     }
 
     @Test("In the menu only with a voice learned; or on, so that it can always be turned off")

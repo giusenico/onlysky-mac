@@ -39,6 +39,8 @@ public struct URLSessionStreaming: HTTPStreaming {
     }
 
     let session: URLSession
+    /// The parser has the same limit, but reads later: here it bounds what waits in between.
+    private let maxReplyBytes: Int
 
     /// - Parameter resourceTimeout: the longest a whole request may take, streaming included, in
     ///   seconds (the vision planner may need more than the default 300). Transports with the same
@@ -47,8 +49,9 @@ public struct URLSessionStreaming: HTTPStreaming {
         self.init(session: Self.sharedSession(resourceTimeout: resourceTimeout))
     }
 
-    init(session: URLSession) {
+    init(session: URLSession, maxReplyBytes: Int = SSEParser.maxReplyBytes) {
         self.session = session
+        self.maxReplyBytes = maxReplyBytes
     }
 
     public func send(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>) {
@@ -62,10 +65,13 @@ public struct URLSessionStreaming: HTTPStreaming {
                 // Hand each line over as soon as its newline arrives, so SSE events are not held back.
                 var buffer = Data()
                 buffer.reserveCapacity(4096)
+                var received = 0
                 do {
                     for try await byte in bytes {
                         buffer.append(byte)
                         if byte == 0x0A || buffer.count >= 16_384 {
+                            received += buffer.count
+                            guard received <= maxReplyBytes else { throw ClaudeError.malformedStream }
                             continuation.yield(buffer)
                             buffer.removeAll(keepingCapacity: true)
                         }
@@ -73,6 +79,7 @@ public struct URLSessionStreaming: HTTPStreaming {
                     if !buffer.isEmpty { continuation.yield(buffer) }
                     continuation.finish()
                 } catch {
+                    bytes.task.cancel()
                     continuation.finish(throwing: error)
                 }
             }

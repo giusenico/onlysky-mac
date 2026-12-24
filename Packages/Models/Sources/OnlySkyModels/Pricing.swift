@@ -15,7 +15,7 @@ public enum Pricing {
 
     /// Claude Haiku 5.5 is priced by prompt length: above 100,000 prompt tokens (input + cache reads +
     /// cache writes) the whole request pays the higher prices.
-    static let haikuLongPromptThreshold = 100_000
+    static let haikuLongPromptThreshold = 100_000.0
 
     static let haiku = Rates(input: 0.10, cacheWrite: 0.125, cacheRead: 0.01, output: 0.50)
     static let haikuLongPrompt = Rates(input: 0.50, cacheWrite: 0.625, cacheRead: 0.05, output: 2.50)
@@ -24,17 +24,17 @@ public enum Pricing {
     static let fable = Rates(input: 8, cacheWrite: 10, cacheRead: 0.20, output: 40)
 
     public static func usd(for usage: Usage) -> Double {
-        let promptTokens = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens
-        let rates = rates(for: usage.model, promptTokens: promptTokens)
-        let perMillion = Double(usage.inputTokens) * rates.input
-            + Double(usage.cacheReadTokens) * rates.cacheRead
-            + Double(usage.cacheWriteTokens) * rates.cacheWrite
-            + Double(usage.outputTokens) * rates.output
+        // The counts are the server's: added as Double, where no sum traps, and one below zero is none.
+        func count(_ tokens: Int) -> Double { Double(max(0, tokens)) }
+        let (input, output) = (count(usage.inputTokens), count(usage.outputTokens))
+        let (cacheRead, cacheWrite) = (count(usage.cacheReadTokens), count(usage.cacheWriteTokens))
+        let rates = rates(for: usage.model, promptTokens: input + cacheRead + cacheWrite)
+        let perMillion = input * rates.input + cacheRead * rates.cacheRead + cacheWrite * rates.cacheWrite + output * rates.output
         return perMillion / 1_000_000
     }
 
     /// An unknown model is priced as the most expensive known one, so spend is never under-counted.
-    static func rates(for model: String, promptTokens: Int) -> Rates {
+    static func rates(for model: String, promptTokens: Double) -> Rates {
         switch model {
         case "claude-haiku-5-5": promptTokens > haikuLongPromptThreshold ? haikuLongPrompt : haiku
         case "claude-sonnet-5-6", "claude-sonnet-5-5": sonnet

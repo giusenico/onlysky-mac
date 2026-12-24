@@ -89,6 +89,9 @@ public struct ApprovalView: View {
                     .accessibilityAddTraits(.isHeader)
                 if let summary = prompt.plannerSummary {
                     plannerSection(prompt, summary)
+                    if let sent = prompt.typedText { typedSection(prompt, sent) }
+                } else if prompt.kind == .memory, let lines = prompt.typedText {
+                    typedSection(prompt, lines).skyCard(padding: Self.cardPadding)
                 } else {
                     actionSection(prompt)
                 }
@@ -199,6 +202,15 @@ public struct ApprovalView: View {
                     }
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(verbatim: prompt.voiceOverText ?? summary))
+                    if let note = prompt.gateText {
+                        Text(verbatim: note)
+                            .font(SkyType.body)
+                            .foregroundStyle(SkyColor.warning)
+                            .lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .clipped()
+                            .accessibilityHidden(true)
+                    }
                     // Only a bound request has a control, and it always has one.
                     locationRow(prompt)
                 }
@@ -249,7 +261,7 @@ public struct ApprovalView: View {
     private func typedSection(_ prompt: ApprovalPrompt, _ typed: String) -> some View {
         VStack(alignment: .leading, spacing: SkySpace.xs) {
             HStack(alignment: .firstTextBaseline) {
-                Text(ApprovalPrompt.typedHeader)
+                Text(prompt.boxHeader)
                     .font(SkyType.heading)
                     .foregroundStyle(SkyColor.text)
                 Spacer()
@@ -258,7 +270,7 @@ public struct ApprovalView: View {
                     .monospacedDigit()
                     .foregroundStyle(SkyColor.secondary)
             }
-            TypedTextBox(promptID: prompt.id, text: typed, scrollRequest: model.scrollRequest, model: model)
+            TypedTextBox(promptID: prompt.id, text: typed, header: prompt.boxHeader, scrollRequest: model.scrollRequest, model: model)
                 .frame(height: textBoxHeight)
             ZStack(alignment: .leading) {
                 Label(ApprovalModel.scrollToReadText, systemImage: "arrow.down.circle.fill")

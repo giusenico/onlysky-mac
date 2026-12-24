@@ -1,5 +1,5 @@
-// Pure parts of the system launcher only: no test ever spawns a process (the launch itself, FD_CLOEXEC
-// and the process-group signals are on the live-test list).
+// Pure parts of the system launcher only: no test here spawns a process (`ChildInputTests` and
+// `ChildPermissionTests` do).
 import Darwin
 import Foundation
 import Testing

@@ -171,8 +171,11 @@ struct TypedAddressTests {
     @Test("a query or fragment longer than 40 characters confirms even when the host was spoken")
     func longQuery() async {
         let query = String(repeating: "q", count: 41)
-        let verdict = await SafetyGate().evaluate(.type(element: nil, text: "repubblica.it/?d=\(query)"), target: field(), context: ctx(utterance: "apri repubblica.it/?d=\(query)"))
+        let verdict = await SafetyGate().evaluate(.type(element: nil, text: "repubblica.it/?d=\(query)"), target: field(), context: ctx(utterance: "apri repubblica.it"))
         #expect(isConfirm(verdict), "\(verdict)")
+        // What the owner said themselves tells nobody anything.
+        let said = await SafetyGate().evaluate(.type(element: nil, text: "repubblica.it/?d=\(query)"), target: field(), context: ctx(utterance: "apri repubblica.it/?d=\(query)"))
+        #expect(said == .allow, "\(said)")
         let short = await SafetyGate().evaluate(.type(element: nil, text: "repubblica.it/#top"), target: field(), context: ctx(utterance: "apri repubblica.it/#top"))
         #expect(short == .allow, "\(short)")
     }

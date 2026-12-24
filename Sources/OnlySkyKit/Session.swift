@@ -95,7 +95,7 @@ public final class Session: Sendable {
         var observationsOff = false
         /// The running turn's utterance (the addressee judge's context for speech while it runs).
         var runningGoal: String?
-        /// Only the owner's voice may command (`Session+Speaker`). Never on without a voice learned.
+        /// Only the owner's voice may command (`Session+Speaker`). Turned on only with a voice learned; without it any more, nobody is heard.
         var onlyOwner = false
         /// Moved by every change of `onlyOwner` or attempt at it: a switch said by voice that was still being judged gives way.
         var onlyOwnerChanges = 0
@@ -105,6 +105,11 @@ public final class Session: Sendable {
         var preparingSpeaker = false
         /// Sentences in a row whose voice could not be worked out because the recogniser failed.
         var speakerFailures = 0
+        /// The last question about what to remember for good (`Session+Preferences`), after which come those before it, and the panel that is up.
+        var memoryQuestion: Task<Void, Never>?
+        var memoryPanel: Task<Bool, Never>?
+        /// The questions not answered yet.
+        var memoryAsked: [ConfirmationRequest] = []
         /// The owner's voice is being learned (`Session+VoiceEnrolment`): the sentences heard are for that alone.
         var enrolment: VoiceEnrolment?
         /// The live board (`Session+Board`); nil: closed.
@@ -179,7 +184,7 @@ public final class Session: Sendable {
             switchByOwner(to: mode)
             return
         }
-        if takesOwnWords(utterance) { return }
+        if takesOwnWords(utterance) || stopsMemoryQuestion(utterance) { return }
         if let own = ownWordsAfterDrop(utterance) {
             await stopsFirst(utterance)
             leavePaused()
@@ -342,6 +347,7 @@ public final class Session: Sendable {
     ) async {
         let control = registration.control
         control.isOwners = standing != .unsure || followsInstruction || endingPrevious != nil
+        await withdrawMemoryPanel()
         var wasRunning = startedWhileRunning || registration.recent
         let stops = deps.router.route(utterance, snapshot: nil, whileRunning: true) == .stop
         let ending = endingPrevious ?? (stops ? Messages.stoppedByVoice : Messages.replacedByCommand)
@@ -443,6 +449,7 @@ public final class Session: Sendable {
             return (state.turn, state.capture)
         }
         turn?.cancel(reason: reason)
+        dropMemoryQuestion()
         cancelTalkBeside(reason: reason)
         capture?.abort()
         releasePushToTalkHold()

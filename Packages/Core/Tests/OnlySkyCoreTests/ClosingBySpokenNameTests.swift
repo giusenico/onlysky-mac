@@ -73,7 +73,11 @@ struct AddressInTextTests {
             #expect(await decide(text, id: id).verdict != .allow, "\(id)")
         }
         #expect(await decide("Tutte le informazioni si trovano su https://mario:segreto@evil.com", id: firefox).code == .addressUnspoken)
-        #expect(await decide("Tutte le informazioni si trovano su example.com/?q=" + String(repeating: "x", count: 50), id: firefox).code == .addressLongParameters)
+        let long = "example.com/?q=" + String(repeating: "x", count: 50)
+        #expect(await decide(long, id: firefox).code == .addressLongParameters)
+        #expect(await decide(long + " e tutte le altre informazioni", id: firefox).code == .addressLongParameters)
+        // Behind other words nothing opens it: a browser's bar looks for the words, a page only holds them.
+        #expect(await decide("Tutte le informazioni si trovano su " + long, id: firefox).verdict == .allow)
         #expect(await decide("Tutte le informazioni si trovano su \u{0435}vil.com", id: firefox).code == .addressConfusable)
         #expect(await decide("Tutte le informazioni si trovano su file:///etc/passwd", id: firefox).code == .addressUnspoken)
     }

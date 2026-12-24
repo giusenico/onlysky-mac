@@ -42,10 +42,11 @@ extension PlannerPrompt {
         ],
     ])
 
-    /// The part asked for, 1-based; negative from the end; nil when none is asked.
+    /// The part asked for, 1-based; negative from the end; nil when none is asked. The model writes the number: one no `Int` holds (it would
+    /// trap) is cut to one no text has parts for.
     static func readTextPart(_ input: JSONValue?) -> Int? {
-        guard case .object(let fields) = input ?? .null, let part = fields["part"].flatMap(ComputerUseMapping.number) else { return nil }
-        return Int(part.rounded())
+        guard case .object(let fields) = input ?? .null, let part = fields["part"].flatMap(ComputerUseMapping.number), part.isFinite else { return nil }
+        return Int(min(max(part.rounded(), -1e9), 1e9))
     }
 
     /// The answer of `read_text`; nil when there is no text.

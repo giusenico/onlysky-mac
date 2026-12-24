@@ -11,13 +11,31 @@ struct SSEEvent: Equatable, Sendable {
 }
 
 struct SSEParser {
+    /// Longest event and longest reply, far past any real one: without them a stream that never closes an event fills the memory.
+    static let maxEventBytes = 16 * 1024 * 1024
+    static let maxReplyBytes = 64 * 1024 * 1024
+
+    private let maxEventBytes: Int
+    private let maxReplyBytes: Int
+    /// Bytes received in all, and in the complete lines of the event still open.
+    private var received = 0
+    private var eventBytes = 0
+
+    init(maxEventBytes: Int = Self.maxEventBytes, maxReplyBytes: Int = Self.maxReplyBytes) {
+        self.maxEventBytes = maxEventBytes
+        self.maxReplyBytes = maxReplyBytes
+    }
+
     private var buffer: [UInt8] = []
     /// Index in `buffer` up to which no line terminator was found yet.
     private var scanned = 0
     private var eventName: String?
     private var dataLines: [String] = []
 
-    mutating func feed(_ chunk: Data) -> [SSEEvent] {
+    /// Throws `ClaudeError.malformedStream` past one of the limits: nothing more can be read then.
+    mutating func feed(_ chunk: Data) throws -> [SSEEvent] {
+        received += chunk.count
+        guard received <= maxReplyBytes else { throw ClaudeError.malformedStream }
         buffer.append(contentsOf: chunk)
         var events: [SSEEvent] = []
         var lineStart = 0
@@ -25,13 +43,13 @@ struct SSEParser {
         while index < buffer.count {
             let byte = buffer[index]
             if byte == 0x0A {
-                processLine(buffer[lineStart..<index], into: &events)
+                try processLine(buffer[lineStart..<index], into: &events)
                 index += 1
                 lineStart = index
             } else if byte == 0x0D {
                 // CR alone or CR LF ends a line; wait for the next byte to tell them apart.
                 guard index + 1 < buffer.count else { break }
-                processLine(buffer[lineStart..<index], into: &events)
+                try processLine(buffer[lineStart..<index], into: &events)
                 index += buffer[index + 1] == 0x0A ? 2 : 1
                 lineStart = index
             } else {
@@ -40,16 +58,17 @@ struct SSEParser {
         }
         buffer.removeFirst(lineStart)
         scanned = index - lineStart
+        guard eventBytes + buffer.count <= maxEventBytes else { throw ClaudeError.malformedStream }
         return events
     }
 
     /// End of stream. An unterminated last line is incomplete and is dropped; an event whose lines all
     /// arrived but whose closing blank line did not is still dispatched.
-    mutating func finish() -> [SSEEvent] {
+    mutating func finish() throws -> [SSEEvent] {
         if buffer.last == 0x0D {
             // A trailing CR is a complete line terminator.
             var events: [SSEEvent] = []
-            processLine(buffer[0..<(buffer.count - 1)], into: &events)
+            try processLine(buffer[0..<(buffer.count - 1)], into: &events)
             buffer.removeAll()
             scanned = 0
             return events + dispatchPending()
@@ -59,11 +78,13 @@ struct SSEParser {
         return dispatchPending()
     }
 
-    private mutating func processLine(_ bytes: ArraySlice<UInt8>, into events: inout [SSEEvent]) {
+    private mutating func processLine(_ bytes: ArraySlice<UInt8>, into events: inout [SSEEvent]) throws {
         if bytes.isEmpty {
             events += dispatchPending()
             return
         }
+        eventBytes += bytes.count
+        guard eventBytes <= maxEventBytes else { throw ClaudeError.malformedStream }
         let line = String(decoding: bytes, as: UTF8.self)
         if line.hasPrefix(":") { return } // comment
         let field: Substring
@@ -87,6 +108,7 @@ struct SSEParser {
         defer {
             eventName = nil
             dataLines = []
+            eventBytes = 0
         }
         guard !dataLines.isEmpty else { return [] }
         return [SSEEvent(event: eventName, data: dataLines.joined(separator: "\n"))]

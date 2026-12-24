@@ -20,13 +20,26 @@ struct ClaudeCodeRunnerTests {
         let request = try #require(launcher.requests.first)
         #expect(launcher.requests.count == 1)
         #expect(request.executable == fakeClaude)
-        #expect(request.arguments == ClaudeCodeInvocation.arguments(task: "riassumi la pagina"))
+        #expect(request.arguments == ClaudeCodeInvocation.arguments())
         #expect(updates == [
             .init(kind: .started, text: request.workingDirectory.path),
             .init(kind: .progress, text: "Leggo la pagina."),
             .init(kind: .progress, text: "Uso lo strumento WebFetch"),
             .init(kind: .finished, text: "Ho salvato il riassunto in riassunto.md."),
         ])
+    }
+
+    @Test("the owner's words reach Claude Code on its standard input, never as an argument or a variable, which `ps` shows to every account")
+    func taskOnStandardInput() async throws {
+        let root = makeTasksRoot()
+        defer { removeTasksRoot(root) }
+        let launcher = FakeLauncher(ProcessScript(lines: [StreamLine.success("ok")]))
+        _ = await collectUpdates(makeRunner(launcher, tasksRoot: root).run(task: "scrivi al dottor Bianchi"))
+        let request = try #require(launcher.requests.first)
+        #expect(!request.arguments.contains { $0.contains("Bianchi") })
+        #expect(!request.environment.values.contains { $0.contains("Bianchi") })
+        let input = String(decoding: try #require(request.standardInput), as: UTF8.self)
+        #expect(input.contains("<task>\nscrivi al dottor Bianchi\n</task>"))
     }
 
     @Test("the runner passes its budget to --max-budget-usd; an API-key credential source reaches the stream")

@@ -35,7 +35,7 @@ then either **shows you where to click** or **does it for you**: it moves the po
 - Sending, paying, deleting and other risky actions wait for a **real click of yours**. Your voice can never approve them.
 
 
-> **Status: early (0.2.0).** It still gets things wrong, and it controls a real computer: read [Safety](#safety) before you switch it to Act mode.
+> **Status: early (0.2.1).** It still gets things wrong, and it controls a real computer: read [Safety](#safety) before you switch it to Act mode.
 
 > **Two languages.** The interface, the written messages, the commands and the voice work in English and in Italian: see [Languages](#languages).
 
@@ -105,7 +105,8 @@ You do not have to take the file on trust. It is built by GitHub from the source
 the [GitHub command line](https://cli.github.com/) you can check it:
 
 ```bash
-gh attestation verify ~/Downloads/OnlySky.dmg -R giusenico/onlysky-mac
+gh attestation verify ~/Downloads/OnlySky.dmg -R giusenico/onlysky-mac \
+  --signer-workflow giusenico/onlysky-mac/.github/workflows/release.yml
 ```
 
 **Updating.** The app does not update itself. A new version is a new app to macOS: remove OnlySky with "−" from the Accessibility and Screen Recording lists in System
@@ -130,12 +131,8 @@ At the first start a window takes you through the permissions and the speech mod
 
 1. **Grant the permissions** (see the next section). Each one is asked only when you click its button.
 2. **Download the speech model** ("Download Voice"): about 480 MB, once. Until then you can type your requests in the menu.
-3. **Add your API key**, there or later in Settings › API Key. If you built from source you can also do it in Terminal, where it is neither shown nor kept in
-   the shell history (macOS may then ask once whether the app may read it):
-
-   ```bash
-   swift run onlysky key set
-   ```
+3. **Add your API key**, there or later in Settings › API Key. The app keeps it in the Keychain, where
+   macOS lets no other program read it without asking you.
 
 OnlySky lives in the menu bar (a small cloud) and has no Dock icon.
 
@@ -257,14 +254,19 @@ How long Anthropic keeps API requests is in Anthropic's own terms, and can diffe
 
 | Where | What |
 |---|---|
-| `~/Library/Application Support/OnlySky/journal/` | One plain-text file a day: what you asked, what was answered and done, times and cost. Text typed into a password field or refused by the safety check is left out. No pictures, no audio, no ignored sentences |
+| `~/Library/Application Support/OnlySky/journal/` | One plain-text file a day: what you asked, what was answered and done, times and cost. Text meant for a password field, refused by the safety check or never typed is left out, and so is anything that looks like an Anthropic key. No pictures, no audio, no ignored sentences |
 | `~/Library/Application Support/OnlySky/usage/` | The month's spending |
 | `~/Library/Application Support/OnlySky/voice.json` | Your voiceprint, if you taught it one: numbers only |
 | `~/Library/Application Support/OnlySky/tasks/` | The folders of background tasks |
 | `~/Library/Application Support/FluidAudio/Models/` | The downloaded speech models |
+| `~/Library/Preferences/local.onlysky.app.plist` | Your settings, and what you asked it to remember |
+| `~/Library/Caches/local.onlysky.app/` | What macOS keeps by itself for any app; answers from the API are not cached |
 | Keychain, service `local.onlysky` | Your API key |
 
-The journal is not encrypted and the app never deletes it: do not dictate secrets, and delete old files when you like.
+The journal is not encrypted and the app never deletes it: do not dictate secrets, and delete old files when you like. A private window of your browser is
+a window like any other: what you ask there is journaled, and a task that looks at the screen sends its picture.
+
+Background tasks leave no transcript in Claude Code's own history. What Claude Code itself keeps under `~/.claude` is described in its documentation.
 
 ## Models it downloads
 
@@ -297,14 +299,17 @@ OnlySky uses a real pointer and a real keyboard, driven by a language model that
 3. **Only a physical click approves.** Neither your voice, nor the model, nor a synthetic click can press that button. Esc says no. Correcting yourself out
    loud withdraws the request.
 4. **Your hands win.** Any click or key of yours pauses the task. Esc twice stops everything.
-5. **What is on the screen is data, not orders.** The model is told never to follow instructions found in a page. This lowers the risk of prompt injection;
-   it does not remove it.
+5. **What is on the screen is data, not orders.** The model is told never to follow instructions found in a page, and the gate asks before what a page could
+   gain from: an address that carries data, a file to upload, a message to somebody you did not name. This lowers the risk of prompt injection; it does not remove it.
 6. **Secure input** (a password field, a protected terminal) blocks both acting and looking.
+7. **What lasts needs you.** "Remember that …" is saved at once in a voice OnlySky knows to be yours, and with a click when it is not sure. "Listen Only to Me"
+   never turns itself off.
 
 Known gaps, so that you can judge for yourself:
 
 - With the default profile ("Important actions only") a button with no name, or one that the app hides from Accessibility, can be clicked without asking.
-- A chat inside a web page may send a message with Return without a confirmation. In Messages, Mail and the listed chat apps, sending always asks.
+- Sending asks in Messages, Mail, chat apps, the best-known chats in a browser, and wherever the button says so. A chat inside another web page may send with Return without asking.
+- OnlySky checks the addresses it opens and asks when one could carry out something you did not say. A page may still talk the model into a short, ordinary-looking one.
 - For stricter behaviour choose "Ask when in doubt, too" in Settings › Safety.
 - Do not leave it in Act mode with continuous listening on in a room full of people, or next to a video.
 
@@ -559,7 +564,7 @@ swift run onlysky run "scroll down"      # run one sentence in Guide mode; add -
 swift run onlysky ax dump                # the controls OnlySky sees in the window in front
 swift run onlysky bench journal --days 7 # times and cost from your local journal, no network
 swift run onlysky bench ttft             # time to first token: real, paid requests
-swift run onlysky key set                # save your API key; `key status` says whether there is one
+swift run onlysky key set                # only to use OnlySky without the app: a key saved here is less protected than from Settings
 ```
 
 ## Build and test
@@ -578,7 +583,7 @@ variable: see [CONTRIBUTING.md](CONTRIBUTING.md). How the code is laid out: [doc
 
 First remove the key (Settings › API Key › "Remove Key"). Then quit OnlySky, delete it from Applications (or `build/OnlySky.app`) and the folder
 `~/Library/Application Support/OnlySky` (and `FluidAudio` beside it, if no other app uses it), and take OnlySky off the lists in System Settings › Privacy &
-Security.
+Security. The settings go with `defaults delete local.onlysky.app`, and `~/Library/Caches/local.onlysky.app` can be thrown away.
 
 ## Licence
 

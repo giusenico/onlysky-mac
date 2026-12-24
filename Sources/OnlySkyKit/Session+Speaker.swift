@@ -11,8 +11,9 @@
 // Only the owner (`setOnlyOwner`): checked right after the stop words, which anybody may say, and before everything else. Someone
 // else is refused; so is a doubtful voice, unless it leans to the owner and comes within `ownerHeardMs` of a sentence surely
 // theirs. A refused sentence is not sent, journaled, logged, remembered nor repeated on the bar; it counts as people talking.
-// The owner is never locked out: the talk key, typed words, the stop words and the switch by hand always work, and it goes off by
-// itself, said once, when the voice or its model is gone or fails. An approval panel is no part of this: no voice answers it.
+// It never goes off by itself: with the voice or its model gone, or failing, nobody can be told from anybody else and no sentence is
+// taken, which the bar says. The owner is not locked out: the talk key, typed words, the stop words and the switch by hand always work.
+// An approval panel is no part of this: no voice answers it.
 //
 // The switch by voice (`InstantGrammar.speakerMode`) takes the voice surely the owner's, and words that are for OnlySky.
 //
@@ -35,8 +36,7 @@ extension Session {
     public var voiceState: OwnerVoiceState { shared.withLock { voiceState($0) } }
 
     /// By hand (menu, Settings). Off always works. On needs a voice learned and its model on disk: false, and the bar says what
-    /// is missing. `restoring`: put back as it was before a launch or a settings change; when it cannot be, the bar says that it is
-    /// off now, and `.voiceState` is sent so that the app remembers it.
+    /// is missing. `restoring`: put back as it was before a launch or a settings change, whatever is missing: the bar says so.
     @discardableResult
     public func setOnlyOwner(_ on: Bool, restoring: Bool = false) -> Bool {
         changeOnlyOwner(to: on, restoring: restoring)
@@ -53,8 +53,12 @@ extension Session {
     public func forgetVoice() throws {
         guard let identifier = deps.speakerIdentifier else { return }
         try identifier.forgetVoice()
-        loseOnlyOwner(Messages.onlyOwnerForgotten)
         shared.withLock { state in
+            if state.onlyOwner {
+                state.onlyOwner = false
+                state.onlyOwnerChanges += 1
+                emit(.voiceNotice(Messages.onlyOwnerForgotten))
+            }
             state.openMic.voices.clear()
             state.openMic.current?.heard = nil
         }
@@ -91,8 +95,7 @@ extension Session {
     private func changeOnlyOwner(to on: Bool, restoring: Bool = false, since: Int? = nil) -> Bool {
         if on, let missing = missingForOnlyOwner {
             emit(.voiceNotice(restoring ? Messages.onlyOwnerGone : missing))
-            if restoring { tellVoiceState(always: true) }
-            return false
+            guard restoring else { return false }
         }
         let changed = shared.withLock { state -> Bool? in
             guard since == nil || since == state.onlyOwnerChanges else { return nil }
@@ -107,20 +110,14 @@ extension Session {
         return true
     }
 
-    /// «Solo io» goes off by itself, said once: without the voice it would lock the owner out.
-    private func loseOnlyOwner(_ line: String = Messages.onlyOwnerGone) {
-        let lost = shared.withLock { state -> Bool in
-            defer { state.onlyOwner = false }
-            guard state.onlyOwner else { return false }
-            state.onlyOwnerChanges += 1
-            emit(.voiceNotice(line))
-            return true
-        }
-        if lost { tellVoiceState() }
+    /// «Solo io» with nothing to recognise the owner by.
+    private func tellNobodyIsHeard() {
+        guard shared.withLock({ $0.onlyOwner }) else { return }
+        emit(.voiceNotice(Messages.onlyOwnerGone))
+        tellVoiceState()
     }
 
-    /// Loads the model in the background, when there is a voice to recognise. If it does not load, only the owner cannot be
-    /// listened to any more.
+    /// Loads the model in the background, when there is a voice to recognise. One that does not load is tried again at the next sentence.
     func prepareSpeaker() {
         guard let identifier = deps.speakerIdentifier, identifier.isVoiceLearned, identifier.isModelOnDisk, !identifier.isReady,
               shared.withLock({ state -> Bool in
@@ -130,7 +127,7 @@ extension Session {
         Task { [weak self] in
             let loaded = (try? await identifier.prepare()) != nil
             self?.shared.withLock { $0.preparingSpeaker = false }
-            if !loaded { self?.loseOnlyOwner() }
+            if !loaded { self?.tellNobodyIsHeard() }
         }
     }
 
@@ -188,7 +185,7 @@ extension Session {
             state.speakerFailures = cannotTell ? 0 : state.speakerFailures + 1
             return state.speakerFailures
         }
-        if failures >= 3 { loseOnlyOwner() }
+        if failures == 3 { tellNobodyIsHeard() }
     }
 
     /// The sentence was somebody's in the room, and has words.
@@ -248,8 +245,8 @@ extension Session {
     func mayCommand(_ speaker: SentenceSpeaker?, generation: Int) async -> Bool {
         guard shared.withLock({ $0.onlyOwner }) else { return true }
         guard missingForOnlyOwner == nil else {
-            loseOnlyOwner()
-            return true
+            tellNobodyIsHeard()
+            return false
         }
         guard let speaker else {
             // Heard before the model was loaded: nobody can be told yet.
@@ -265,9 +262,7 @@ extension Session {
             switch verdict {
             case .owner: return nil
             case .other: return Messages.refusedOtherVoice
-            case .unsure(let leansToOwner):
-                let follows = state.openMic.voices.followsOwner(speaker.heardAt, within: Double(timing.ownerHeardMs) / 1_000)
-                return leansToOwner && follows ? nil : Messages.refusedUnsureVoice
+            case .unsure(let leansToOwner): return leansToOwner && followsOwner(speaker, state) ? nil : Messages.refusedUnsureVoice
             }
         }
         guard let refusal else { return true }
@@ -275,6 +270,13 @@ extension Session {
         notePeopleTalking()
         emit(.voiceNotice(refusal))
         return false
+    }
+
+    /// It comes shortly after a sentence surely the owner's.
+    func followsOwner(_ speaker: SentenceSpeaker) -> Bool { shared.withLock { followsOwner(speaker, $0) } }
+
+    private func followsOwner(_ speaker: SentenceSpeaker, _ state: Shared) -> Bool {
+        state.openMic.voices.followsOwner(speaker.heardAt, within: Double(timing.ownerHeardMs) / 1_000)
     }
 
     /// The sentence being processed was not for OnlySky.
@@ -307,6 +309,14 @@ extension Session {
             return front
         }
         return nil
+    }
+
+    /// «Si ottiene così. Fermati!»: the stop said to a running task while somebody else, or a video, is talking, so that both are one sentence of
+    /// the microphone. Only as a sentence of its own at either end; not where it opens a new request, which has its own way.
+    func stopAmongWords(_ text: String) -> String? {
+        let sentences = text.split(whereSeparator: { ".!?…".contains($0) }).map { Self.bareWords(String($0)) }.filter { !$0.isEmpty }
+        guard sentences.count > 1, speakerMode(text) == nil, OpenMicFilter().replacement(in: text) == nil else { return nil }
+        return [sentences[sentences.count - 1], sentences[0]].first { deps.router.grammar.isStop($0, whileRunning: true) }
     }
 
     /// `text` without OnlySky's name in front and the punctuation around it.

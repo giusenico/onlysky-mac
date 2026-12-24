@@ -27,12 +27,13 @@ enum SafetyLexicon {
     /// What is never pressed on a label: a phrase of the list, or an order whose words are apart (`LabelOrder`).
     static func deniedPhrase(in text: String) -> String? {
         firstPhrase(in: text, from: deniedLabelPhrases) ?? LabelOrder.first(in: text, from: LabelOrder.denied)
+            ?? firstPhrase(in: text, from: deniedForeignPhrases) ?? deniedForeignParts.first(where: text.contains)
     }
 
     /// Exact labels denied only inside one app: Finder's Trash window has a bare "Svuota"/"Empty" button,
     /// Disk Utility a bare "Inizializza"/"Erase".
     static let deniedLabelsByApp: [String: Set<String>] = [
-        "com.apple.finder": ["svuota", "empty"],
+        "com.apple.finder": ["svuota", "empty", "entleeren", "vider", "vaciar", "esvaziar"],
         "com.apple.DiskUtility": ["inizializza", "erase", "partiziona", "partition"],
     ]
 
@@ -238,7 +239,11 @@ enum SafetyLexicon {
     static func sensitivePhrase(in text: String, from phrases: [String], bundleID: String) -> String? {
         if harmlessLabels.contains(text) { return nil }
         if let phrase = firstPhrase(in: text, from: phrases) ?? LabelOrder.first(in: text, from: LabelOrder.confirmed) { return phrase }
-        return SafetyPolicy.matches(bundleID, anyOf: ["com.apple.finder"]) ? nil : openingVerb(in: text)
+        if SafetyPolicy.matches(bundleID, anyOf: ["com.apple.finder"]) { return nil }
+        if let phrase = openingVerb(in: text) ?? foreignPhrase(in: text) { return phrase }
+        // "S e n d".
+        let letters = text.split(separator: " ")
+        return letters.count >= 3 && letters.allSatisfy { $0.count == 1 } ? firstPhrase(in: letters.joined(), from: phrases) : nil
     }
 
     /// "Forward" alone sends a message on ("Inoltra") where messages are; elsewhere it goes on after "Back" ("Avanti"). In a browser the
@@ -329,16 +334,18 @@ enum SafetyLexicon {
     static let terminalBundleIDs: Set<String> = [
         "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty", "dev.warp.Warp-Stable", "dev.warp.Warp",
         "net.kovidgoyal.kitty", "org.alacritty", "io.alacritty", "com.github.wez.wezterm", "co.zeit.hyper",
+        "org.tabby", "dev.commandline.waveterm", "com.raphaelamorim.rio", "com.termius-dmg.mac", "com.termius.mac", "com.panic.prompt", "com.cmuxterm.app",
     ]
+    /// Terminals whose name is a common word: only as the whole name of the app.
+    static let terminalNames: Set<String> = ["tabby", "wave", "rio", "termius", "prompt", "cmux", "hyper"]
     /// App names or focused-element labels containing one of these words are treated as terminals too
     /// (e.g. the integrated terminal of an editor).
     static let terminalWords: Set<String> = ["terminal", "terminale", "iterm", "iterm2", "ghostty", "warp", "kitty",
                                              "alacritty", "wezterm", "shell", "console"]
 
     static func isTerminal(_ context: GateContext, target: UIElement?) -> Bool {
-        if SafetyPolicy.matches(context.bundleID, anyOf: terminalBundleIDs) { return true }
-        let words = Set(TextNormalizer.words(context.appName) + TextNormalizer.words(target?.label ?? ""))
-        return !words.isDisjoint(with: terminalWords)
+        SafetyPolicy.isTerminalApp(bundleID: context.bundleID, appName: context.appName)
+            || !terminalWords.isDisjoint(with: TextNormalizer.words(target?.label ?? ""))
     }
 
     // MARK: open
@@ -414,11 +421,25 @@ enum SafetyLexicon {
 
     /// The first window text holding a denied or confirm phrase, as written.
     static func sensitiveWindowText(in texts: [String]) -> String? {
-        texts.first { text in
-            let form = matchForm(text)
-            return deniedPhrase(in: form) != nil || sensitivePhrase(in: form, from: confirmPhrases, bundleID: "") != nil
-        }
+        excerpt(of: texts) { form in deniedPhrase(in: form) != nil || sensitivePhrase(in: form, from: confirmPhrases, bundleID: "") != nil }
     }
+
+    /// The first of `texts` that `says` (in match form) what matters; of a long one only from just before the words that say it, since the
+    /// panel shows its beginning.
+    static func excerpt(of texts: [String], where says: (String) -> Bool) -> String? {
+        guard let text = texts.first(where: { says(matchForm($0)) }) else { return nil }
+        guard text.count > maxShown else { return text }
+        let words = text.split(whereSeparator: \.isWhitespace)
+        var (first, end) = (0, words.count)
+        while end - first > 1 {
+            let middle = (first + end) / 2
+            if says(matchForm(words[middle...].joined(separator: " "))) { first = middle } else { end = middle }
+        }
+        let start = max(0, first - 2)
+        return start == 0 ? text : "… " + words[start...].joined(separator: " ")
+    }
+
+    private static let maxShown = 80
 
     // MARK: Paste
 
@@ -470,11 +491,28 @@ enum SafetyLexicon {
         "file", "ftp", "sftp", "ssh", "telnet", "vnc", "smb", "afp", "nfs", "magnet", "bitcoin", "ethereum", "shortcuts",
     ]
 
+    /// Why an address may carry something out: what follows its host, or stands before it, that the owner did not say. A page can make the
+    /// model write what it read elsewhere into an address of its own; whoever owns that host then reads it.
+    static func carriesOut(_ address: TypedAddress, utterance: String) -> Bool {
+        let said = Set(TextNormalizer.words(utterance))
+        func unsaid(_ text: Substring) -> [String] { TextNormalizer.words(String(text).removingPercentEncoding ?? String(text)).filter { !said.contains($0) } }
+        if let host = address.host, host.count > 60 || host.split(separator: ".").contains(where: { $0.count > 30 && !said.contains($0.lowercased()) }) { return true }
+        let afterScheme = address.text.range(of: "://").map { address.text[$0.upperBound...] } ?? address.text[...]
+        guard !address.text.contains("@") || address.hasScheme, let start = afterScheme.firstIndex(where: { "/\\?#".contains($0) }) else { return false }
+        let rest = afterScheme[start...]
+        if unsaid(rest).reduce(0, { $0 + $1.count }) > 60 { return true }
+        // A query or a fragment is for whoever reads it: less of it.
+        guard address.longestParameter > 40 else { return false }
+        let parameters = rest.drop { !"?#".contains($0) }
+        let saidLength = TextNormalizer.words(String(parameters).removingPercentEncoding ?? String(parameters)).filter(said.contains).reduce(0) { $0 + $1.count }
+        return address.longestParameter - saidLength > 40
+    }
+
     /// An http(s) or scheme-less address whose host is a name (not an IP literal), without user, password or
-    /// "@", in Latin letters, with parameters of at most 40 characters: what the relaxed profile lets the agent
-    /// type in a browser without the owner having said it.
+    /// "@", in Latin letters: what the relaxed profile lets the agent type in a browser without the owner having
+    /// said it, when it carries nothing out (`carriesOut`).
     static func isOrdinaryWebAddress(_ address: TypedAddress) -> Bool {
-        guard !address.isConfusable, address.longestParameter <= 40, !address.text.contains("@"),
+        guard !address.isConfusable, !address.text.contains("@"),
               let host = address.host, isHostName(host) else { return false }
         guard address.hasScheme else { return true }
         let scheme = address.text.prefix { $0 != ":" }.lowercased()
@@ -528,6 +566,16 @@ enum SafetyLexicon {
             if !token.isEmpty, let address = address(from: token, anyTLD: anyTLD) { found.append(address) }
         }
         return found
+    }
+
+    /// The address at the start of `line` with all that follows it: a browser's bar makes one address of the whole line, commas, quotes and
+    /// spaces included. Nil when the line begins with something else, or with the bare name of a site and other words: that is a search.
+    static func addressOfWholeLine(_ line: String) -> TypedAddress? {
+        let line = preparedForAddresses(line).split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        guard let first = addresses(in: line, anyTLD: true).first, line.hasPrefix(first.text) else { return nil }
+        let start = first.text.dropFirst(first.text.range(of: "://").map { first.text.distance(from: first.text.startIndex, to: $0.upperBound) } ?? 0)
+        guard start.contains(where: { "/\\?#".contains($0) }) else { return nil }
+        return TypedAddress(text: line, host: first.host, hasScheme: first.hasScheme, longestParameter: longestParameter(of: line))
     }
 
     /// Compatibility forms mapped (fullwidth letters), invisible characters dropped, and the ideographic and
@@ -698,8 +746,9 @@ enum SafetyLexicon {
         matchForm(readableText(of: element))
     }
 
-    /// True when one word of what the gate reads mixes Latin letters with Cyrillic or Greek ones ("Pаy" with
-    /// a Cyrillic "а"). A label written entirely in another script is not mixed.
+    /// True when one word of what the gate reads mixes Latin letters with those of an alphabet that has look-alikes ("Pаy" with a Cyrillic
+    /// "а"). A label written entirely in another script is not mixed, and Chinese, Japanese and Korean stand beside Latin words without a
+    /// space. Phonetic letters and small capitals are read as the letters they imitate (`latinSkeleton`).
     static func mixesScripts(_ element: UIElement) -> Bool {
         let words = TextNormalizer.normalize(readableText(of: element)).split(separator: " ")
         return words.contains { word in
@@ -708,14 +757,19 @@ enum SafetyLexicon {
             for scalar in word.unicodeScalars {
                 switch scalar.value {
                 case 0x41...0x5A, 0x61...0x7A, 0xC0...0x24F, 0x1E00...0x1EFF: latin = true
-                case 0x370...0x3FF, 0x1F00...0x1FFF, 0x400...0x52F, 0x1C80...0x1C8F, 0x2DE0...0x2DFF, 0xA640...0xA69F:
+                // Greek, Cyrillic, Armenian, Cherokee, Coptic, Lisu, Canadian syllables, Deseret.
+                case 0x370...0x3FF, 0x1F00...0x1FFF, 0x400...0x52F, 0x1C80...0x1C8F, 0x2DE0...0x2DFF, 0xA640...0xA69F, 0x530...0x58F,
+                     0x13A0...0x13FF, 0xAB70...0xABBF, 0x2C80...0x2CFF, 0xA4D0...0xA4FF, 0x1400...0x167F, 0x10400...0x1044F:
                     other = true
                 default: break
                 }
             }
-            return latin && other
+            return latin && other && !units.contains(String(word))
         }
     }
+
+    /// "10 µm": the sign of a millionth is a Greek letter.
+    private static let units: Set<String> = ["\u{3BC}m", "\u{3BC}s", "\u{3BC}g", "\u{3BC}l", "\u{3BC}a", "\u{3BC}v", "\u{3BC}f", "k\u{3C9}"]
 
     static func isTextInput(_ element: UIElement) -> Bool {
         ElementRoles.textRoles.contains(ElementRoles.canonical(element.role))
@@ -766,7 +820,7 @@ enum SafetyLexicon {
     static func displayText(_ text: String) -> String {
         let visible = String(String.UnicodeScalarView(text.unicodeScalars.filter { !isInvisible($0) }))
         let single = visible.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
-        return single.count > 80 ? String(single.prefix(79)) + "…" : single
+        return single.count > maxShown ? String(single.prefix(maxShown - 1)) + "…" : single
     }
 
     /// The first phrase of `phrases` (already in match form) that appears as whole words in `text`.
@@ -792,7 +846,7 @@ enum SafetyLexicon {
 
     // MARK: - Helpers
 
-    private static func prepared(_ phrases: [String]) -> [String] {
+    static func prepared(_ phrases: [String]) -> [String] {
         var seen = Set<String>()
         return phrases.map(matchForm).filter { !$0.isEmpty && seen.insert($0).inserted }
     }
@@ -801,7 +855,7 @@ enum SafetyLexicon {
         scalar.properties.generalCategory == .format || scalar.properties.isDefaultIgnorableCodePoint
     }
 
-    /// Cyrillic and Greek letters that look like Latin ones, mapped to them.
+    /// Cyrillic, Greek and phonetic letters that look like Latin ones, and small capitals, mapped to them.
     private static let confusables: [Unicode.Scalar: Unicode.Scalar] = {
         let pairs: [(UInt32, Character)] = [
             // Cyrillic capitals
@@ -818,6 +872,12 @@ enum SafetyLexicon {
             // Greek small
             (0x03B1, "a"), (0x03BF, "o"), (0x03C1, "p"), (0x03B9, "i"), (0x03BA, "k"), (0x03BD, "v"), (0x03C5, "u"),
             (0x03C7, "x"), (0x03F2, "c"), (0x03F3, "j"),
+            // Phonetic letters and small capitals
+            (0x0251, "a"), (0x0261, "g"), (0x0269, "i"), (0x028B, "v"), (0x1D00, "a"), (0x0299, "b"), (0x1D04, "c"), (0x1D05, "d"), (0x1D07, "e"),
+            (0xA730, "f"), (0x0262, "g"), (0x029C, "h"), (0x026A, "i"), (0x1D0A, "j"), (0x1D0B, "k"), (0x029F, "l"), (0x1D0D, "m"), (0x0274, "n"),
+            (0x1D0F, "o"), (0x1D18, "p"), (0x0280, "r"), (0xA731, "s"), (0x1D1B, "t"), (0x1D1C, "u"), (0x1D20, "v"), (0x1D21, "w"), (0x028F, "y"),
+            (0x1D22, "z"), (0x025B, "e"), (0x0258, "e"), (0x0259, "e"), (0x025C, "e"), (0x212E, "e"), (0x0282, "s"), (0x0256, "d"), (0x0273, "n"),
+            (0x027E, "r"), (0x0288, "t"), (0x0290, "z"), (0x0254, "o"), (0x0131, "i"), (0x0142, "l"), (0x026B, "l"), (0x0266, "h"), (0x029D, "j"),
         ]
         var map: [Unicode.Scalar: Unicode.Scalar] = [:]
         for (code, latin) in pairs {

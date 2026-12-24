@@ -39,7 +39,7 @@ private func start(_ http: FakeHTTP, _ host: FakeHost, usage: UsageRecorder? = n
 }
 
 /// Time for what was just written to be read.
-private func letItArrive() async { try? await Task.sleep(for: .milliseconds(50)) }
+private func letItArrive() async { try? await Task.sleep(for: .milliseconds(100)) }
 
 /// Until the client has read a response to its end, good or bad (it counts its usage then), and the planner after it.
 private func letItEnd(_ meter: UsageRecorder) async {
@@ -457,8 +457,10 @@ struct StreamedCallsNextTests {
         let tell = ScriptedCall("u1", "tell_user", #"{"text":"Scrivo."}"#, toolset: nil)
         let http = FakeHTTP([.open(started + toolCall(click) + half(1)), PlannerSSE.done()])
         let host = FakeHost()
+        let isWritten = LockedFlag()
         host.duringPerform = { action in
             switch action {
+            case clicked: _ = await eventually { isWritten.isSet }
             case typed: http.write(toolCall(tell, 3)) // while it is typed: known only to be a sentence
             case entered: http.finish(ending())
             default: break
@@ -469,6 +471,7 @@ struct StreamedCallsNextTests {
         #expect(await eventually { host.performed == [clicked] })
         #expect(host.nexts == [.unknown])
         http.write(SSE.inputJSONDelta(#"ta"}"#, index: 1) + SSE.blockStop(index: 1) + toolCall(typing, 2))
+        isWritten.set()
         #expect(await eventually { host.performed.count == 3 && host.told == ["Scrivo."] })
         http.write(toolCall(enter, 4))
         #expect(await run.value.ending == .replied)

@@ -34,7 +34,7 @@ public enum GateReasonCode: String, Sendable, CaseIterable {
     case deciderInterrupted = "decider_interrupted", coordinateClickWithoutDecider = "coordinate_click_without_decider"
     case dropOnTrash = "drop_on_trash", dropUpload = "drop_upload", dragUnidentifiedEnd = "drag_unidentified_end"
     case dropTargetMissing = "drop_target_missing", alternateClick = "alternate_click", invalidClickCount = "invalid_click_count"
-    case openExecutable = "open_executable"
+    case openExecutable = "open_executable", fileUpload = "file_upload", deleteAll = "delete_all"
 }
 
 /// A verdict with the code of its reason: `SafetyGate.decide` returns it; `evaluate` returns only `verdict`, so

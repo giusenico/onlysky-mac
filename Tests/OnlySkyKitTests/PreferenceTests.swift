@@ -83,7 +83,7 @@ struct PreferenceTests {
         #expect(made.leftNoTrace)
     }
 
-    @Test("Said to the open microphone: at once with OnlySky's name, else the judge says", arguments: [AddresseeVerdict?.none, .forAssistant, .notForAssistant, .unknown])
+    @Test("Said to the open microphone, and approved with a click (`LastingInstructionTests`): with OnlySky's name, else the judge says", arguments: [AddresseeVerdict?.none, .forAssistant, .notForAssistant, .unknown])
     func said(_ verdict: AddresseeVerdict?) async throws {
         let made = try await make([(verdict == nil ? "OnlySky, ricorda" : "Ricorda") + " che per la posta uso Outlook."], verdicts: verdict.map { [$0] } ?? [])
         made.rig.listener.hear(0)
@@ -108,7 +108,7 @@ struct PreferenceTests {
     func whileRunning() async throws {
         let (started, go) = (Latch(), Latch())
         let planner = FakePlanner([.call { started.signal(); await go.wait() }, .instructions], outcome: .done(summary: "Fatto."))
-        let made = try await make(["OnlySky, ricorda che per la posta uso Outlook."], ["Rispondi breve"], planner: planner)
+        let made = try await make(["OnlySky, ricorda che per la posta uso Outlook."], ["Rispondi breve"], planner: planner, voices: FakeVoices([.owner]))
         let session = made.rig.session
         let task = Task { await session.handle(utterance: Sample.modelUtterance) }
         await started.wait()

@@ -60,6 +60,48 @@ struct AppResolverTests {
         #expect(AppResolver.resolve("notes", among: apps)?.bundleID == "b")
     }
 
+    // MARK: Look-alikes
+
+    static let home = FileManager.default.homeDirectoryForCurrentUser.path
+
+    func app(_ name: String, at path: String?, running: Bool = false, bundle: String) -> AppCandidate {
+        AppCandidate(names: [name], url: path.map { URL(fileURLWithPath: $0) }, bundleID: bundle, isRunning: running)
+    }
+
+    @Test("an app of the same name that runs from elsewhere is not taken for the installed one", arguments: [
+        "/Applications/Notes.app", "/Applications/Utilities/Notes.app", "/System/Applications/Notes.app",
+        "/System/Library/CoreServices/Notes.app", "\(home)/Applications/Notes.app",
+    ], [
+        "\(home)/Downloads/Notes.app", "/Volumes/Notes/Notes.app", "/private/var/folders/x/AppTranslocation/y/d/Notes.app",
+        "/ApplicationsOld/Notes.app", "/Applications/../Users/Shared/Notes.app", nil,
+    ])
+    func lookAlike(installed: String, elsewhere: String?) {
+        let real = app("Notes", at: installed, bundle: "real")
+        let fake = app("Notes", at: elsewhere, running: true, bundle: "fake")
+        for apps in [[real, fake], [fake, real]] {
+            #expect(AppResolver.resolve("notes", among: apps)?.bundleID == "real")
+            // Heard as part of the name, too.
+            #expect(AppResolver.resolve("not", among: apps)?.bundleID == "real")
+        }
+    }
+
+    @Test("nor when the name was misheard, whatever bundle ID it claims")
+    func lookAlikeMisheard() {
+        let real = app("Claude", at: "/Applications/Claude.app", bundle: "com.anthropic.claude")
+        let fake = app("Claude", at: "\(Self.home)/Downloads/Claude.app", running: true, bundle: "com.anthropic.claude")
+        for query in ["clade", "iCloud"] {
+            for apps in [[real, fake], [fake, real]] { #expect(AppResolver.resolve(query, among: apps) == real, "\(query)") }
+        }
+    }
+
+    @Test("a better match still comes first wherever it is, and an app found only elsewhere is still opened")
+    func elsewhereOnly() {
+        let built = app("Notes", at: "\(Self.home)/Developer/Build/Notes.app", bundle: "built")
+        let running = app("Notes", at: "/Volumes/Notes/Notes.app", running: true, bundle: "running")
+        #expect(AppResolver.resolve("notes", among: [built, app("Notes Exporter", at: "/Applications/Notes Exporter.app", bundle: "x")]) == built)
+        #expect(AppResolver.resolve("notes", among: [built, running]) == running)
+    }
+
     @Test("too-short partial queries and unknown names resolve to nothing")
     func noMatch() {
         let apps = [app("Safari"), app("Mail")]

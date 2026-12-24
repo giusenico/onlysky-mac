@@ -109,6 +109,7 @@ struct EscalationSecretsTests {
         }
         #expect(launcher.requests.allSatisfy { request in
             !request.arguments.joined().contains("SENTINEL") && !request.environment.values.joined().contains("SENTINEL")
+                && !String(decoding: request.standardInput ?? Data(), as: UTF8.self).contains("SENTINEL")
         })
     }
 

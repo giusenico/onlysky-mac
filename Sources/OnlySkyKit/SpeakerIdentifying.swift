@@ -59,8 +59,8 @@ public final class VoiceIdentifier: SpeakerIdentifying {
     private let recognizer: SpeakerRecognizer
     private let store: VoiceprintStore
     private let modelOnDisk: @Sendable () -> Bool
-    /// What the file held when it was last read; nil: not read yet, or gone since.
-    private let read = LockedState<OwnerVoice??>(nil)
+    /// What the file held when it was last read; nil: not read yet, not readable, or gone since.
+    private let read = LockedState<OwnerVoice?>(nil)
 
     public convenience init(store: VoiceprintStore) {
         self.init(store: store, recognizer: SpeakerRecognizer(), modelOnDisk: { SpeakerRecognizer.isModelCached })
@@ -101,7 +101,7 @@ public final class VoiceIdentifier: SpeakerIdentifying {
 
     public func saveVoice(_ voice: OwnerVoice) throws {
         try store.save(voice)
-        read.withLock { $0 = .some(voice) }
+        read.withLock { $0 = voice }
     }
 
     public func forgetVoice() throws {
@@ -109,7 +109,7 @@ public final class VoiceIdentifier: SpeakerIdentifying {
         read.withLock { $0 = nil }
     }
 
-    /// Read once, and again when the file comes back after it was gone.
+    /// Read once, and again while it could not be read or after it was gone.
     private var ownerVoice: OwnerVoice? {
         let isThere = FileManager.default.fileExists(atPath: store.url.path)
         return read.withLock { known in
@@ -118,9 +118,8 @@ public final class VoiceIdentifier: SpeakerIdentifying {
                 return nil
             }
             if let known { return known }
-            let voice = store.load()
-            known = .some(voice)
-            return voice
+            known = store.load()
+            return known
         }
     }
 }

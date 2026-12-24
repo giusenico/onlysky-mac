@@ -156,7 +156,7 @@ struct SafetyGateMailTests {
     @Test("defaults: mail clients are in mailBundleIDs, not in messagingBundleIDs; both lists are configurable")
     func defaults() async {
         let policy = SafetyPolicy.default
-        #expect(policy.mailBundleIDs == ["com.apple.mail", "com.microsoft.Outlook"])
+        #expect(policy.mailBundleIDs.isSuperset(of: ["com.apple.mail", "com.microsoft.Outlook", "org.mozilla.thunderbird", "com.readdle.SparkDesktop"]))
         #expect(!policy.messagingBundleIDs.contains("com.apple.mail"))
         #expect(!policy.messagingBundleIDs.contains("com.microsoft.Outlook"))
         for id in ["com.apple.MobileSMS", "net.whatsapp.WhatsApp", "ru.keepcoder.Telegram", "com.tinyspeck.slackmacgap",

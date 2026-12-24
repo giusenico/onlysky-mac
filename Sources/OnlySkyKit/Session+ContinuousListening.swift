@@ -533,7 +533,11 @@ extension Session {
     }
 
     func isListening(_ generation: Int) -> Bool {
-        shared.withLock { $0.openMic.generation == generation && $0.openMic.status == .on && !$0.stopped }
+        shared.withLock { Self.isListening($0, generation) }
+    }
+
+    static func isListening(_ state: Shared, _ generation: Int) -> Bool {
+        state.openMic.generation == generation && state.openMic.status == .on && !state.stopped
     }
 
     /// A turn is running or about to (push-to-talk included): speech is for the running task.
@@ -618,11 +622,16 @@ extension Session {
             stopDrawing()
             return
         }
+        if !runsNow, stopsMemoryQuestion(text) { return }
         if !deps.router.grammar.isStop(text, whileRunning: runsNow) {
             // With OnlySky's name in front the grammar does not take it for a stop («OnlySky, fermati»).
             let bare = Self.bareWords(text)
             if deps.router.grammar.isStop(bare, whileRunning: runsNow) {
                 dispatch(bare, recorder: recorder.saying(bare), ownerActs: nil, startedWhileRunning: runsNow, listening: note)
+                return
+            }
+            if runsNow, !stopsListening, let stop = stopAmongWords(text) {
+                dispatch(stop, recorder: recorder.saying(stop), ownerActs: nil, startedWhileRunning: true, listening: note)
                 return
             }
             guard await mayCommand(speaker, generation: generation) else {
@@ -670,7 +679,7 @@ extension Session {
         if let own = ownWordsAfterDrop(text) {
             if running || background, let stop = stopWord(inFrontOf: text) {
                 dispatch(stop, recorder: recorder.saying(stop), ownerActs: nil, startedWhileRunning: running, listening: note)
-                if await takesOwnWords(own, of: speaker) { return }
+                if await takesOwnWords(own, of: speaker, generation: generation) { return }
             } else if await takesOwnWordsBySpeech(own, context: context, speaker: speaker, generation: generation) {
                 return
             }
@@ -904,7 +913,7 @@ extension Session {
             return
         }
         guard let request else { return }
-        if isAboutItself(request), await takesOwnWords(request, of: speaker) { return }
+        if isAboutItself(request), await takesOwnWords(request, of: speaker, generation: generation) { return }
         let instant = if case .instant = deps.router.route(request, snapshot: nil) { true } else { false }
         if !instant {
             switch filter.judge(text, context: OpenMicContext(turnRunning: true)) {

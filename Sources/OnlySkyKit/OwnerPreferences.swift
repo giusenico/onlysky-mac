@@ -77,7 +77,18 @@ public final class OwnerPreferences: Sendable {
         return gone
     }
 
-    /// False: there was nothing to forget.
+    /// Of these very `lines`, the ones still there, now forgotten.
+    func forget(_ lines: [String]) -> [String] {
+        let (gone, left) = list.withLock { all -> ([String], [String]) in
+            let gone = all.filter(lines.contains)
+            all.removeAll(where: lines.contains)
+            return (gone, all)
+        }
+        if !gone.isEmpty { changed(left) }
+        return gone
+    }
+
+    /// Those that were there.
     func forgetAll() -> [String] {
         let gone = list.withLock { lines in
             defer { lines = [] }
@@ -85,6 +96,24 @@ public final class OwnerPreferences: Sendable {
         }
         if !gone.isEmpty { changed([]) }
         return gone
+    }
+
+    /// The lines `command` would add, or drop (`toForget`); nil when it would change nothing: it is refused, there is no room, or none is about that.
+    func change(_ command: PreferenceCommand) -> (lines: [String], toForget: Bool)? {
+        let (kept, gone): ([String], [String])
+        switch command {
+        case .recall: return nil
+        case .remember(let line):
+            let line = Self.clean(line)
+            kept = lines.filter { TextNormalizer.normalize($0) != TextNormalizer.normalize(line) } + [line]
+            guard !line.isEmpty, line.count <= Self.maxLineLength, !PreferencePhrases.dropsConfirmations(line), Self.kept(kept).count == kept.count,
+                  kept.count > lines.count else { return nil }
+            return ([line], false)
+        case .forget(let subject):
+            gone = PreferencePhrases.lines(about: subject, in: lines).sorted().map { lines[$0] }
+        case .forgetAll: gone = lines
+        }
+        return gone.isEmpty ? nil : (gone, true)
     }
 
     private static func clean(_ line: String) -> String {

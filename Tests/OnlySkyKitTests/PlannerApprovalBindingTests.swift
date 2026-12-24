@@ -212,10 +212,19 @@ struct PlannerApprovalCoverageTests {
         #expect(r.actor.performed == [Bound.clickA])
     }
 
-    @Test("A drag: covered when the approved control is its drop end, not when it is the dragged item")
+    @Test("A drag: covered when the approved control is its drop end and the summary names what is dragged, not when it is the dragged item")
     func dragDropEnd() async {
         let drag = GestureSample.drag
-        let onDrop = rig([.confirmAt(Bound.summary, GestureSample.drop), .perform(drag)], live: [GestureSample.trash, GestureSample.photo, GestureSample.trash])
+        // What ends there was never said: the drag shows its own panel.
+        let unnamed = rig(
+            [.confirmAt(Bound.summary, GestureSample.drop), .perform(drag)],
+            live: [GestureSample.trash, GestureSample.photo, GestureSample.trash, GestureSample.photo, GestureSample.trash]
+        )
+        #expect(await boundedRun(unnamed.harness))
+        #expect(unnamed.harness.confirmer.asked.count == 2)
+        let onDrop = rig(
+            [.confirmAt("Sposto foto.jpg nel Cestino", GestureSample.drop), .perform(drag)], live: [GestureSample.trash, GestureSample.photo, GestureSample.trash]
+        )
         #expect(await boundedRun(onDrop.harness))
         #expect(onDrop.harness.confirmer.asked.count == 1)
         #expect(onDrop.actor.performed == [drag])
@@ -331,6 +340,39 @@ struct PlannerSendApprovalTests {
     func saysSending(_ summary: String) async {
         let (harness, _) = await run([.confirmAt(summary, nil), .perform(Self.send)])
         #expect(harness.confirmer.asked.count == 1)
+    }
+
+    @Test("What is sent and the summary does not say is on the panel, whole", arguments: [
+        ("Invio il messaggio a Marta", "Ci sentiamo dopo?"), (Self.sending, nil), ("Chiudo il banner dei cookie", nil),
+    ] as [(String, String?)])
+    func shown(_ summary: String, _ text: String?) async {
+        let (harness, _) = await run([.confirmAt(summary, nil), .perform(Self.send)])
+        #expect(harness.confirmer.asked.first?.sentText == text)
+    }
+
+    @Test("Where the field cannot be read, what OnlySky wrote is shown, the recipient too")
+    func shownFromDraft() async {
+        let mute = UIElement(id: 1, role: "AXTextArea", label: "Messaggio", value: nil, frame: CGRect(x: 300, y: 700, width: 400, height: 24),
+                             enabled: true, focused: true, secure: false)
+        let table = Sample.snapshot(app: "Telegram", bundleID: "ru.keepcoder.Telegram", title: "Nadia", elements: [mute])
+        let steps: [FakePlanner.Step] = [
+            .perform(.type(element: nil, text: "Marta Rossi")), .perform(.type(element: nil, text: "Ecco i dati")),
+            .confirmAt("Invio il messaggio a Marta", nil), .perform(Self.send),
+        ]
+        let r = rig(steps, live: [], profile: .relaxed, reader: FakeReader(table))
+        #expect(await boundedRun(r.harness))
+        #expect(r.harness.confirmer.asked.map(\.sentText) == ["Marta Rossi\nEcco i dati"])
+    }
+
+    @Test("Another click on what was approved is another action: more than one, with the other button, with a modifier", arguments: [
+        Action.pointerClick(x: 1_100, y: 710, button: .left, count: 2, modifiers: []), .pointerClick(x: 1_100, y: 710, button: .right, count: 1, modifiers: []),
+        .pointerClick(x: 1_100, y: 710, button: .left, count: 1, modifiers: [.alt]),
+    ])
+    func otherClicks(click: Action) {
+        let button = WebSample.buy
+        let approval = PlannerApproval(control: button, send: nil, bundleID: "a.b", windowTitle: "x", summary: "Compro il biglietto")
+        #expect(!approval.isSameClick(click))
+        #expect(approval.isSameClick(.clickPoint(x: 1_100, y: 710)) && approval.isSameClick(.pointerClick(x: 1_100, y: 710, button: .left, count: 1, modifiers: [])))
     }
 
     @Test("Asked again in another chat, in another app, with another text")

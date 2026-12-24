@@ -39,15 +39,23 @@ extension Session {
                 return true
             }
         }
-        return await takesOwnWords(text, of: speaker)
+        return await takesOwnWords(text, of: speaker, generation: generation)
     }
 
-    /// The same, for words known to be for OnlySky, in the voice of `speaker`.
-    func takesOwnWords(_ text: String, of speaker: SentenceSpeaker?) async -> Bool {
-        if preferenceCommand(text) != nil, await speaker?.verdict(timing: timing) == .other {
+    /// The same, for words known to be for OnlySky, in the voice of `speaker`. What lasts beyond a turn is the owner's to say: a voice that is
+    /// not surely theirs (none learned, not sure, a video playing) is asked about with a click.
+    func takesOwnWords(_ text: String, of speaker: SentenceSpeaker?, generation: Int) async -> Bool {
+        guard let command = preferenceCommand(text) else { return takesOwnWords(text) }
+        let verdict = await speaker?.verdict(timing: timing)
+        // A double Escape came while the voice was being told apart.
+        guard isListening(generation) else { return true }
+        switch verdict {
+        case .owner: return takesOwnWords(text)
+        case .other:
             emit(.voiceNotice(Messages.preferencesOfOwner))
             return true
+        case .unsure(leansToOwner: true) where speaker.map({ followsOwner($0) }) == true: return takesOwnWords(text)
+        case .unsure, nil: return asksBeforeChanging(command, whileListening: generation) || takesOwnWords(text)
         }
-        return takesOwnWords(text)
     }
 }

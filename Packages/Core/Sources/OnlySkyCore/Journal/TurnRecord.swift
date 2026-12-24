@@ -72,7 +72,10 @@ public struct TurnRecorder: Sendable {
     public mutating func append(_ action: Action, outcome: ActionOutcome, target: UIElement? = nil) {
         switch outcome {
         case .ok: append(action, outcome: "ok", target: target)
-        case .staleTarget: append(action, outcome: "staleTarget", target: target)
+        // Nothing was typed: like a denied one, its text is nobody's business.
+        case .staleTarget:
+            record.actions.append(Self.render(action, redactingText: true))
+            record.outcomes.append("staleTarget")
         case .failed(let reason): append(action, outcome: "failed: \(reason)", target: target)
         }
     }

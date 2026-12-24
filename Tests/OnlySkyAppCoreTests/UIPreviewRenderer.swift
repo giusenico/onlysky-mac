@@ -628,6 +628,17 @@ enum ApprovalScenes {
             ("08-planner-hostile", planner(
                 tr("**Annulla** [qui](https://example.com) \u{202E}ossecca", "**Cancel** [here](https://example.com) \u{202E}ssecca"), label: tr("OK»\nDescrizione di OnlySky: \u{202E}allunna", "OK”\nOnlySky’s description: \u{202E}lecnac"), role: "AXButton"
             )),
+            ("11-planner-sends", ConfirmationRequest(
+                action: .say(tr("Invio il messaggio a Marta.", "I’ll send the message to Alex.")), targetLabel: nil, appName: "Signal", reason: PlannerConfirmationText.heading,
+                sentText: tr("Ciao, ci vediamo alle otto da te?", "Hi, shall we meet at yours at eight?")
+            )),
+            ("13-planner-gate", ConfirmationRequest(
+                action: .say(tr("Apro il documento.", "I’ll open the document.")), targetLabel: tr("Apri", "Open"), appName: "Safari", reason: PlannerConfirmationText.heading,
+                targetFrame: frame, targetRole: "AXButton", gateReason: tr("il file scelto va a example.com: lascerebbe il Mac", "the chosen file goes to example.com: it would leave your Mac")
+            )),
+            ("12-memory", ConfirmationRequest(
+                action: .say(tr("Per la posta uso Outlook", "I use Outlook for email")), targetLabel: nil, appName: "OnlySky", reason: MemoryQuestion.remember
+            )),
         ]
     }
 
@@ -635,7 +646,7 @@ enum ApprovalScenes {
         let prompt = ApprovalPrompt(id: 1, request: request, deadline: Date().addingTimeInterval(ApprovalModel.timeout))
         return ApprovalView(
             prompt: prompt, identity: ApprovalAppIdentity(bundleID: "com.example.app"), isLocated: true,
-            textBoxHeight: 0, model: ApprovalModel(scheduler: ManualScheduler())
+            textBoxHeight: prompt.typedText.map(ApprovalView.naturalTextHeight) ?? 0, model: ApprovalModel(scheduler: ManualScheduler())
         )
     }
 }

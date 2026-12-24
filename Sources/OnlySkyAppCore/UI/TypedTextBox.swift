@@ -34,7 +34,6 @@ final class TypedTextScrollView: NSScrollView {
         textView.isHorizontallyResizable = false
         textView.autoresizingMask = [.width]
         textView.textContainer?.widthTracksTextView = true
-        textView.setAccessibilityLabel(ApprovalPrompt.typedHeader)
         documentView = textView
         hasVerticalScroller = true
         hasHorizontalScroller = false
@@ -61,7 +60,9 @@ final class TypedTextScrollView: NSScrollView {
         if let observer { NotificationCenter.default.removeObserver(observer) }
     }
 
-    func show(_ text: String) {
+    /// `header`: what the text is, for VoiceOver.
+    func show(_ text: String, header: String = ApprovalPrompt.typedHeader) {
+        textView.setAccessibilityLabel(header)
         guard textView.string != text else { return }
         textView.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: Self.attributes))
         reportedOverflow = nil
@@ -132,6 +133,7 @@ final class TypedTextScrollView: NSScrollView {
 struct TypedTextBox: NSViewRepresentable {
     let promptID: Int
     let text: String
+    let header: String
     let scrollRequest: ApprovalScrollRequest?
     let model: ApprovalModel
 
@@ -162,13 +164,13 @@ struct TypedTextBox: NSViewRepresentable {
             guard let model, model.prompt?.id == id, let cgEvent = event.cgEvent else { return }
             model.userScrolledTypedText(ApprovalKeyEvent(cgEvent: cgEvent, timestamp: event.timestamp))
         }
-        view.show(text)
+        view.show(text, header: header)
         context.coordinator.handledScrollID = scrollRequest?.id
         return view
     }
 
     func updateNSView(_ view: TypedTextScrollView, context: Context) {
-        view.show(text)
+        view.show(text, header: header)
         guard let request = scrollRequest, request.id != context.coordinator.handledScrollID else { return }
         context.coordinator.handledScrollID = request.id
         view.perform(request.kind)

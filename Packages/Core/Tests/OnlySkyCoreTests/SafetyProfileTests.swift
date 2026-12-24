@@ -347,11 +347,11 @@ struct SafetyProfileAllowedTests {
         await strictAsksRelaxedAllows(.key(chord([], "return")), nil, ctx(), .activationWithoutFocus)
     }
 
-    @Test("generic affirmatives and activation keys no longer read the window")
+    @Test("generic affirmatives read the window only for what is grave, activation keys no longer do")
     func windowText() async {
-        let window = ["Eliminare definitivamente 12 elementi?"]
-        await strictAsksRelaxedAllows(.press(1), element(1, "OK"), ctx(window: window), .windowText)
-        await strictAsksRelaxedAllows(.press(1), element(1, "Continua"), ctx(window: window), .windowText)
+        let window = ["Eliminare definitivamente 12 elementi?"], light = ["Inviare la segnalazione?"]
+        await strictAsksRelaxedAllows(.press(1), element(1, "OK"), ctx(window: light), .windowText)
+        await strictAsksRelaxedAllows(.press(1), element(1, "Continua"), ctx(window: light), .windowText)
         await strictAsksRelaxedAllows(.key(chord([], "return")), field("Nome"), ctx(window: window), .windowText)
     }
 

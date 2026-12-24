@@ -236,6 +236,32 @@ extension JSONValue: ExpressibleByNilLiteral, ExpressibleByBooleanLiteral, Expre
 }
 
 extension JSONValue {
+    /// Decoding calls itself once per level, and a few hundred overflow the stack. The deepest thing the app writes, its tools, has ten.
+    static let maxDepth = 64
+
+    /// True when the arrays and objects of `json` are nested past `maxDepth`: to ask before decoding it. One pass over the bytes, valid
+    /// JSON or not; brackets inside a string are text. A zero byte is refused too: no JSON has one, but the decoder takes it for UTF-16, where
+    /// this count would not hold.
+    static func isTooDeep(_ json: String) -> Bool {
+        var (depth, inString, escaped) = (0, false, false)
+        for byte in json.utf8 {
+            if byte == 0 { return true }
+            if inString {
+                if escaped { escaped = false } else if byte == UInt8(ascii: "\\") { escaped = true } else if byte == UInt8(ascii: "\"") { inString = false }
+                continue
+            }
+            switch byte {
+            case UInt8(ascii: "\""): inString = true
+            case UInt8(ascii: "["), UInt8(ascii: "{"):
+                depth += 1
+                if depth > maxDepth { return true }
+            case UInt8(ascii: "]"), UInt8(ascii: "}"): depth -= 1
+            default: break
+            }
+        }
+        return false
+    }
+
     /// The value at `key` when this is an object, else nil.
     subscript(key: String) -> JSONValue? {
         guard case .object(let fields) = self else { return nil }

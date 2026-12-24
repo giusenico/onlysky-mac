@@ -71,6 +71,7 @@ struct EnglishKitTextsTests {
             Messages.learnVoiceFirst, Messages.voiceModelFirst, Messages.onlyOwnerOn, Messages.onlyOwnerOff, Messages.onlyOwnerGone,
             Messages.onlyOwnerForgotten, Messages.speakerUnavailable, Messages.enrolmentUnclear, Messages.enrolmentStopped, Messages.enrolmentMicrophoneOff,
             Messages.enrolmentReplaced, Messages.enrolmentFailed(Self.error),
+            Messages.rememberedLater, Messages.memoryUnchanged, MemoryQuestion.remember, MemoryQuestion.forget,
         ]
         let planner: [String] = [
             Messages.guidanceStarting, Messages.guidanceEndedByEscape, Messages.guidanceRunCap(seconds: 45), Messages.guidanceRunCap(seconds: 60),

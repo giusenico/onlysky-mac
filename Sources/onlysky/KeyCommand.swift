@@ -67,6 +67,9 @@ enum KeyCommand {
         }
         print(tr("chiave salvata nel Portachiavi (servizio \(KeychainStore.defaultService))",
             "key saved in the Keychain (service \(KeychainStore.defaultService))"))
+        // The Keychain lets in the program that wrote the key. This one is not signed like the app: another program can load code into it.
+        print(tr("Se usi l'app, conviene inserirla in Impostazioni › Chiave API: così la legge solo l'app.",
+            "If you use the app, it’s better to enter it in Settings › API Key: then only the app can read it."))
         exit(0)
     }
 

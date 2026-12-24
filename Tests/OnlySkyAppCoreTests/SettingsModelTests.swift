@@ -3,6 +3,8 @@ import Combine
 import Foundation
 import OnlySkyContract
 import OnlySkyCore
+import OnlySkyKit
+import OnlySkyPlatform
 import Testing
 @testable import OnlySkyAppCore
 
@@ -202,6 +204,13 @@ struct SettingsModelTests {
         _ = settings.requestMode(.act)                           // needs explanation: no change
         #expect(count == 3)
         withExtendedLifetime(token) {}
+    }
+
+    @Test("A chat app no list knows is one by its own word, in the app as in the command line")
+    func declaredChats() {
+        let messages = "com.apple.MobileSMS"
+        #expect(SettingsModel(store: freshStore()).configuration.policy.declaresMessaging(messages) == SharedSettings().policy.declaresMessaging(messages))
+        #expect(SettingsModel(store: freshStore()).configuration.policy.declaresMessaging(messages) == AppCategory.isSocial(messages))
     }
 
     @Test("The session configuration carries mode, limits, policy sets and profile, spoken replies and talk key")

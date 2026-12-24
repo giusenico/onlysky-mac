@@ -79,6 +79,7 @@ struct StreamAssembler {
 
     mutating func handle(_ event: SSEEvent) throws -> [StreamEvent] {
         guard !isComplete else { return [] }
+        guard !JSONValue.isTooDeep(event.data) else { throw ClaudeError.malformedStream }
         let data = Data(event.data.utf8)
         let name = event.event ?? (try? JSONDecoder().decode(TypeOnly.self, from: data))?.type
         switch name {
@@ -115,8 +116,11 @@ struct StreamAssembler {
             }
         case "content_block_stop":
             let payload = try decode(ContentBlockStopPayload.self, data)
-            if let raw = openBlocks.removeValue(forKey: payload.index) { completedBlocks.append(raw.value) }
-            guard let block = toolBlocks.removeValue(forKey: payload.index) else { return [] }
+            let (raw, tool) = (openBlocks.removeValue(forKey: payload.index), toolBlocks.removeValue(forKey: payload.index))
+            // The input is JSON inside JSON: whole only now, and decoded here and by whoever takes the call.
+            guard !JSONValue.isTooDeep(raw?.inputJSON ?? tool?.json ?? "") else { throw ClaudeError.malformedStream }
+            if let raw { completedBlocks.append(raw.value) }
+            guard let block = tool else { return [] }
             return [.toolUse(id: block.id, name: block.name, inputJSON: block.json.isEmpty ? "{}" : block.json)]
         case "message_delta":
             let payload = try decode(MessageDeltaPayload.self, data)
@@ -134,12 +138,12 @@ struct StreamAssembler {
         }
     }
 
-    /// Usage counts in `message_delta` are cumulative: a present field replaces the earlier value.
+    /// Usage counts in `message_delta` are cumulative: a present field replaces the earlier value. One below zero is none.
     private mutating func merge(_ usage: UsagePayload) {
-        if let value = usage.inputTokens { inputTokens = value }
-        if let value = usage.cacheReadInputTokens { cacheReadTokens = value }
-        if let value = usage.cacheCreationInputTokens { cacheWriteTokens = value }
-        if let value = usage.outputTokens { outputTokens = value }
+        if let value = usage.inputTokens { inputTokens = max(0, value) }
+        if let value = usage.cacheReadInputTokens { cacheReadTokens = max(0, value) }
+        if let value = usage.cacheCreationInputTokens { cacheWriteTokens = max(0, value) }
+        if let value = usage.outputTokens { outputTokens = max(0, value) }
     }
 
     /// Error events map to the case of their nominal HTTP status (`overloaded_error` is a 529); the

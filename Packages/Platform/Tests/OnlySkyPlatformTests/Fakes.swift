@@ -104,6 +104,20 @@ final class FakeAXNode: AXNode {
     var whole: String?
     func readWholeText(maxCharacters: Int) -> String? { whole.map { String($0.prefix(maxCharacters)) } }
 
+    /// The attributes read one by one, and those that were asked for, in order.
+    var attributes: [AXSingleAttribute: String] = [:]
+    private(set) var attributeReads: [AXSingleAttribute] = []
+    var onAttributeRead: (() -> Void)?
+    func readAttribute(_ attribute: AXSingleAttribute) -> String? {
+        attributeReads.append(attribute)
+        onAttributeRead?()
+        return attributes[attribute]
+    }
+    func with(_ attribute: AXSingleAttribute, _ value: String) -> FakeAXNode {
+        attributes[attribute] = value
+        return self
+    }
+
     /// Every node of the subtree, self included.
     var subtree: [FakeAXNode] { [self] + children.flatMap(\.subtree) }
 }
@@ -221,12 +235,15 @@ final class FakeActorEnvironment: ActorEnvironment, @unchecked Sendable {
     var onLayoutLookup: (() -> Void)?
     var onMove: (() -> Void)?
     var onScroll: (() -> Void)?
+    var onType: (() -> Void)?
+    /// Called at every live read of the app in front.
+    var onFrontmostRead: (() -> Void)?
 
     /// Everything done, in order, across the separate logs below.
     private(set) var trace: [TraceEntry] = []
     func note(_ entry: TraceEntry) { trace.append(entry) }
-    /// The clock glides are measured against: moved only by their own waits.
-    private(set) var clock: TimeInterval = 1000
+    /// The clock glides are measured against: moved only by their own waits, and by a test.
+    var clock: TimeInterval = 1000
     /// Every step of the pointer towards a target, with the position its deltas are measured from.
     private(set) var steps: [(from: CGPoint?, to: CGPoint)] = []
 
@@ -254,7 +271,7 @@ final class FakeActorEnvironment: ActorEnvironment, @unchecked Sendable {
 
     func canPostEvents() -> Bool { postingAllowed }
     var frontmostReader: FrontmostReader {
-        FrontmostReader(accessibility: { [unowned self] in self.frontmost }, workspace: { [unowned self] in self.workspaceFrontmost })
+        FrontmostReader(accessibility: { [unowned self] in self.onFrontmostRead?(); return self.frontmost }, workspace: { [unowned self] in self.workspaceFrontmost })
     }
     func snapshotPID(for snapshot: UISnapshot) -> pid_t? { snapshotPIDValue }
     func snapshotRetention(_ snapshot: UISnapshot) -> SnapshotRetention { retention }
@@ -317,7 +334,7 @@ final class FakeActorEnvironment: ActorEnvironment, @unchecked Sendable {
         return onPointer?(event) ?? true
     }
     func doubleClickInterval() async -> TimeInterval { doubleClickSeconds }
-    func typeText(_ text: String) async -> Bool { typed.append(text); note(.typed); return true }
+    func typeText(_ text: String) async -> Bool { typed.append(text); note(.typed); onType?(); return true }
     func pressKey(_ code: CGKeyCode, modifiers: Set<Modifier>) async -> Bool {
         keys.append(PostedKey(code: code, modifiers: modifiers)); note(.key); return true
     }

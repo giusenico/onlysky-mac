@@ -15,6 +15,7 @@ import Foundation
 import OnlySkyContract
 import OnlySkyCore
 import OnlySkyKit
+import OnlySkyPlatform
 
 /// The push-to-talk key (virtual key code of a right-hand modifier: right Option by default).
 /// Never ⌘: pressing the talk key is a barge-in, and ⌘ is in every shortcut.
@@ -74,10 +75,12 @@ public struct SessionConfiguration: Equatable, Sendable {
         self.quickReaction = quickReaction
     }
 
-    /// Core's policy with the user's excluded and sensitive apps and confirmation profile; every other field
-    /// keeps Core's default.
+    /// Core's policy with the user's excluded and sensitive apps and confirmation profile, and what each app says of itself; every other
+    /// field keeps Core's default.
     public var policy: SafetyPolicy {
-        SafetyPolicy(excludedBundleIDs: excludedBundleIDs, sensitiveBundleIDs: sensitiveBundleIDs, profile: safetyProfile)
+        var policy = SafetyPolicy(excludedBundleIDs: excludedBundleIDs, sensitiveBundleIDs: sensitiveBundleIDs, profile: safetyProfile)
+        policy.declaresMessaging = AppCategory.isSocial
+        return policy
     }
 
     /// Whether this configuration restricts anything `old` allowed: agisci → dry-run, any lower limit or

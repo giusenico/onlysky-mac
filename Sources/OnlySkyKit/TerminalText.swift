@@ -32,10 +32,15 @@ public enum TerminalText {
     /// printed whole (the owner approves what will be typed, not its head), with the character count of a
     /// `type`; labels, the app name and the reason stay clipped.
     public static func confirmationPrompt(_ request: ConfirmationRequest) -> String {
+        if let lines = MemoryQuestion.summary(in: request) {
+            return "\(request.reason) \(clean(lines, maxLength: actionMaxLength))\n\(question)"
+        }
+        let sent = request.sentText.map { "\n" + tr("testo che verrà inviato: ", "text that will be sent: ") + clean($0, maxLength: actionMaxLength) } ?? ""
+        let gate = request.gateReason.map { "\n" + tr("attenzione: ", "note: ") + clean($0, maxLength: 300) } ?? ""
         if let summary = PlannerConfirmationText.summary(in: request) {
             let app = request.appName.isEmpty ? "" : " (\(clean(request.appName, maxLength: 80)))"
             guard PlannerConfirmationText.isBound(request) else {
-                return "\(PlannerConfirmationText.heading)\(app): \(clean(summary, maxLength: 300))\n\(question)"
+                return "\(PlannerConfirmationText.heading)\(app): \(clean(summary, maxLength: 300))\(sent)\n\(question)"
             }
             // The control first (what is approved), then the model's sentence as OnlySky's description.
             let label = request.targetLabel.map { clean($0) } ?? ""
@@ -43,7 +48,7 @@ public enum TerminalText {
             let control = label.isEmpty ? tr("un \(role)", ActionWords.indefinite(role)) : tr("«\(label)»", "“\(label)”")
             let description = clean(summary, maxLength: 300)
             return "\(PlannerConfirmationText.heading)\(app): \(control) — "
-                + tr("descrizione di OnlySky: \(description)", "OnlySky’s description: \(description)") + "\n\(question)"
+                + tr("descrizione di OnlySky: \(description)", "OnlySky’s description: \(description)") + "\(gate)\(sent)\n\(question)"
         }
         var action = clean(ActionParser.render(request.action), maxLength: actionMaxLength)
         if case .type(_, let text) = request.action {

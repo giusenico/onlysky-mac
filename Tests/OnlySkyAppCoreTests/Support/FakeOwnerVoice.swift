@@ -25,9 +25,10 @@ final class FakeOwnerVoice: OwnerVoiceDriving {
 
     func setOnlyOwner(_ on: Bool, restoring: Bool) -> Bool {
         log.append(on ? (restoring ? "restore" : "on") : "off")
-        voiceState.onlyOwner = on && !refusesOnlyOwner
+        // Put back at launch it is on whatever is missing.
+        voiceState.onlyOwner = on && (restoring || !refusesOnlyOwner)
         emit(.voiceState(voiceState))
-        return !on || !refusesOnlyOwner
+        return !on || restoring || !refusesOnlyOwner
     }
 
     // MARK: The download

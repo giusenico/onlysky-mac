@@ -39,6 +39,30 @@ struct TypedRunAnchor: Equatable {
     }
 }
 
+/// A text left in a field of an app or of a page.
+struct Draft: Equatable {
+    /// Nil: a password.
+    var text: String?
+    /// Nil: nothing showed which.
+    let field: TypedRunAnchor?
+    let place: DraftPlace
+}
+
+struct DraftPlace: Equatable {
+    let bundleID: String
+    private let host: String?
+
+    init(_ table: UISnapshot) {
+        bundleID = table.bundleID
+        host = table.pageHost.map { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
+    }
+
+    /// The same page, or one of the two did not say which it is.
+    func matches(_ other: DraftPlace) -> Bool {
+        bundleID == other.bundleID && (host == nil || other.host == nil || host == other.host)
+    }
+}
+
 extension TurnRun {
     /// What the gate is given for `action`: the run, after checking that the focus is still where it was
     /// typed; nothing for `type #N` into an element other than the focused one.
@@ -102,18 +126,67 @@ extension TurnRun {
         }
     }
 
-    /// A text is left in the app until the owner approves what may send it: Return, or a click.
+    /// What was left in the app and on the page in front.
+    var draftsHere: [Draft] {
+        let here = DraftPlace(snapshot)
+        return drafts.filter { $0.place.matches(here) }
+    }
+
+    var holdsDraft: Bool { !draftsHere.isEmpty }
+
+    /// A text is left where it was written until the owner approves what sends it.
     func noteDraft(_ action: Action, target: UIElement?) {
+        let here = DraftPlace(snapshot)
         switch action {
-        case .type(let id, _):
+        case .type(let id, let text):
             let field = id == nil ? TargetResolver.focusedElement(in: snapshot) : target
-            if !SafetyGate.isSearchField(field) { draftBundleID = snapshot.bundleID }
+            // What is typed in the browser's bar opens a page, and a path in the Open panel goes to a folder.
+            guard !SafetyGate.isSearchField(field), field.map(SearchFocus.isAddressField) != true, !snapshot.choosesFile,
+                  field != nil || !opensPage(text) else { return }
+            drafts.append(Draft(text: field?.secure == true ? nil : text, field: field.map { TypedRunAnchor(table: snapshot, element: $0) }, place: here))
         case .key, .clickPoint, .pointerClick, .press, .clickElement:
-            if actionApproved { draftBundleID = nil }
+            // A file, or anything else approved on the way, sends nothing yet.
+            if actionApproved, Self.sends(approvedCode, target) {
+                drafts.removeAll { $0.place.matches(here) }
+            } else if case .key(let chord) = action, let character = Self.typedCharacter(chord), let last = drafts.lastIndex(where: { $0.place.matches(here) }) {
+                drafts[last].text? += character
+            }
         default:
             break
         }
     }
+
+    /// Where nothing shows the focus: whatever is typed once a shortcut went to the browser's bar opens a page, and an address does without one too,
+    /// but not on the pages of a chat or a mail, where it may as well be the message.
+    private func opensPage(_ text: String) -> Bool {
+        if deps.gate.isBrowser(snapshot.bundleID), case .key(let chord)? = performedSteps.last?.0, chord.modifiers == [.cmd],
+           ["l", "t", "n"].contains(chord.key.lowercased()) { return true }
+        return deps.gate.opensPage(text, in: snapshot.bundleID) && !SafetyGate.sendsWhatIsWritten(onPageOf: snapshot.pageHost)
+    }
+
+    /// What the owner approved, asked for `code`, sends what is written: a send, or a button that says so.
+    private static func sends(_ code: String?, _ target: UIElement?) -> Bool {
+        [GateReasonCode.messageSend, .mailSend, .messageLineBreak].contains { $0.rawValue == code } || target.map { SendingWords.names($0.label) } == true
+    }
+
+    /// Everything is selected after ⌘A or «Seleziona tutto», until something else is clicked, typed or pressed.
+    func noteSelection(_ action: Action, target: UIElement?) {
+        switch action {
+        case .key(let chord):
+            allSelectedIn = chord.modifiers == [.cmd] && chord.key.lowercased() == "a" ? snapshot.bundleID : nil
+        case .press, .clickElement, .clickPoint, .pointerClick:
+            allSelectedIn = target.map { Self.selectAllLabels.contains(TextNormalizer.normalize($0.label)) } == true ? snapshot.bundleID : nil
+        case .type, .drag, .open:
+            allSelectedIn = nil
+        case .movePointer, .scroll, .wait, .say, .ask, .escalate, .done:
+            break
+        }
+    }
+
+    private static let selectAllLabels: Set<String> = [
+        "seleziona tutto", "seleziona tutti", "seleziona tutte", "select all", "tout selectionner", "seleccionar todo", "alles auswahlen", "alle auswahlen",
+        "selecionar tudo",
+    ]
 
     func resetTypedRun() {
         typedRun = ""

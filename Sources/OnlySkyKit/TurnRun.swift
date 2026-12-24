@@ -108,12 +108,17 @@ final class TurnRun: @unchecked Sendable {
     var judgesWhatIsOnTop = false
     /// The current action was approved by the user: a stale result from the actor is a denial, not a re-plan.
     var actionApproved = false
+    /// Why the gate asked about it.
+    var approvedCode: String?
     /// The text typed into the focused element since the last non-typing action (`TurnRun+TypedRun`).
     var typedRun = ""
     /// Where `typedRun` was typed: a focus change seen in a later table starts a new run.
     var typedRunAnchor: TypedRunAnchor?
-    /// The app this turn left a text in (`GateContext.holdsDraft`).
-    var draftBundleID: String?
+    /// The texts this turn left in apps and pages, in the order they were written (`GateContext.holdsDraft`): what an approved send would send
+    /// (`TurnRun+Confirmation`).
+    var drafts: [Draft] = []
+    /// The app this turn selected everything in, until anything else is clicked or typed (`GateContext.selectsAll`).
+    var allSelectedIn: String?
     /// The table the user approved a `#N` action on: the action is performed against it, so the platform
     /// uses that exact row's retained element (or answers `.staleTarget`), never the row now at N.
     var approvedTable: UISnapshot?

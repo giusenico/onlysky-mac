@@ -50,8 +50,8 @@ enum RunCommand {
             print(tr("profilo di sicurezza: \(SharedSettings.describe(settings.safetyProfile))",
                 "safety profile: \(SharedSettings.describe(settings.safetyProfile))"))
             print(mode == .act
-                ? tr("modalità: agisci (azioni reali; Esc due volte o mouse/tastiera fermano l'esecuzione)",
-                    "mode: Act (real actions; Esc twice, the mouse or the keyboard stop it)")
+                ? tr("modalità: agisci (azioni reali; Esc due volte ferma tutto, un clic o un tasto premuto da te sospende)",
+                    "mode: Act (real actions; Esc twice stops everything, a click or a key of yours pauses it)")
                 : tr("modalità: Guida (ti mostro come fare, non tocco nulla; usa --act per agire)",
                     "mode: Guide (I show you how, without touching anything; use --act to act)"))
             if mode == .dryRun {

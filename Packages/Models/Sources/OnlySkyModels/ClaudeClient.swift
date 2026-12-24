@@ -31,6 +31,8 @@ public struct ClaudeClient: Sendable {
     public static let usualRetryDelays: [TimeInterval] = [0.5, 2]
     /// A longer `retry-after` is not waited for: the owner is told.
     static let maxRetryAfter: TimeInterval = 8
+    /// A `retry-after` past a day is not a time to wait: it is ignored, as one that is not a number.
+    static let maxPlausibleRetryAfter: TimeInterval = 86_400
 
     public init(
         keyProvider: @escaping @Sendable () throws -> String?,
@@ -280,7 +282,8 @@ public struct ClaudeClient: Sendable {
     }
 
     static func parseRetryAfter(_ value: String?) -> TimeInterval? {
-        guard let value, let seconds = TimeInterval(value.trimmingCharacters(in: .whitespaces)), seconds >= 0 else {
+        guard let value, let seconds = TimeInterval(value.trimmingCharacters(in: .whitespaces)),
+              (0...maxPlausibleRetryAfter).contains(seconds) else {
             return nil
         }
         return seconds

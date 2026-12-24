@@ -175,6 +175,7 @@ extension TurnRun {
         let result = await regate(action, refreshed: refreshed, approved: approvedVerdict)
         if case .approved = result {
             actionApproved = true
+            approvedCode = code
             typedRunAfterApproval()
             if shown.bundleID == snapshot.bundleID, Self.runsOnApprovedTable(action, target: target) { approvedTable = shown }
         }
@@ -334,8 +335,23 @@ extension TurnRun {
             case .stopped: return .stopped
             }
         }
+        let gate = await gateJudgement(ofClickAt: point, on: approvedControl)
+        let sends = SendingWords.saySending(text)
+        // What the fields hold now, not a moment before the last text landed. With a point the screen was just read.
+        if sends, point == nil {
+            await makeUpSettle()
+            guard await refreshSnapshot() else {
+                recordPlannerConfirmation(outcome: "refused: screen")
+                return .stopped
+            }
+        }
+        guard !isCancelled else { return .stopped }
         let shown = snapshot
-        let request = PlannerConfirmationText.request(summary: text, appName: shown.appName, control: approvedControl)
+        let field = sends ? textInField : nil
+        let request = PlannerConfirmationText.request(
+            summary: text, appName: shown.appName, control: approvedControl, sentText: sends ? textToSend(field, unsaidIn: text) : nil,
+            gateReason: gate.flatMap { $0.isSaid || sends && PlannerApproval.isSend($0.code) ? nil : $0.reason }
+        )
         let (answer, waitMs) = await askConfirmer(request)
         session.setState(.acting, for: control)
         guard !isCancelled else {
@@ -350,8 +366,8 @@ extension TurnRun {
             // The panel took the focus: the next step is judged on the app the owner approved it for.
             guard await waitForAppAfterPanel(shown) else { return .stopped }
             plannerApproval = PlannerApproval(
-                control: approvedControl, send: snapshotIsLive ? ApprovedSend(summary: text, point: point, in: snapshot) : nil,
-                bundleID: shown.bundleID, windowTitle: shown.windowTitle
+                control: approvedControl, send: snapshotIsLive ? ApprovedSend(summary: text, shown: field, point: point, in: snapshot) : nil,
+                bundleID: shown.bundleID, windowTitle: shown.windowTitle, summary: text, gateReason: gate?.reason
             )
             return .approved
         case .answered(false), .timedOut, .corrected:
@@ -364,6 +380,66 @@ extension TurnRun {
             return timedOut ? .timedOut : .denied
         }
     }
+
+    /// What the gate would ask of a click there, for the planner's own panel; in the Open panel, where a single click only chooses the file, of a
+    /// double one. `isSaid`: the control's own name tells it already.
+    private func gateJudgement(ofClickAt point: CGPoint?, on control: UIElement?) async -> (reason: String, code: String, isSaid: Bool)? {
+        guard let point, let control else { return nil }
+        let (x, y) = (Int(point.x.rounded()), Int(point.y.rounded()))
+        var judged = await evaluateDeterministically(.clickPoint(x: x, y: y), target: control)
+        if judged.verdict == .allow, snapshot.choosesFile {
+            judged = await evaluateDeterministically(.pointerClick(x: x, y: y, button: .left, count: 2, modifiers: []), target: control)
+        }
+        guard case .confirm(let reason) = judged.verdict else { return nil }
+        guard judged.code == GateReasonCode.sensitiveWord.rawValue else { return (reason, judged.code, false) }
+        // The word may be in its value, which the panel does not show.
+        let bare = UIElement(id: control.id, role: control.role, label: control.label, value: nil, frame: control.frame, enabled: control.enabled, focused: control.focused, secure: control.secure)
+        return (reason, judged.code, await evaluateDeterministically(.clickPoint(x: x, y: y), target: bare) == judged)
+    }
+
+    /// What is written in the focused field; nil when it has no text, or none that can be read.
+    private var textInField: String? {
+        guard snapshotIsLive, !isExcludedApp(snapshot), let field = TargetResolver.focusedElement(in: snapshot), !field.secure,
+              ["AXTextArea", "AXTextField", "AXComboBox"].contains(field.role), let text = field.value,
+              !text.allSatisfy(\.isWhitespace) else { return nil }
+        return text
+    }
+
+    /// What the send would send and `summary` does not say: each field this turn wrote in on this page (a recipient, a subject), as it is now, and
+    /// the text in the `field` with the focus. Nil: it says it all.
+    private func textToSend(_ field: String?, unsaidIn summary: String) -> String? {
+        var fields: [(anchor: TypedRunAnchor?, texts: [String])] = []
+        for draft in draftsHere {
+            guard let text = draft.text else { continue }
+            if let anchor = draft.field, let index = fields.firstIndex(where: { $0.anchor?.matches(anchor) == true }) {
+                fields[index].texts.append(text)
+            } else {
+                fields.append((draft.field, [text]))
+            }
+        }
+        var texts = fields.flatMap { currentTexts(in: $0.anchor, written: $0.texts) }
+        let focused = TargetResolver.focusedElement(in: snapshot).map { TypedRunAnchor(table: snapshot, element: $0) }
+        let isWritten = focused.map { focused in fields.contains { $0.anchor?.matches(focused) == true } } ?? false
+        if let field, !isWritten, texts.isEmpty || field.count <= Self.fieldTextLimit { texts = texts.filter { !field.contains($0) } + [field] }
+        var seen = Set<String>()
+        texts = texts.filter { seen.insert($0).inserted }
+        texts = texts.filter { !$0.allSatisfy(\.isWhitespace) && !SaidWords.contains(summary, $0) }
+        return texts.isEmpty ? nil : texts.joined(separator: "\n")
+    }
+
+    /// What a field holds now, `written` piece by piece by this turn: all of it where it can be read, corrected, added to or emptied as it may be.
+    /// Of a long one the table shows only the beginning: what was written, after what stands before it.
+    private func currentTexts(in anchor: TypedRunAnchor?, written: [String]) -> [String] {
+        guard let anchor, let value = snapshot.elements.first(where: { anchor.matches(TypedRunAnchor(table: snapshot, element: $0)) })?.value else { return written }
+        let (now, own) = (TextNormalizer.normalize(value), TextNormalizer.normalize(written.joined(separator: " ")))
+        guard !value.hasSuffix("…"), value.count <= Self.fieldTextLimit else { return now.hasPrefix(own) || own.hasPrefix(now) ? written : [value] + written }
+        // The table joins the lines: as they were written, if nothing else changed.
+        if now == own { return written }
+        return value.allSatisfy(\.isWhitespace) ? [] : [value]
+    }
+
+    private static let fieldTextLimit = 2_000
+    private static let fileRowRoles: Set<String> = ["AXCell", "AXRow", "AXStaticText", "AXTextField", "AXImage"]
 
     enum PlannerTarget {
         /// The control the owner will approve; nil: nothing identifiable there (the approval binds nothing).
@@ -394,6 +470,8 @@ extension TurnRun {
             return .stopped
         }
         var element = TargetResolver.hitTest(at: point, in: snapshot)
+        // In the Open panel the row of a file is what is approved, by its name.
+        if snapshot.choosesFile, let row = element, Self.fileRowRoles.contains(row.role), !row.label.allSatisfy(\.isWhitespace) { return .control(row) }
         if !ClickTarget.identifies(element), let tester = deps.actor as? any PointHitTesting {
             let probe = Action.clickPoint(x: Int(point.x.rounded()), y: Int(point.y.rounded()))
             await clearOverlays(for: probe, table: snapshot)
@@ -407,19 +485,26 @@ extension TurnRun {
     /// The bound approval covers `action` only when it is a pointer action whose control on the table now (a
     /// drag: its drop end) is the control the owner approved: the same app and window, and the same identity
     /// and place (`TargetResolver.samePointTarget`, as when an approved click is re-checked). Or when it is the
-    /// send they approved (`code`: why the gate asks).
-    func covers(_ approval: PlannerApproval, _ action: Action, target: UIElement?, code: String) -> Bool {
+    /// send they approved, or hands over the file they approved, whichever way (`code` and `reason`: why the gate asks). Never when the gate asks
+    /// for something the panel did not say.
+    func covers(_ approval: PlannerApproval, _ action: Action, target: UIElement?, code: String, reason: String) -> Bool {
         guard snapshotIsLive, snapshot.bundleID == approval.bundleID, snapshot.windowTitle == approval.windowTitle else {
             return false
         }
         if approval.send?.covers(action, code: code, target: target, in: snapshot) == true { return true }
+        if code == GateReasonCode.fileUpload.rawValue, reason == approval.gateReason { return true }
         let current: UIElement?
         switch action {
-        case .clickPoint, .pointerClick: current = target
-        case .drag: current = dropCheck?.target.element
+        case .clickPoint, .pointerClick:
+            guard approval.isSameClick(action) else { return false }
+            current = target
+        // The panel showed where it ends: what is dragged must have been in the words.
+        case .drag:
+            guard approval.names(target) else { return false }
+            current = dropCheck?.target.element
         default: return false
         }
-        guard let approved = approval.control, let current, ClickTarget.identifies(current) else { return false }
+        guard approval.tells(code, reason), let approved = approval.control, let current, ClickTarget.identifies(current) else { return false }
         return TargetResolver.samePointTarget(approved: approved, current: current)
     }
 

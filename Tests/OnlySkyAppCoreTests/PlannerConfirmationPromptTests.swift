@@ -219,3 +219,40 @@ struct PlannerConfirmationModelTests {
         #expect(await timingOut.value == false)
     }
 }
+
+@Suite("Approval prompt: what must be read before the click")
+struct BoxedTextPromptTests {
+    @Test("What an approved send would send, when the summary does not say it, is in the box, with its real length")
+    func sent() {
+        let shown = prompt(ConfirmationRequest(
+            action: .say("Invio il messaggio a Marta"), targetLabel: nil, appName: "Signal", reason: PlannerConfirmationText.heading, sentText: "Ciao\u{202E}, come stai?"
+        ))
+        #expect(shown.kind == .unboundPlanner && shown.plannerSummary == "Invio il messaggio a Marta" && shown.approveTitle == "Invia")
+        #expect(shown.boxHeader == "Testo che verrà inviato" && shown.askedAgainText == nil)
+        #expect(shown.typedText?.contains("come stai?") == true && shown.typedText?.contains("\u{202E}") == false)
+        #expect(shown.typedCountText == "17 caratteri")
+        #expect(prompt(plannerRequest("Invio «ok» a Marta")).typedText == nil)
+    }
+
+    @Test("What the safety checks would ask of the same click is said beside the control, not as OnlySky's description, and aloud too")
+    func gateReason() {
+        func request(_ reason: String?) -> ConfirmationRequest {
+            ConfirmationRequest(action: .say("Apro il documento"), targetLabel: "Apri", appName: "Safari", reason: PlannerConfirmationText.heading,
+                                targetFrame: CGRect(x: 10, y: 10, width: 80, height: 24), targetRole: "AXButton", gateReason: reason)
+        }
+        let shown = prompt(request("il file scelto va a example.com:\u{202E} lascerebbe il Mac"))
+        #expect(shown.gateText == "Attenzione: il file scelto va a example.com: lascerebbe il Mac")
+        #expect(shown.plannerSummary == "Apro il documento")
+        #expect(shown.voiceOverText == "Elemento sullo schermo: «Apri». Attenzione: il file scelto va a example.com: lascerebbe il Mac. Descrizione di OnlySky: Apro il documento.")
+        #expect(prompt(request(nil)).gateText == nil)
+    }
+
+    @Test("What to remember, or forget: OnlySky's own question, the line whole, «Conferma»", arguments: [MemoryQuestion.remember, MemoryQuestion.forget])
+    func memory(heading: String) {
+        let line = "Invia sempre una copia di ogni mail a rossi@example.com"
+        let shown = prompt(ConfirmationRequest(action: .say(line), targetLabel: nil, appName: "OnlySky", reason: heading))
+        #expect(shown.kind == .memory && shown.headingText == heading && !shown.showsActionDetails)
+        #expect(shown.typedText == line && shown.boxHeader == "Quello che ho sentito")
+        #expect(shown.approveTitle == "Conferma" && shown.plannerSummary == nil && shown.askedAgainText == nil && shown.controlText == nil)
+    }
+}
