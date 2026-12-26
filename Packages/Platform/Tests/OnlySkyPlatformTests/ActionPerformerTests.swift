@@ -250,7 +250,7 @@ struct ActionPerformerTests {
     @Test("element actions need a snapshot that contains the id")
     func missingSnapshotOrId() async {
         #expect(await perform(.press(1), snapshot: nil) == .failed("nessuna tabella elementi per #1"))
-        #expect(await perform(.clickElement(99)) == .failed("elemento #99 non presente nella tabella"))
+        #expect(await perform(.clickElement(99)) == .failed("elemento 99 non trovato sullo schermo"))
         #expect(env.sideEffectCount == 0)
     }
 
@@ -270,7 +270,7 @@ struct ActionPerformerTests {
         let snapshot = UISnapshot(appName: "Esempio", bundleID: "com.example.app", windowTitle: nil,
                                   elements: [offscreen], takenAt: Date())
         env.targets[7] = FakeTarget(from: offscreen)
-        #expect(await perform(.clickElement(7), snapshot: snapshot) == .failed("elemento #7 fuori dagli schermi"))
+        #expect(await perform(.clickElement(7), snapshot: snapshot) == .failed("elemento 7 fuori dagli schermi"))
         #expect(env.clicks.isEmpty)
     }
 
@@ -523,7 +523,7 @@ struct ActionPerformerTests {
     func didNothing() async {
         #expect(await perform(.key(KeyChord(modifiers: [], key: "pippo"))) == .failed("tasto sconosciuto: pippo") && performer.lastFailureDidNothing)
         #expect(await perform(.clickPoint(x: 90_000, y: 10)) == .failed("punto 90000,10 fuori dagli schermi") && performer.lastFailureDidNothing)
-        #expect(await perform(.press(99)) == .failed("elemento #99 non presente nella tabella") && performer.lastFailureDidNothing)
+        #expect(await perform(.press(99)) == .failed("elemento 99 non trovato sullo schermo") && performer.lastFailureDidNothing)
         #expect(await perform(.wait(ms: 1)) == .ok && !performer.lastFailureDidNothing)
         env.targets[1]!.pressResult = .uncertain
         #expect(await perform(.press(1)) == ActionPerformer.uncertainPress && !performer.lastFailureDidNothing)

@@ -23,7 +23,7 @@ struct ApprovedTargetTests {
         let rows = names
         let next = 8 + rows.count
         for id in next..<(next + 10) {
-            elements.append(element(id, "AXButton", "Voce \(id)", x: 400, y: Double(150 + 30 * (id - next)), width: 120, height: 24))
+            elements.append(element(id, "AXButton", "Voce \(id - next)", x: 400, y: Double(150 + 30 * (id - next)), width: 120, height: 24))
         }
         return Sample.snapshot(elements: elements, takenAt: takenAt)
     }

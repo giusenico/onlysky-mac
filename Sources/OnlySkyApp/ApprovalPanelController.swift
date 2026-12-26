@@ -4,7 +4,7 @@
 // reads. Every key-down and modifier change goes to `ApprovalModel.handleKey` (through the CGEvent behind
 // it: only events from the keyboard itself count) and is never passed on — no control in the panel can be
 // triggered from the keyboard, Return does nothing, Esc does not "close" it, ⌘W / ⌘Q do nothing.
-// Its one button (`ApproveButton`) hands `ApprovalModel` the mouse events themselves; a click elsewhere can only make the
+// Its two buttons (`ApprovalButtonView`) hand `ApprovalModel` the mouse events themselves; a click elsewhere can only make the
 // panel key (when it did not become key by itself). `dismiss()` orders the panel out and, only when focus would not come back by itself,
 // re-activates the app that was frontmost before it appeared — before `ConfirmationAsking.confirm` returns.
 //
@@ -183,6 +183,11 @@ final class ApprovalPanelController: ApprovalPresenting {
     var onShown: (() -> Void)?
     var visibleFrame: CGRect? { panel.isVisible ? panel.frame : nil }
 
+    /// The panel under the icon had the keyboard, and has gone: Esc is for the confirmation again.
+    func takeKeyboard() {
+        if panel.isVisible { panel.makeKey() }
+    }
+
     func dismiss() {
         panel.orderOut(nil)
         host.rootView = ApprovalView(prompt: nil, identity: ApprovalAppIdentity(), isLocated: false, textBoxHeight: 0, model: model)
@@ -207,8 +212,8 @@ final class ApprovalPanelController: ApprovalPresenting {
 
     /// Icon and bundle id from the system when the frontmost app is the one the request names.
     private func identity(for prompt: ApprovalPrompt) -> ApprovalAppIdentity {
-        // OnlySky's own question, about what it remembers.
-        guard prompt.kind != .memory else { return ApprovalAppIdentity(icon: NSApp.applicationIconImage, bundleID: Bundle.main.bundleIdentifier) }
+        // OnlySky's own question, about what it remembers or where it works.
+        guard prompt.kind != .memory, prompt.kind != .folder else { return ApprovalAppIdentity(icon: NSApp.applicationIconImage, bundleID: Bundle.main.bundleIdentifier) }
         guard let app = previousApp, app.localizedName == prompt.request.appName else { return ApprovalAppIdentity() }
         return ApprovalAppIdentity(icon: app.icon, bundleID: app.bundleIdentifier)
     }

@@ -184,11 +184,11 @@ struct RoomVoicesTests {
 
     @Test("Such sentences leave some of the judge's calls to the others")
     func judgeCalls() async throws {
-        #expect(SessionTiming.live.conversationJudgeCallsPerMinute == 12)
+        #expect(SessionTiming.live.doubtfulJudgeCallsPerMinute == 12)
         let judge = FakeJudge([.notForAssistant])
         let (rig, turn, go) = try await running([Self.remark, "Ieri ho mangiato una pizza", "Cerca anche i treni"], judge: judge) {
             $0.addresseeJudgeCallsPerMinute = 2
-            $0.conversationJudgeCallsPerMinute = 1
+            $0.doubtfulJudgeCallsPerMinute = 1
         }
         for index in 0...2 { await rig.hear(index) }
         #expect(judge.calls.map(\.transcript) == [Self.remark, "Cerca anche i treni"])

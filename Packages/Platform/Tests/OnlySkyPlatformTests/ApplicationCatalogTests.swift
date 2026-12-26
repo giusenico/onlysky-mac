@@ -110,6 +110,8 @@ struct ApplicationCatalogScanTests {
         #expect(found.first { $0.bundleID == "com.example.chess" }?.names.first == "Chess")
         #expect(AppNames.names(of: "com.example.CHESS", among: found) == ["Chess", "Scacchi"])
         #expect(AppNames.names(of: "com.example.other", among: found).isEmpty)
+        #expect(AppNames.app(called: "scacchi", among: found)?.bundleID == "com.example.chess" && AppNames.app(called: "PLAIN", among: found)?.name == "Plain")
+        #expect(AppNames.app(called: "sca", among: found) == nil)
     }
 
     @Test("Safari is found where this Mac has it", .enabled(if: FileManager.default.fileExists(atPath: "/Applications/Safari.app")))

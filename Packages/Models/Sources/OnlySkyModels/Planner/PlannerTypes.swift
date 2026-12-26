@@ -76,18 +76,24 @@ public protocol PlannerHost: Sendable {
     /// The default forwards to `perform(_:)`.
     /// Called while the response is still being written: `replyDelta(_:)` may be called meanwhile.
     func perform(_ action: Action, next: UpcomingAction) async -> PlannerActionResult
+    /// The model is writing a call that acts on the screen: get ready what its judgement needs. It comes in a moment, or never (the
+    /// response breaks off, the owner speaks), and calls before it may still be running. Return at once: the response is read on
+    /// only then. The default does nothing.
+    func actionComing() async
     /// Asked before every model request of the run (the first, and the fresh one after escalation,
     /// included). nil: go on. A string: the run ends with `.stopped(thatString)` and the request is not
     /// sent (for example the per-turn spend cap, which a run of turns with no host call would otherwise
     /// never meet).
     func mayRequest() async -> String?
+    /// true: a request came to nothing (Claude is busy, or the network is gone) and goes out again after a wait, unless the
+    /// run is cancelled meanwhile; said once for all the tries in a row. false: Claude answers again.
+    func modelIsAway(_ isAway: Bool) async
     /// The model asks the user to approve the next action (`request_confirmation`). `summary` is one
     /// sentence written by the model (it may echo screen content): one line, control and format
     /// characters removed, 1–200 characters. Show it to the user and return the answer.
     func confirm(summary: String) async -> PlannerConfirmation
     /// `confirm(summary:)` with the control the model says its next action will use: `target` is the point
-    /// the model gave (`request_confirmation`'s `coordinate`), in screen points of the captured display,
-    /// origin at its top-left, mapped from the latest screenshot it has seen and inside it; nil when it gave
+    /// the model gave (`request_confirmation`'s `coordinate`), in global screen points, mapped from the latest screenshot it has seen and inside it; nil when it gave
     /// none (a key press or typing). Show the control found there next to the summary, and let the approval
     /// cover only the next action on that same control. The planner calls this one; the default forwards
     /// to `confirm(summary:)`, dropping the target.
@@ -133,8 +139,13 @@ public protocol PlannerHost: Sendable {
     /// (it may echo screen content): one line, control and format characters removed, at most the planner's
     /// `maxReplyLength` characters. Show it as plain text; it asks for nothing.
     func tell(_ text: String) async
-    /// A closer look at part of the screen (the `zoom` member). `region` is in screen points of the
-    /// captured display, origin at its top-left. Return that region captured at the display's full
+    /// Whether more than one display is connected; asked once, when a run starts with no screen to tell by.
+    func hasOtherDisplays() async -> Bool
+    /// The display with that name (`DisplayLayout.names`), whatever window is in front, under the rules of
+    /// `captureFrame()`. nil: no display has it.
+    func captureDisplay(named name: String) async throws -> CapturedFrame?
+    /// A closer look at part of the screen (the `zoom` member). `region` is in global screen points.
+    /// Return that region captured at the display's full
     /// resolution and scaled to fit within the usual screenshot size (aspect ratio kept); its geometry is
     /// never used for coordinates. nil: the planner crops a regular `captureFrame()` instead, which holds
     /// no more detail than the screenshot.
@@ -142,8 +153,8 @@ public protocol PlannerHost: Sendable {
     /// All the text of the window in front, what is scrolled out of view included (`read_text`), under the rules of a
     /// screenshot. nil: this window, or this host, gives none, and the model goes on with the screenshots.
     func readText() async throws -> PlannerText?
-    /// Show the owner where something is, or where to act (in act mode only when they asked to be shown). `point` is in screen points of the captured display,
-    /// origin at its top-left, like the coordinates of actions (mapped from the latest screenshot and
+    /// Show the owner where something is, or where to act (in act mode only when they asked to be shown). `point` is in
+    /// global screen points, like the coordinates of actions (mapped from the latest screenshot and
     /// inside it). `note` is model text (it may echo screen content): one line, control and format
     /// characters removed, whitespace collapsed, 1–80 characters; show it as plain text next to the mark.
     /// A new call replaces the previous mark. Nothing is clicked.
@@ -154,13 +165,19 @@ public protocol PlannerHost: Sendable {
     /// Both modes: draw over the apps (`draw_on_screen`), change what is drawn or take it away. A picture only: nothing
     /// is clicked and no app changes. Answer with everything that is up afterwards.
     func draw(_ change: ScreenDrawingChange) async -> ScreenDrawingAnswer
+    /// Both modes: leave an alert that outlives the run (`set_alert`), if the owner's own words ask for one.
+    func setAlert(_ alert: PlannerAlert) async -> PlannerAlertAnswer
 }
 
 extension PlannerHost {
     /// Default: `perform(_:)`, without what follows.
     public func perform(_ action: Action, next: UpcomingAction) async -> PlannerActionResult { await perform(action) }
+    /// Default: nothing.
+    public func actionComing() async {}
     /// Default: never refuses.
     public func mayRequest() async -> String? { nil }
+    /// Default: nothing.
+    public func modelIsAway(_ isAway: Bool) async {}
     /// Default: denied (a host that cannot ask never approves).
     public func confirm(summary: String) async -> PlannerConfirmation { .denied }
     /// Default: `confirm(summary:)`, without the target.
@@ -179,6 +196,10 @@ extension PlannerHost {
     }
     /// Default: nothing.
     public func tell(_ text: String) async {}
+    /// Default: only one.
+    public func hasOtherDisplays() async -> Bool { false }
+    /// Default: nil (no display has any name).
+    public func captureDisplay(named name: String) async throws -> CapturedFrame? { nil }
     /// Default: nil (the planner crops a regular frame).
     public func captureZoom(region: CGRect) async throws -> CapturedFrame? { nil }
     /// Default: nil (no text to give).
@@ -189,6 +210,8 @@ extension PlannerHost {
     public func waitForUser() async -> GuidanceWait { .timedOut }
     /// Default: no drawings.
     public func draw(_ change: ScreenDrawingChange) async -> ScreenDrawingAnswer { .unavailable }
+    /// Default: no alerts.
+    public func setAlert(_ alert: PlannerAlert) async -> PlannerAlertAnswer { .refused(.unavailable) }
 }
 
 /// What the host can show the planner up front, so that the first request already sees the screen and a
@@ -266,6 +289,8 @@ public enum PlannerEnding: Equatable, Sendable {
     case cancelled
     /// The API, the stream or the screen capture failed.
     case failed
+    /// Claude could not be reached for the whole of `ComputerUsePlanner.outageDelays`.
+    case unreachable
 }
 
 /// A planner run's outcome, which way it ended, the model's last text, and what the run did.

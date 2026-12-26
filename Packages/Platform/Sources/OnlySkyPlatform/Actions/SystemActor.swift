@@ -16,7 +16,9 @@ import OnlySkyContract
 /// `pointerClick` → right/middle/left button, 1–3 clicks (click state 1…N, a quarter of the system
 /// double-click interval apart, ≤ 70 ms), modifiers as flags on the clicks; `drag` → left button down at
 /// the start, 10–30 drag steps, release at the end (≤ 590 ms), never leaving the button down;
-/// `movePointer` → the pointer alone (hover). All three hit-test like `click x y`.
+/// `movePointer` → the pointer alone (hover). All three hit-test like `click x y`. `stroke` → the same button along a path, or held
+/// still; `holdKey` → a key down, repeated as a keyboard does, and up: both within `GestureLimits`, neither ever left pressed.
+/// A drag or a stroke may end in another app (`dropPlace(at:)`).
 ///
 /// Before each of these, and before AXPress, `type #N` and a scroll in a window the pointer is not over, the
 /// real pointer travels to the target in view (`PointerMotion.glide`: 120–320 ms along a straight line, one
@@ -37,7 +39,7 @@ import OnlySkyContract
 /// Needs Accessibility permission: without it (checked with `CGPreflightPostEventAccess`, never
 /// prompting) actions that post events return `.failed` instead of being silently dropped.
 public struct SystemActor: UIActing {
-    private let performer: ActionPerformer
+    let performer: ActionPerformer
 
     /// `pointerMotion`: whether the real pointer travels to its targets in view (the default) or jumps; asked again at each target.
     public init(scrollPointsPerNotch: Int = 80, pointerMotion: @escaping @autoclosure @Sendable () -> PointerMotion = .glide) {
@@ -121,6 +123,22 @@ public struct SystemActor: UIActing {
         performer.liveElement(at: point)
     }
 
+    /// Whose window is on top at `point`, for the end of a drag or of a stroke; of another app than the one in front, its name too, what
+    /// is identifiable there and the window.
+    public func dropPlace(at point: CGPoint) async -> DropPlace {
+        performer.dropPlace(at: point)
+    }
+
+    /// A `drag` or a `stroke` that ends on `drop`, in another app. The app, its window and the element there are checked like the
+    /// dragged item before the button goes down, and once more right before the release: a change takes the item back to its start.
+    /// `anywhereInWindow`: that last time the app and the window are enough (the owner approved the drop there, and the page shows
+    /// where to drop only meanwhile). While the button is down that app may come to the front, as it does under a drag.
+    public func perform(
+        _ action: Action, snapshot: UISnapshot?, expectedAtPoint: UIElement?, drop: DropSpot, anywhereInWindow: Bool
+    ) async -> ActionOutcome {
+        await performer.perform(action, snapshot: snapshot, expectedAtPoint: expectedAtPoint, end: .otherApp(drop, anywhereInWindow: anywhereInWindow))
+    }
+
     /// Why the last action was answered `.staleTarget`, for the journal: a few fixed words and Accessibility roles, nothing of what is
     /// written on the screen. Nil after an action that was not.
     public func lastRefusal() async -> String? { performer.lastRefusal }
@@ -143,6 +161,7 @@ final class SystemActorEnvironment: ActorEnvironment, @unchecked Sendable {
     private let poster = EventPoster()
     private let catalog = ApplicationCatalog.shared
     private let secureInput: SecureInputProbe
+    let sound: any SoundSystem = SystemSound()
     /// Normalized (`CaptureExclusion.normalize`).
     private let excludedBundleIDs: Set<String>
 
@@ -203,16 +222,56 @@ final class SystemActorEnvironment: ActorEnvironment, @unchecked Sendable {
         )
     }
 
-    private func readHit(at point: CGPoint) -> LiveHit {
+    func dropHit(at point: CGPoint, besides front: pid_t?) -> DropHit {
+        // The image of what is being dragged is a window too, right under the pointer.
+        let windows = ListedWindow.onScreen().filter { $0.layer != ListedWindow.draggedImageLayer }
+        let top = ListedWindow.top(at: point, in: windows, displays: displayBounds())
+        return DropReader.read(
+            hit: SystemAccessibility.element(at: point).map { SystemAXNode($0) },
+            top: top,
+            pid: Self.pid,
+            parent: { SystemAccessibility.parent(of: $0.element).map { SystemAXNode($0) } },
+            window: Self.window,
+            app: Self.dropApp,
+            live: { app in
+                LiveElementReader.settled(
+                    read: { readHit(at: point, of: app) }, pause: { usleep(40_000) }, now: { ProcessInfo.processInfo.systemUptime },
+                    frontAppIsOnTop: { top?.ownerPID == app.pid }
+                )
+            },
+            besides: front,
+            ownPID: ProcessInfo.processInfo.processIdentifier,
+            excludedBundleIDs: excludedBundleIDs
+        )
+    }
+
+    /// The Dock is no app one works in, but it holds the Trash, folders and apps to drop on.
+    private static func dropApp(_ pid: pid_t) -> FrontmostApp? {
+        if let app = SystemFrontWindow.regularApp(pid) { return app }
+        guard let dock = NSRunningApplication(processIdentifier: pid), dock.bundleIdentifier == DropReader.dockBundleID else { return nil }
+        return FrontmostApp(name: dock.localizedName ?? "Dock", bundleID: DropReader.dockBundleID, pid: pid)
+    }
+
+    private static func pid(of node: SystemAXNode) -> pid_t? {
+        var pid: pid_t = 0
+        return AXUIElementGetPid(node.element, &pid) == .success && pid > 0 ? pid : nil
+    }
+
+    private static func window(of node: SystemAXNode) -> SystemAXNode? {
+        if SystemAXNode.role(of: node.element).role == "AXWindow" { return node }
+        guard let window = node.copyAttribute(kAXWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
+        return SystemAXNode(window as! AXUIElement)
+    }
+
+    private func readHit(at point: CGPoint) -> LiveHit { readHit(at: point, of: frontmostReader.forStaleCheck()) }
+
+    private func readHit(at point: CGPoint, of app: FrontmostApp?) -> LiveHit {
         LiveElementReader.read(
             hit: SystemAccessibility.element(at: point).map { SystemAXNode($0) },
             at: point,
-            pid: { node in
-                var pid: pid_t = 0
-                return AXUIElementGetPid(node.element, &pid) == .success && pid > 0 ? pid : nil
-            },
+            pid: Self.pid,
             parent: { node in SystemAccessibility.parent(of: node.element).map { SystemAXNode($0) } },
-            frontmost: frontmostReader.forStaleCheck(),
+            frontmost: app,
             ownPID: ProcessInfo.processInfo.processIdentifier,
             excludedBundleIDs: excludedBundleIDs
         )
@@ -271,6 +330,13 @@ final class SystemActorEnvironment: ActorEnvironment, @unchecked Sendable {
         return SystemAXNode.frame(of: window as! AXUIElement)
     }
 
+    func closeFocusedWindow() -> PressResult? {
+        guard let app = frontmostApplicationElement(), let window = SystemAXNode(app.element).copyAttribute(kAXFocusedWindowAttribute),
+              CFGetTypeID(window) == AXUIElementGetTypeID(),
+              let button = SystemAXNode(window as! AXUIElement).copyAttribute(kAXCloseButtonAttribute), CFGetTypeID(button) == AXUIElementGetTypeID() else { return nil }
+        return SystemAXNode(button as! AXUIElement).press()
+    }
+
     func layoutKey(for character: Character, holding: Set<Modifier>) async -> LayoutKey? {
         // Text Input Sources must be used on the main thread in a UI application.
         await MainActor.run { KeyboardLayout.key(for: character, holding: holding) }
@@ -282,7 +348,10 @@ final class SystemActorEnvironment: ActorEnvironment, @unchecked Sendable {
     func clickMouse(at point: CGPoint) async -> Bool { poster.click(at: point) }
     func typeText(_ text: String) async -> Bool { await poster.type(text) }
     func pressKey(_ code: CGKeyCode, modifiers: Set<Modifier>) async -> Bool { poster.key(code, flags: EventPoster.flags(for: modifiers)) }
-    func scroll(deltaX: Int, deltaY: Int, at point: CGPoint?) async -> Bool { await poster.scroll(deltaX: deltaX, deltaY: deltaY, at: point) }
+    func postKey(_ event: KeyEvent) async -> Bool { poster.post(event) }
+    func scroll(deltaX: Int, deltaY: Int, at point: CGPoint?, modifiers: Set<Modifier>) async -> Bool {
+        await poster.scroll(deltaX: deltaX, deltaY: deltaY, at: point, flags: EventPoster.flags(for: modifiers))
+    }
 
     func sleep(milliseconds: Int) async -> Bool {
         do {
@@ -367,6 +436,7 @@ struct EventPoster: Sendable {
 
     private func post(_ event: CGEvent) {
         event.setIntegerValueField(.eventSourceUserData, value: SyntheticEventMarker.userData)
+        OwnPresses.shared.note(event)
         event.post(tap: .cghidEventTap)
     }
 
@@ -486,13 +556,36 @@ struct EventPoster: Sendable {
         return true
     }
 
-    /// One wheel notch in pixels (positive deltaY = up, positive deltaX = left), at `point` if given.
-    func scroll(deltaX: Int, deltaY: Int, at point: CGPoint?) async -> Bool {
+    /// The CGEvent for `key`, not posted.
+    static func makeEvent(_ key: KeyEvent, source: CGEventSource? = nil) -> CGEvent? {
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: key.code, keyDown: key.kind != .up) else { return nil }
+        event.flags = flags(for: key.modifiers)
+        event.setIntegerValueField(.keyboardEventAutorepeat, value: key.kind == .again ? 1 : 0)
+        event.setIntegerValueField(.eventSourceUserData, value: SyntheticEventMarker.userData)
+        return event
+    }
+
+    func post(_ key: KeyEvent) -> Bool {
+        guard let event = Self.makeEvent(key, source: source()) else { return false }
+        post(event)
+        return true
+    }
+
+    /// One wheel notch, not posted.
+    static func makeScroll(deltaX: Int, deltaY: Int, at point: CGPoint?, flags: CGEventFlags, source: CGEventSource? = nil) -> CGEvent? {
         guard let event = CGEvent(
-            scrollWheelEvent2Source: source(), units: .pixel, wheelCount: 2,
+            scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
             wheel1: Int32(clamping: deltaY), wheel2: Int32(clamping: deltaX), wheel3: 0
-        ) else { return false }
+        ) else { return nil }
         if let point { event.location = point }
+        // Set even when empty: what the owner happens to hold down is not part of it.
+        event.flags = flags
+        return event
+    }
+
+    /// One wheel notch in pixels (positive deltaY = up, positive deltaX = left), at `point` if given.
+    func scroll(deltaX: Int, deltaY: Int, at point: CGPoint?, flags: CGEventFlags) async -> Bool {
+        guard let event = Self.makeScroll(deltaX: deltaX, deltaY: deltaY, at: point, flags: flags, source: source()) else { return false }
         post(event)
         await pause(milliseconds: 12)
         return true

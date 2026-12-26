@@ -105,17 +105,12 @@ public final class RollingTranscriber: Sendable {
                         transcript: Transcript(text: "", language: nil, isFinal: true), originalText: "",
                         scriptMismatch: false)
                 }
-                if let checking = transcriber as? ScriptCheckedTranscribing {
-                    let checked = try await checking.transcribeChecked(samples: samples)
-                    let transcript = checked.transcript
-                    return CheckedTranscript(
-                        transcript: Transcript(text: transcript.text, language: transcript.language, isFinal: true),
-                        originalText: checked.originalText, scriptMismatch: checked.scriptMismatch, confidence: checked.confidence)
+                do {
+                    return try await Self.decode(samples, transcriber)
+                } catch SpeechModelError.replaced where !Task.isCancelled {
+                    // Cut by a restart of the recogniser: the new one reads it.
+                    return try await Self.decode(samples, transcriber)
                 }
-                let result = try await transcriber.transcribe(samples: samples)
-                return CheckedTranscript(
-                    transcript: Transcript(text: result.text, language: result.language, isFinal: true),
-                    originalText: result.text, scriptMismatch: false)
             }
             state.final = final
             return final
@@ -123,6 +118,25 @@ public final class RollingTranscriber: Sendable {
         timer.withLock { $0?.cancel() }
         continuation.finish()
         return try await final.value
+    }
+
+    private static func decode(_ samples: [Float], _ transcriber: any SpeechTranscribing) async throws -> CheckedTranscript {
+        if let checking = transcriber as? ScriptCheckedTranscribing {
+            let checked = try await checking.transcribeChecked(samples: samples)
+            let transcript = checked.transcript
+            return CheckedTranscript(
+                transcript: Transcript(text: transcript.text, language: transcript.language, isFinal: true),
+                originalText: checked.originalText, scriptMismatch: checked.scriptMismatch, confidence: checked.confidence)
+        }
+        let result = try await transcriber.transcribe(samples: samples)
+        return CheckedTranscript(
+            transcript: Transcript(text: result.text, language: result.language, isFinal: true),
+            originalText: result.text, scriptMismatch: false)
+    }
+
+    /// Nobody waits for `finish()` any more: its decode is not started, or not a second time.
+    public func giveUp() {
+        state.withLock { $0.final }?.cancel()
     }
 
     var isFinished: Bool { state.withLock { $0.finished } }

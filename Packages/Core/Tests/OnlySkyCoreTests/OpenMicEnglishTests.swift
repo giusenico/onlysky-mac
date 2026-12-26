@@ -74,6 +74,7 @@ struct OpenMicEnglishPairTests {
         CCLL | Scorri giù | Scroll down
         CCLL | Torna indietro | Go back
         CCLL | Nuova scheda | New tab
+        CCLL | Riduci la finestra a icona | Minimize the window
         CCLL | Puoi aprire il file del preventivo? | Can you open the quote file?
         CCLL | Potresti cercare voli per Londra? | Could you search for flights to London?
         CCLL | Per favore, apri la mail di Marco | Please open Mark's email
@@ -92,7 +93,7 @@ struct OpenMicEnglishPairTests {
         CCLL | Puoi rimpicciolire la finestra? | Would you make the window smaller?
         CCLL | Mi abbassi il volume? | Could you lower the volume?
         CCLL | Puoi aprire anche la seconda? | Can you open the second one too?
-        CCLL | Potresti aggiornare la pagina? | Could you refresh the page?
+        LCLL | Potresti aggiornare la pagina? | Could you refresh the page?
         CCLL | Puoi impostare un timer? | Can you set a timer?
         CCLL | Puoi ordinare una pizza? | Can you order a pizza?
         CCLL | Puoi cercare una macchina usata? | Can you search for a used car?
@@ -195,7 +196,6 @@ struct OpenMicEnglishPairTests {
         LLLL | Modifica il titolo | Edit the title
         LLLL | Suona qualcosa di allegro | Play something cheerful
         LLLL | Aprilo | Open it
-        LLLL | Riduci la finestra a icona | Minimize the window
         LLLL | Incolla il testo qui sotto | Paste the text below
         LLLL | Spiega questo grafico | Explain this chart
         LLLL | Descrivi l'immagine | Describe the picture
@@ -213,7 +213,7 @@ struct OpenMicEnglishPairTests {
         LLLL | Quanto costa? | How much is it?
         LLLL | Perché non funziona? | Why isn't it working?
         LLLL | Che tempo fa domani? | What's the weather like tomorrow?
-        LLLL | Cosa ne pensi di questa foto? | What do you think of this photo?
+        LLLL | Cosa ne pensi della foto? | What do you think of this photo?
         LLLL | Dove sono i miei file? | Where are my files?
         LLLL | C'è una notifica nuova? | Is there a new notification?
         LLLL | Quale pagina è aperta? | Which page is open?

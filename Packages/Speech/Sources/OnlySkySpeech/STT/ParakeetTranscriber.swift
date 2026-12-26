@@ -54,6 +54,8 @@ public final class ParakeetTranscriber: SpeechTranscribing, SpeechPreparing, Spe
     /// Another engine, for `restart()`; nil if its model is not on disk.
     private let freshEngine: @Sendable () -> (any SpeechRecognitionEngine)?
     private let decodes = ReplaceableLanes()
+    /// Running or waiting (tests).
+    var decodesUnderWay: Int { decodes.count }
     /// FluidAudio `Language` raw value passed to the decoder, or `nil` (expected languages span scripts).
     private let decoderHint: String?
     /// Also run by `prepare()`: loads the continuous listener's Silero VAD model if it is on disk.
@@ -143,7 +145,8 @@ public final class ParakeetTranscriber: SpeechTranscribing, SpeechPreparing, Spe
             return CheckedTranscript(
                 transcript: Transcript(text: "", language: nil, isFinal: true), originalText: "", scriptMismatch: false)
         }
-        let recognized = try await decodes.run(priority) { [engine, decoderHint] in
+        let recognized = try await decodes.run(priority) { [self] in
+            // Asked for when its turn comes: one taken before might be the hung one that was replaced meanwhile, in the lanes of the new one.
             try await engine.transcribe(samples, languageHint: decoderHint)
         }
         var checked = ScriptGuard.check(
@@ -167,13 +170,14 @@ protocol PartialTranscribing: ScriptCheckedTranscribing {
 
 struct PartialTranscript: Sendable, Equatable {
     let checked: CheckedTranscript
-    /// A final decode of the same samples would give this text.
-    let matchesFinal: Bool
+    /// Why a final decode of the same samples might give another text, for the log: nothing of what was said. nil: it would not.
+    var doubt: String?
+    var matchesFinal: Bool { doubt == nil }
 }
 
 extension PartialTranscribing {
     func transcribePartial(samples: [Float]) async throws -> PartialTranscript {
-        PartialTranscript(checked: try await transcribePartialChecked(samples: samples), matchesFinal: true)
+        PartialTranscript(checked: try await transcribePartialChecked(samples: samples))
     }
 }
 

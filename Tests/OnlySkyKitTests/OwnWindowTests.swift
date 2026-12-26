@@ -306,4 +306,20 @@ struct OwnWindowTests {
         await harness.run(Sample.modelUtterance)
         #expect(!harness.session.continuesLastTurn("continua", now: harness.clock.current))
     }
+    @Test("While the owner writes in OnlySky's field no other app is opened over it: the keyboard would go there")
+    func opensNothingOverTheField() async {
+        let actor = FakeActor(), field = Locked(true), openedMeanwhile = Locked<Bool?>(nil), slept = Locked(0)
+        let harness = Harness(
+            mode: .act, reader: FakeReader(PlannerSample.snapshot()), actor: actor, wiring: { $0.ownMenuIsInUse = { field.current } },
+            onSleep: { _ in
+                guard slept.withLock({ $0 += 1; return $0 }) == 3 else { return }
+                openedMeanwhile.withLock { $0 = !actor.performed.isEmpty }
+                field.withLock { $0 = false }
+            }
+        )
+        await harness.run("apri Safari")
+        #expect(openedMeanwhile.current == false)
+        #expect(actor.performed == [.open(app: "Safari")])
+        #expect(harness.events.asides.map(\.text) == [told])
+    }
 }

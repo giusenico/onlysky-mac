@@ -180,13 +180,15 @@ extension Session {
         let now = timing.now()
         let opened = shared.withLock { state -> Bool in
             guard !state.stopped else { return false }
+            // What is said is for one of the two; the microphone stays on.
+            let gaveMicrophone = endDictation(.stopped, in: &state)
             let wasDrawing = state.board?.isDrawing ?? false
             var board = state.board ?? BoardState(now: now)
             if opening != nil, !wasDrawing { board.clear(now: now) }
             // «Fammi uno schema mentre parlo» holds nothing to draw, unless it goes on.
             if let sentence, opening == .subject || BoardState.words(sentence).count > Self.longOpening { board.add(sentence) }
             board.status.phase = noMicrophone.map { .stopped(why: $0) } ?? .drawing
-            board.startedListening = board.startedListening || started
+            board.startedListening = board.startedListening || started || gaveMicrophone
             board.failures = 0
             board.lastChangeAt = now
             state.board = board

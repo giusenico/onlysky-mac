@@ -175,7 +175,7 @@ extension Session {
         }
         let grammar = deps.router.grammar
         if item.partial?.stoppedTurn == true || grammar.isStop(text, whileRunning: true) {
-            let (running, background) = shared.withLock { (Self.turnRunning($0), $0.background != nil) }
+            let (running, background) = shared.withLock { (Self.turnRunning($0), !$0.background.isEmpty) }
             if item.partial?.stoppedTurn != true, running || background, grammar.isStop(text, whileRunning: running) {
                 let recorder = TurnRecorder(utterance: text, startedAt: item.heardAt, speechEnd: item.speechEnd)
                 dispatch(text, recorder: recorder, ownerActs: nil, startedWhileRunning: running)

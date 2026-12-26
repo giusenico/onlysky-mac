@@ -2,19 +2,19 @@
 //
 // Screenshots: before each one the turn checks its limits (a run of screenshots alone is bounded too), reads a
 // fresh element table and checks secure keyboard input (a password field: nothing captured, the run ends with a
-// written reply); the frontmost app must not be excluded and its window must be on the main display
+// written reply); the frontmost app must not be excluded and its window must be on a display
 // (`CaptureGuard`, by the table, or by the window in front when the table stays empty), otherwise nothing is captured
-// and the turn ends. Coordinates: the planner's
-// are pixels of the captured frame, i.e. of the MAIN display (`CapturedFrame` has no display origin);
-// `pointsPerPixel` turns them into points of the main display, whose origin is the global origin, so they
-// are global points the actor and the hit-test can use as they are.
+// and the turn ends. The capturer takes the display that window is on; `look_at_display` asks for another, under the same rules.
+// Coordinates arrive as global points (`CapturedFrame.origin`), which the actor and the hit-test use as they are. They are true
+// while the displays stay as they were at the last screenshot: once one is plugged in, unplugged or moved, nothing is done at a
+// point until the planner has looked again.
 //
 // Actions: every one goes through the turn's pipeline. The host remembers what the planner cannot tell
 // Kit: that the session already stopped the turn (and said why), and why a capture failed. The model's own
 // confirmation request goes to the turn's approval panel; its text streams to the app as it is written.
 //
 // The first screen (`initialObservation`) is captured before the run under exactly the rules of every
-// screenshot (limits, a fresh table, no excluded app, the main display), or is the one made ready while the addressee judge
+// screenshot (limits, a fresh table, no excluded app), or is the one made ready while the addressee judge
 // was thinking (`PreparedScreen`), with the table's text beside it; the
 // owner's words spoken meanwhile come through `pendingInstructions`, each once, never while a panel is up;
 // `waitForInstruction` wakes the planner as soon as there are some, so they end a wait or a request in flight.
@@ -37,6 +37,8 @@ final class SessionPlannerHost: PlannerHost, Sendable {
     private struct State {
         var turnStopped = false
         var captureError: Error?
+        /// The displays at the last screenshot; empty when it did not say.
+        var displays = DisplayLayout()
     }
 
     init(context: EscalationContext, guardrail: CaptureGuard, longEdge: Int) {
@@ -52,23 +54,47 @@ final class SessionPlannerHost: PlannerHost, Sendable {
 
     func captureFrame() async throws -> CapturedFrame {
         try await prepareCapture()
-        do {
-            return try await context.capturer.captureFrame(maxLongEdge: longEdge)
-        } catch {
-            if !(error is CancellationError) { state.withLock { $0.captureError = error } }
-            throw error
-        }
+        return noteShown(try await capture { try await context.capturer.captureFrame(maxLongEdge: longEdge) })
     }
 
-    /// The planner's zoom: `region` (screen points of the main display, whose origin is the global one)
+    func hasOtherDisplays() async -> Bool {
+        context.capturer is any DisplayCapturing && guardrail.displays().hasOthers
+    }
+
+    /// The planner's `look_at_display`, under exactly the rules of a screenshot.
+    func captureDisplay(named name: String) async throws -> CapturedFrame? {
+        try await prepareCapture()
+        guard let capturer = context.capturer as? any DisplayCapturing else { return nil }
+        return try await capture { try await capturer.captureDisplay(named: name, maxLongEdge: longEdge) }.map(noteShown)
+    }
+
+    /// The planner's zoom: `region` (global screen points)
     /// captured at the display's resolution and fitted to the screenshot's long edge, under exactly the
-    /// rules of a screenshot (limits, a fresh table, no excluded app, the main display). nil when the
+    /// rules of a screenshot (limits, a fresh table, no excluded app). nil when the
     /// capturer cannot capture a region: the planner then crops a regular screenshot.
     func captureZoom(region: CGRect) async throws -> CapturedFrame? {
         try await prepareCapture()
         guard let regional = context.capturer as? any RegionCapturing else { return nil }
+        return try await capture { try await regional.captureRegion(region, maxLongEdge: longEdge) }
+    }
+
+    /// Coordinates are chosen on this one from now on.
+    private func noteShown(_ frame: CapturedFrame) -> CapturedFrame {
+        state.withLock { $0.displays = frame.displays }
+        return frame
+    }
+
+    /// Whether the displays are those of `shown` still. One that does not say is taken as good.
+    private func areAsShown(_ shown: DisplayLayout) -> Bool {
+        shown.bounds.isEmpty || shown == guardrail.displays()
+    }
+
+    /// The points of the last screenshot are still where they were.
+    private var isStillShown: Bool { areAsShown(state.withLock { $0.displays }) }
+
+    private func capture<Shot>(_ take: () async throws -> Shot) async throws -> Shot {
         do {
-            return try await regional.captureRegion(region, maxLongEdge: longEdge)
+            return try await take()
         } catch {
             if !(error is CancellationError) { state.withLock { $0.captureError = error } }
             throw error
@@ -83,7 +109,7 @@ final class SessionPlannerHost: PlannerHost, Sendable {
     }
 
     /// What every capture goes through first: the turn's limits and a fresh table, then the capture guard
-    /// (an excluded app or a window off the main display ends the turn). Throws `CancellationError` when
+    /// (an excluded app or a window off the screen ends the turn). Throws `CancellationError` when
     /// the turn stopped. Returns the table.
     @discardableResult
     private func prepareCapture(_ prepare: (@Sendable () async -> CapturePreparation)? = nil) async throws -> UISnapshot {
@@ -104,12 +130,23 @@ final class SessionPlannerHost: PlannerHost, Sendable {
         }
     }
 
+    /// Not waited for: an action before it may still be running, and the response is read on meanwhile.
+    func actionComing() async {
+        Task { [context] in await context.actionComing() }
+    }
+
     func perform(_ action: Action) async -> PlannerActionResult {
         await perform(action, next: .nothing)
     }
 
     func perform(_ action: Action, next: UpcomingAction) async -> PlannerActionResult {
         await context.responded()
+        if TurnRun.isPointAction(action), !isStillShown {
+            // An approval was for this action, at this point: it goes with it.
+            await context.dropApproval()
+            await context.skip(Messages.displaysChanged)
+            return .performed(.failed(Messages.displaysChanged))
+        }
         switch await context.perform(action, next) {
         case .performed(let outcome):
             return .performed(outcome)
@@ -127,6 +164,10 @@ final class SessionPlannerHost: PlannerHost, Sendable {
         guard let refusal = await context.mayRequest() else { return nil }
         markStopped()
         return refusal
+    }
+
+    func modelIsAway(_ isAway: Bool) async {
+        await context.modelIsAway(isAway)
     }
 
     func confirm(summary: String) async -> PlannerConfirmation {
@@ -164,14 +205,22 @@ final class SessionPlannerHost: PlannerHost, Sendable {
 
     func point(at point: CGPoint, note: String) async {
         await context.responded()
+        guard isStillShown else { return await context.skip(Messages.displaysChanged) }
         await context.pointAt(point, note)
     }
 
     func waitForUser() async -> GuidanceWait {
+        // No mark is up (`point`), or it is not where it was meant to be: the planner looks at once.
+        guard isStillShown else { return .acted }
         let answer = await context.waitForOwner()
         // Stopped: the session already said why (a stop, the kill switch, the guided run's cap).
         if answer == .stopped { markStopped() }
         return answer
+    }
+
+    func setAlert(_ alert: PlannerAlert) async -> PlannerAlertAnswer {
+        await context.responded()
+        return await context.setAlert(alert)
     }
 
     func draw(_ change: ScreenDrawingChange) async -> ScreenDrawingAnswer {
@@ -192,7 +241,8 @@ final class SessionPlannerHost: PlannerHost, Sendable {
     /// The screen for the run's first request, like `captureFrame` (but not marking a response: none came yet).
     func initialObservation() async -> Observation {
         guard context.observationsAllowed, !context.isCancelled() else { return .none }
-        if let ready = await context.preparedScreen(), guardrail.refusal(for: ready.table) == nil {
+        if let ready = await context.preparedScreen(), guardrail.refusal(for: ready.table) == nil, areAsShown(ready.observation.frame.displays) {
+            _ = noteShown(ready.observation.frame)
             return .observed(ready.observation)
         }
         let (table, window): (UISnapshot, WindowInFront)
@@ -211,7 +261,7 @@ final class SessionPlannerHost: PlannerHost, Sendable {
         guard let frame = try? await context.capturer.captureFrame(maxLongEdge: longEdge), !context.isCancelled() else {
             return .none
         }
-        return .observed(PlannerObservation(frame: frame, screenText: ObservationText.render(table, front: window, openApps: context.openApps())))
+        return .observed(PlannerObservation(frame: noteShown(frame), screenText: ObservationText.render(table, front: window, openApps: context.openApps())))
     }
 
     func replyDelta(_ text: String) async {

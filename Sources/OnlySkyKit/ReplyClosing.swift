@@ -93,7 +93,7 @@ extension Session {
         guard verdict != .command, verdict != .ignore(.empty), !Conversation.isRefusal(text) else { return nil }
         let last = shared.withLock { state -> TurnNote? in
             guard !Self.turnRunning(state), state.confirmationPending == nil, !peopleTalking(state, now: now) else { return nil }
-            return state.memory.recent(now: now).last
+            return state.memory.last(now: now)
         }
         guard let last, let closing = last.closing,
               now.timeIntervalSince(last.endedAt) <= Double(timing.openMicAnswerWindowMs) / 1_000 else { return nil }
@@ -114,7 +114,7 @@ extension Session {
     /// `utterance`, surely said to OnlySky, takes up what the latest reply left open: nobody but the planner, or the responder after
     /// talk, knows what it refers to.
     func takesUpReply(_ utterance: String, now: Date) -> LeftOpen? {
-        guard let last = shared.withLock({ $0.memory.recent(now: now).last }), let closing = last.closing,
+        guard let last = shared.withLock({ $0.memory.last(now: now) }), let closing = last.closing,
               now.timeIntervalSince(last.endedAt) <= Double(timing.openMicAnswerWindowMs) / 1_000 else { return nil }
         let accepts = Conversation.acceptsOffer(utterance) || Conversation.isPlainYes(utterance)
         if last.route == Self.talkRouteName { return accepts ? .byTalk : nil }

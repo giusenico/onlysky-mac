@@ -66,7 +66,7 @@ struct ConfirmationRingTests {
         return (approval, ring, scheduler, presenter)
     }
 
-    private func begin(_ approval: ApprovalModel, _ request: ConfirmationRequest = framedRequest) async -> Task<Bool, Never> {
+    private func begin(_ approval: ApprovalModel, _ request: ConfirmationRequest = framedRequest) async -> Task<ConfirmationReply, Never> {
         let task = Task { @MainActor in await approval.request(request) }
         _ = await eventually { approval.prompt != nil }
         return task
@@ -92,7 +92,7 @@ struct ConfirmationRingTests {
         approval.click(at: scheduler.uptime)
         #expect(ring.display == nil)
         #expect(presenter.atDismiss == [nil])
-        #expect(await task.value == true)
+        #expect(await task.value == .approved)
     }
 
     @Test("Gone on every other outcome: Esc, timeout, the session replaced, the turn cancelled")
@@ -102,23 +102,23 @@ struct ConfirmationRingTests {
         var task = await begin(approval)
         _ = approval.handleKey(.escape)
         #expect(ring.display == nil)
-        #expect(await task.value == false)
+        #expect(await task.value == .denied)
 
         task = await begin(approval)
         #expect(ring.display == pending)
         scheduler.advance(by: ApprovalModel.timeout)
         #expect(ring.display == nil)
-        #expect(await task.value == false)
+        #expect(await task.value == .unanswered)
 
         task = await begin(approval)
         approval.denyPending()
         #expect(ring.display == nil)
-        #expect(await task.value == false)
+        #expect(await task.value == .denied)
 
         task = await begin(approval)
         task.cancel()
         #expect(await eventually { ring.display == nil })
-        #expect(await task.value == false)
+        #expect(await task.value == .denied)
         #expect(presenter.atDismiss == [nil, nil, nil, nil])
     }
 

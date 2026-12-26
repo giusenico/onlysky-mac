@@ -14,6 +14,7 @@
 // The look: the tabs are a strip of OnlySky's own at the top (`SettingsTabStrip`), the rows are the system's grouped
 // form on OnlySky's window colour, each section led by a round symbol (`SettingsHeader`).
 import AppKit
+import Combine
 import OnlySkyContract
 import OnlySkyCore
 import SwiftUI
@@ -29,9 +30,14 @@ public struct SettingsView: View {
     /// «Impara la mia voce…» opens its window; «Dimentica la mia voce» asks first.
     let learnVoice: () -> Void
     let forgetVoice: () -> Void
+    /// «Cancella il diario…» asks first.
+    let eraseLog: () -> Void
     /// Goes through the one-time "agisci" explanation when needed.
     let requestMode: (ExecutionMode) -> Void
     let apps: AppResolving
+
+    /// Asks for a tab from outside («Aggiungi» for the missing key).
+    let openTab: PassthroughSubject<SettingsTab, Never>
 
     @State private var tab: SettingsTab
     @State private var opened: Set<SettingsTab> = []
@@ -39,7 +45,8 @@ public struct SettingsView: View {
     public init(
         language: LanguageModel, settings: SettingsModel, apiKey: APIKeyModel, modeStatus: ModeStatus,
         continuousListening: ContinuousListeningModel, voice: OwnerVoiceModel, apps: AppResolving? = nil, initialTab: SettingsTab = .general,
-        learnVoice: @escaping () -> Void, forgetVoice: @escaping () -> Void,
+        openTab: PassthroughSubject<SettingsTab, Never> = .init(),
+        learnVoice: @escaping () -> Void, forgetVoice: @escaping () -> Void, eraseLog: @escaping () -> Void,
         requestMode: @escaping (ExecutionMode) -> Void
     ) {
         self.language = language
@@ -50,8 +57,10 @@ public struct SettingsView: View {
         self.voice = voice
         self.learnVoice = learnVoice
         self.forgetVoice = forgetVoice
+        self.eraseLog = eraseLog
         self.apps = apps ?? LiveAppResolver.shared
         self.requestMode = requestMode
+        self.openTab = openTab
         _tab = State(initialValue: initialTab)
     }
 
@@ -71,6 +80,7 @@ public struct SettingsView: View {
         .frame(width: SettingsTexts.windowWidth, height: SettingsTexts.windowHeight)
         .background(SkyColor.window)
         .tint(SkyColor.control)
+        .onReceive(openTab) { open($0) }
     }
 
     /// Leaving a tab leaves its fields too: a value being typed is committed, or refused, before the tab goes.
@@ -91,7 +101,7 @@ public struct SettingsView: View {
                 language: language, settings: settings, continuousListening: continuousListening, voice: voice, learn: learnVoice, forget: forgetVoice
             )
         case .safety:
-            SafetySettingsTab(settings: settings, apps: apps)
+            SafetySettingsTab(settings: settings, apps: apps, eraseLog: eraseLog)
         case .limits:
             LimitsSettingsTab(settings: settings)
         case .apiKey:
@@ -157,6 +167,14 @@ public struct GeneralSettingsTab: View {
                 ) {
                     Text(SettingsTexts.rememberAct)
                     Text(SettingsTexts.rememberCaption)
+                }
+                Picker(
+                    selection: UserInput.guarded(.standard, "settings pace", get: { settings.pace }, set: { settings.setPace($0) })
+                ) {
+                    ForEach(ActingPace.allCases) { pace in Text(pace.title).tag(pace) }
+                } label: {
+                    Text(SettingsTexts.pacePicker)
+                    Text(SettingsTexts.paceCaption)
                 }
             } header: {
                 SettingsHeader(SettingsTexts.modeSection, symbol: "cursorarrow")
@@ -236,6 +254,18 @@ struct VoiceSettingsSection: View {
                 Text(SettingsTexts.talkKeyPicker)
                 Text(SettingsTexts.talkKeyCaption)
             }
+            Picker(
+                selection: UserInput.guarded(
+                    .standard, "settings typing keys", get: { settings.typeShortcut }, set: { settings.setTypeShortcut($0) }
+                )
+            ) {
+                ForEach(TypeShortcut.allCases) { shortcut in
+                    Text(shortcut.title).tag(shortcut)
+                }
+            } label: {
+                Text(SettingsTexts.typeShortcutPicker)
+                Text(SettingsTexts.typeShortcutCaption)
+            }
             Toggle(
                 isOn: UserInput.guarded(
                     .standard, "settings quick reaction", get: { settings.quickReaction }, set: { settings.setQuickReaction($0) }
@@ -259,7 +289,7 @@ struct VoiceSettingsSection: View {
                 )
             ) {
                 Text(RepliesTexts.spokenToggle)
-                Text(RepliesTexts.status(spoken: settings.spokenReplies))
+                Text(RepliesTexts.status(spoken: settings.spokenReplies, alerts: settings.alertVoice))
             }
         } header: {
             SettingsHeader(SettingsTexts.voiceSection, symbol: "waveform", isFirst: true)
@@ -271,6 +301,7 @@ struct VoiceSettingsSection: View {
 public struct SafetySettingsTab: View {
     @ObservedObject var settings: SettingsModel
     let apps: AppResolving
+    let eraseLog: () -> Void
 
     public var body: some View {
         Form {
@@ -289,6 +320,16 @@ public struct SafetySettingsTab: View {
                 .labelsHidden()
                 .accessibilityLabel(ConfirmationTexts.sectionTitle)
                 SettingsCaption(settings.safetyProfile.explanation)
+                Toggle(
+                    ConfirmationTexts.soundToggle,
+                    isOn: UserInput.guarded(
+                        .standard, "settings approval sound", get: { settings.approvalSound }, set: { settings.setApprovalSound($0) }
+                    )
+                )
+                Toggle(
+                    ConfirmationTexts.alertVoiceToggle,
+                    isOn: UserInput.guarded(.standard, "settings alert voice", get: { settings.alertVoice }, set: { settings.setAlertVoice($0) })
+                )
             } header: {
                 SettingsHeader(ConfirmationTexts.sectionTitle, symbol: "checkmark", isFirst: true)
             }
@@ -320,6 +361,18 @@ public struct SafetySettingsTab: View {
             } header: {
                 SettingsHeader(SettingsTexts.excludedSection, symbol: "eye.slash.fill")
             }
+
+            Section {
+                SettingsCaption(SettingsTexts.logCaption)
+                HStack {
+                    Spacer()
+                    Button(SettingsTexts.logErase) {
+                        if UserInput.allows(.guarded, "settings erase log") { eraseLog() }
+                    }
+                }
+            } header: {
+                SettingsHeader(SettingsTexts.logSection, symbol: "book.closed.fill")
+            }
         }
         .skyForm()
     }
@@ -346,19 +399,6 @@ public struct LimitsSettingsTab: View {
                 MonthlyCapField(settings: settings)
             } header: {
                 SettingsHeader(SettingsTexts.monthlySection, symbol: "dollarsign")
-            }
-
-            Section {
-                Picker(
-                    selection: UserInput.guarded(.standard, "settings pace", get: { settings.pace }, set: { settings.setPace($0) })
-                ) {
-                    ForEach(ActingPace.allCases) { pace in Text(pace.title).tag(pace) }
-                } label: {
-                    Text(SettingsTexts.pacePicker)
-                    Text(SettingsTexts.paceCaption)
-                }
-            } header: {
-                SettingsHeader(SettingsTexts.paceSection, symbol: "hare.fill")
             }
         }
         .skyForm()

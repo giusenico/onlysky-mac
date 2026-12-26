@@ -1,26 +1,41 @@
 // OnlySkyModels — pure mapping from computer-use toolset calls to contract actions.
 // Member names and inputs verified on https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool
 // and the `ComputerToolset20260801` entry of the Messages API reference (December 2026).
+import CoreGraphics
 import Foundation
 import OnlySkyContract
 
 public enum ComputerUseMapping {
-    /// The pixel space of the screenshot the model is looking at, and how it maps to screen points.
+    /// The pixel space of the screenshot the model is looking at, and how it maps to global screen points.
     public struct Geometry: Equatable, Sendable {
         public var pixelWidth: Int
         public var pixelHeight: Int
         /// Screen points per image pixel (`CapturedFrame.pointsPerPixel`).
         public var pointsPerPixel: Double
+        /// Where its top-left corner lies (`CapturedFrame.origin`).
+        public var origin: CGPoint
 
-        public init(pixelWidth: Int, pixelHeight: Int, pointsPerPixel: Double) {
+        public init(pixelWidth: Int, pixelHeight: Int, pointsPerPixel: Double, origin: CGPoint = .zero) {
             self.pixelWidth = pixelWidth
             self.pixelHeight = pixelHeight
             self.pointsPerPixel = pointsPerPixel
+            self.origin = origin
         }
 
         public init(frame: CapturedFrame) {
-            self.init(pixelWidth: frame.pixelWidth, pixelHeight: frame.pixelHeight, pointsPerPixel: frame.pointsPerPixel)
+            self.init(pixelWidth: frame.pixelWidth, pixelHeight: frame.pixelHeight, pointsPerPixel: frame.pointsPerPixel, origin: frame.origin)
         }
+
+        /// Where a part of the screenshot lies, in global screen points.
+        func area(of region: Region) -> CGRect {
+            CGRect(
+                x: Double(origin.x) + Double(region.x) * pointsPerPixel, y: Double(origin.y) + Double(region.y) * pointsPerPixel,
+                width: Double(region.width) * pointsPerPixel, height: Double(region.height) * pointsPerPixel
+            )
+        }
+
+        /// Where the whole of it lies.
+        var area: CGRect { area(of: Region(x: 0, y: 0, width: pixelWidth, height: pixelHeight)) }
     }
 
     public struct ScreenPoint: Equatable, Sendable {
@@ -78,14 +93,14 @@ public enum ComputerUseMapping {
     /// `configs` and refused by the batch.
     public static let guideMembers: Set<String> = ["screenshot", "zoom", "wait"]
 
-    /// Members with a contract equivalent, and `zoom`, which is read-only and needs none. The four others
+    /// Members with a contract equivalent, and `zoom`, which is read-only and needs none. The three others
     /// are withheld through `configs` and, if called anyway, answered with "azione non supportata":
     /// `left_mouse_down`/`left_mouse_up` (a run that stops between them leaves the button pressed, and the
-    /// gate sees half a gesture), `hold_key` (a held key repeats what the gate judges once) and
-    /// `cursor_position` (only useful with the two above or clicks at the cursor, both refused).
+    /// gate sees half a gesture: `mouse_path` is the whole of it) and `cursor_position` (only useful with the
+    /// two above or clicks at the cursor, both refused).
     public static let enabledMembers: Set<String> = [
         "screenshot", "zoom", "left_click", "right_click", "middle_click", "double_click", "triple_click",
-        "left_click_drag", "mouse_move", "type", "key", "scroll", "wait",
+        "left_click_drag", "mouse_move", "type", "key", "hold_key", "scroll", "wait",
     ]
 
     /// The platform's ActionPerformer caps a wait at 5 s; the mapping clamps to the same value and says so.
@@ -95,7 +110,7 @@ public enum ComputerUseMapping {
     static let maxTypeLength = 2000
     /// Lines of one `type` (a final line break does not start another): each is up to two actions, the text and Return.
     static let maxTypeLines = 30
-    /// Largest screen coordinate accepted after scaling (far beyond any display, far below Int's range).
+    /// Largest screen coordinate accepted after scaling, on either side of zero (far beyond any display, far below Int's range).
     static let maxScreenCoordinate: Double = 1_000_000
     /// The only enabled members allowed before the conversation has a screenshot: every other action
     /// (click, key, type, scroll) would be blind input.
@@ -131,6 +146,8 @@ public enum ComputerUseMapping {
             return try type(fields)
         case "key":
             return try key(fields)
+        case "hold_key":
+            return try holdKey(fields)
         case "scroll":
             return try scroll(fields, geometry: geometry)
         case "wait":
@@ -140,7 +157,7 @@ public enum ComputerUseMapping {
         }
     }
 
-    /// Image pixel → screen point: `x * pointsPerPixel`, rounded. Refuses points outside the screenshot,
+    /// Image pixel → global screen point: `origin + x * pointsPerPixel`, rounded. Refuses points outside the screenshot,
     /// a scale that is not a finite positive number, and a result that is not a finite, plausible screen
     /// coordinate — always before converting to Int, which would trap.
     public static func screenPoint(x: Double, y: Double, in geometry: Geometry) throws -> ScreenPoint {
@@ -150,9 +167,11 @@ public enum ComputerUseMapping {
               scale.isFinite, scale > 0 else {
             throw ComputerUseMappingError.outOfBounds
         }
-        let pointX = (x * scale).rounded()
-        let pointY = (y * scale).rounded()
-        guard pointX.isFinite, pointY.isFinite, pointX <= maxScreenCoordinate, pointY <= maxScreenCoordinate else {
+        // Rounded, but never past its last point: the next one may be on another display.
+        let area = geometry.area
+        let pointX = min((Double(area.minX) + x * scale).rounded(), Double(area.maxX).rounded(.up) - 1)
+        let pointY = min((Double(area.minY) + y * scale).rounded(), Double(area.maxY).rounded(.up) - 1)
+        guard pointX.isFinite, pointY.isFinite, abs(pointX) <= maxScreenCoordinate, abs(pointY) <= maxScreenCoordinate else {
             throw ComputerUseMappingError.outOfBounds
         }
         return ScreenPoint(x: Int(pointX), y: Int(pointY))
@@ -225,10 +244,10 @@ public enum ComputerUseMapping {
         return try screenPoint(x: pair.x, y: pair.y, in: geometry)
     }
 
-    /// The modifiers held for one click, drag or scroll (`text`: `shift`, `ctrl`, `alt`, `super`, or a
+    /// The modifiers held for one click, drag, path or scroll (`text`: `shift`, `ctrl`, `alt`, `super`, or a
     /// `+`-joined combination; `super` is cmd, `option` is alt). Absent, null or blank: none. A name that
     /// is not a modifier throws `unknownKey`; a value that is not a string throws `invalidInput`.
-    private static func modifiers(_ fields: [String: JSONValue], member: String) throws -> Set<Modifier> {
+    static func modifiers(_ fields: [String: JSONValue], member: String) throws -> Set<Modifier> {
         guard let value = fields["text"], value != .null else { return [] }
         guard case .string(let text) = value else { throw ComputerUseMappingError.invalidInput(member) }
         guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return [] }
@@ -279,9 +298,24 @@ public enum ComputerUseMapping {
         return .actions(Array(repeating: .key(chord), count: count), note: nil)
     }
 
-    /// With a coordinate: the pointer moves there, then the scroll happens under it. Modifiers refused.
+    /// The key goes down, stays down, comes up: `duration` seconds, the documented 300 cut to what the platform holds. A modifier alone is
+    /// no key: it goes in the `text` of what it is held for.
+    private static func holdKey(_ fields: [String: JSONValue]) throws -> Call {
+        guard case .string(let text) = fields["text"], let seconds = fields["duration"].flatMap(number), seconds > 0 else {
+            throw ComputerUseMappingError.invalidInput("hold_key")
+        }
+        let chord = try keyChord(text)
+        let longest = GestureLimits.maxKeyHoldMs
+        guard seconds * 1000 <= Double(longest) else {
+            return .actions([.holdKey(chord, ms: longest)], note: tr("Tasto tenuto premuto \(longest / 1000) secondi, il massimo.",
+                "Key held down for \(longest / 1000) seconds, the most there is."))
+        }
+        return .actions([.holdKey(chord, ms: max(1, Int((seconds * 1000).rounded())))], note: nil)
+    }
+
+    /// With a coordinate: the pointer moves there, then the scroll happens under it, with the modifiers held for that scroll.
     private static func scroll(_ fields: [String: JSONValue], geometry: Geometry) throws -> Call {
-        if hasModifiers(fields) { throw ComputerUseMappingError.unsupported(tr("scroll con tasti modificatori", "scroll with modifier keys")) }
+        let modifiers = try modifiers(fields, member: "scroll")
         guard case .string(let name) = fields["scroll_direction"], let direction = ScrollDirection(rawValue: name),
               let amount = fields["scroll_amount"].flatMap(integer), amount >= 1 else {
             throw ComputerUseMappingError.invalidInput("scroll")
@@ -291,7 +325,7 @@ public enum ComputerUseMapping {
             guard let point = try point(coordinate, geometry: geometry) else { throw ComputerUseMappingError.invalidInput("scroll") }
             actions.append(.movePointer(x: point.x, y: point.y))
         }
-        actions.append(.scroll(direction, amount: min(amount, maxScrollAmount)))
+        actions.append(.scroll(direction, amount: min(amount, maxScrollAmount), modifiers: modifiers))
         return .actions(actions, note: amount > maxScrollAmount ? tr("Scorrimento limitato a \(maxScrollAmount) scatti.",
             "Scrolling limited to \(maxScrollAmount) notches.") : nil)
     }
@@ -308,12 +342,6 @@ public enum ComputerUseMapping {
     }
 
     // MARK: - JSON helpers
-
-    private static func hasModifiers(_ fields: [String: JSONValue]) -> Bool {
-        guard let value = fields["text"] else { return false }
-        if case .string(let text) = value { return !text.trimmingCharacters(in: .whitespaces).isEmpty }
-        return value != .null
-    }
 
     static func number(_ value: JSONValue) -> Double? {
         switch value {
@@ -349,6 +377,9 @@ public enum ComputerUseMappingError: Error, Equatable, Sendable {
     /// `left_click_drag` whose ends are closer than `minPixels` screenshot pixels (or than
     /// `ComputerUseMapping.minDragPoints` once mapped): a click, not a drag.
     case dragTooShort(minPixels: Int)
+    /// `mouse_path` shorter than that along its way, or one point with no `hold`.
+    case pathTooShort(minPixels: Int)
+    case tooManyPoints(max: Int)
 
     public var message: String {
         switch self {
@@ -368,14 +399,22 @@ public enum ComputerUseMappingError: Error, Equatable, Sendable {
                     + "eseguita: per cliccare usa left_click (con text per i tasti modificatori); per piccoli spostamenti usa i tasti freccia.",
                 "Drag too short (ends less than \(minPixels) pixels apart): it is not a drag. No action was performed: to click use left_click "
                     + "(with text for the modifier keys); for small movements use the arrow keys.")
+        case .pathTooShort(let minPixels):
+            tr("Percorso troppo corto (meno di \(minPixels) pixel in tutto). Nessuna azione eseguita: per cliccare usa left_click; per premere a "
+                    + "lungo dai un solo punto con hold.",
+                "Path too short (less than \(minPixels) pixels in all). No action was performed: to click use left_click; to press and hold "
+                    + "give one point with hold.")
+        case .tooManyPoints(let max):
+            tr("Più di \(max) punti in un percorso. Nessuna azione eseguita: usane meno, con smooth per le curve, o dividilo in più mouse_path.",
+                "More than \(max) points in a path. No action was performed: use fewer, with smooth for curves, or split it into several mouse_path calls.")
         case .repeatTooLarge(let max):
             tr("repeat può essere al massimo \(max). Nessuna azione eseguita: ripeti l'azione key se serve.",
                 "repeat can be at most \(max). No action was performed: repeat the key action if needed.")
         case .unsupported(let what):
             tr("azione non supportata: \(what). Usa left_click, right_click, middle_click, double_click o triple_click con "
-                    + "una coordinata, left_click_drag, mouse_move, type, key, scroll, wait, zoom o screenshot.",
+                    + "una coordinata, left_click_drag, mouse_path, mouse_move, type, key, hold_key, scroll, wait, zoom o screenshot.",
                 "action not supported: \(what). Use left_click, right_click, middle_click, double_click or triple_click with a coordinate, "
-                    + "left_click_drag, mouse_move, type, key, scroll, wait, zoom or screenshot.")
+                    + "left_click_drag, mouse_path, mouse_move, type, key, hold_key, scroll, wait, zoom or screenshot.")
         case .unknownKey(let text):
             tr("Tasto sconosciuto: \"\(String(text.prefix(40)))\". Nessuna azione eseguita. Usa nomi come Return, Tab, BackSpace, cmd+s.",
                 "Unknown key: \"\(String(text.prefix(40)))\". No action was performed. Use names such as Return, Tab, BackSpace, cmd+s.")

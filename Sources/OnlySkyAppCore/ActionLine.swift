@@ -52,11 +52,20 @@ public enum ActionLine {
                 : tr("Scrivo \(text.count) caratteri", "Typing \(text.count) characters")
             return target.name.map { "\(count) in \($0)" } ?? count
         case .key(let chord):
+            if let sound = SoundKey(action) { return sound.doing }
+            if let button = WindowButton(action) { return button.doing }
             let keys = DisplayText.chordText(chord)
             return tr("Premo \(keys)", "Pressing \(keys)")
-        case .scroll(let direction, _):
+        case .stroke(let points, _, _, let modifiers) where points.count == 1:
+            return tr("Pressione prolungata", "Pressing and holding") + (target.name.map { tr(" su \($0)", " \($0)") } ?? "") + held(modifiers)
+        case .stroke(_, _, _, let modifiers):
+            return tr("Traccio un tratto", "Drawing a stroke") + held(modifiers)
+        case .holdKey(let chord, _):
+            let keys = DisplayText.chordText(chord)
+            return tr("Tengo premuto \(keys)", "Holding down \(keys)")
+        case .scroll(let direction, _, let modifiers):
             let way = DisplayText.directionText(direction)
-            return tr("Scorro \(way)", "Scrolling \(way)")
+            return tr("Scorro \(way)", "Scrolling \(way)") + held(modifiers)
         case .wait:
             return tr("Attendo", "Waiting")
         case .say, .ask, .escalate, .done:
@@ -80,7 +89,11 @@ public enum ActionLine {
         case .type(_, let text):
             let what = redactingText ? tr("un testo", "some text") : DisplayText.quoted(text, maxLength: maxTypedLength)
             return target.name.map { tr("scrivere \(what) in \($0)", "type \(what) in \($0)") } ?? tr("scrivere \(what)", "type \(what)")
-        case .key, .scroll, .open, .wait, .say, .ask, .escalate, .done:
+        case .stroke(let points, _, _, let modifiers) where points.count == 1:
+            return tr("pressione prolungata", "press and hold") + (target.name.map { tr(" su \($0)", " \($0)") } ?? "") + held(modifiers)
+        case .stroke(_, _, _, let modifiers):
+            return tr("tracciare un tratto", "draw a stroke") + held(modifiers)
+        case .key, .holdKey, .scroll, .open, .wait, .say, .ask, .escalate, .done:
             return DisplayText.describe(action, targetLabel: nil, redactingText: redactingText)
         }
     }
@@ -112,8 +125,11 @@ public enum ActionLine {
         if let name = target.name { tail += " \(name)" }
         if let name = drop?.name { tail += tr(" su \(name)", " to \(name)") }
         if tail.isEmpty { tail = tr(" con il puntatore", " with the pointer") }
-        if !modifiers.isEmpty { tail += tr(" tenendo \(modifierSymbols(modifiers))", " while holding \(modifierSymbols(modifiers))") }
-        return tail
+        return tail + held(modifiers)
+    }
+
+    private static func held(_ modifiers: Set<Modifier>) -> String {
+        modifiers.isEmpty ? "" : tr(" tenendo \(modifierSymbols(modifiers))", " while holding \(modifierSymbols(modifiers))")
     }
 
     /// An Accessibility role in plain words, with its article; nil for roles that say nothing to the owner.

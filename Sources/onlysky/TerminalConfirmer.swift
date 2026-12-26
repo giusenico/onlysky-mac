@@ -7,11 +7,11 @@ import OnlySkyCore
 import OnlySkyKit
 
 struct TerminalConfirmer: ConfirmationAsking {
-    func confirm(_ request: ConfirmationRequest) async -> Bool {
+    func confirm(_ request: ConfirmationRequest) async -> ConfirmationReply {
         guard isatty(STDIN_FILENO) == 1 else {
             CLI.printError(tr("conferma richiesta, ma l'ingresso non è un terminale: rispondo no",
                 "approval needed, but the input isn’t a terminal: I’m answering no"))
-            return false
+            return .denied
         }
         // Labels and app names come from the screen: cleaned of escapes and control/format characters.
         let prompt = TerminalText.confirmationPrompt(request)
@@ -22,7 +22,7 @@ struct TerminalConfirmer: ConfirmationAsking {
             // readLine blocks: give it its own thread rather than a cooperative one.
             Thread.detachNewThread { continuation.resume(returning: readLine()) }
         }
-        return Self.isYes(answer)
+        return Self.isYes(answer) ? .approved : .denied
     }
 
     static func isYes(_ answer: String?) -> Bool {

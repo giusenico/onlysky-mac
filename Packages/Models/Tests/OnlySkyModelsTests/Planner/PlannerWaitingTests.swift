@@ -261,8 +261,11 @@ struct PlannerAppPromptTests {
         // And the language of the summary, which was always Italian before OnlySky spoke English.
         let (summary, before) = ("Its summary is one plain sentence in the user's language saying", "Its summary is one plain Italian sentence saying")
         #expect(safety.components(separatedBy: summary).count == 2)
-        // A change of this text must be meant: this is the digest of the text without those two.
-        let old = safety.replacingOccurrences(of: closing, with: "").replacingOccurrences(of: summary, with: before)
+        // And where a dragged file leaves the Mac: since files can be dropped on another app, one of this Mac needs no question.
+        let (drop, app) = ("files to a web page, a chat, another person or", "files to an app, a message, another person or")
+        #expect(safety.components(separatedBy: drop).count == 2)
+        // A change of this text must be meant: this is the digest of the text without those three.
+        let old = safety.replacingOccurrences(of: closing, with: "").replacingOccurrences(of: summary, with: before).replacingOccurrences(of: drop, with: app)
         let digest = SHA256.hash(data: Data(old.utf8)).map { String(format: "%02x", $0) }.joined()
         #expect(digest == "f893e3d3bea9b8ef985e91ac3d5e56147493f57e688f3c1634801048d8d14231")
         #expect(system.contains("""

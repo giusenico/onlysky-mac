@@ -8,19 +8,27 @@ public enum RepliesTexts {
     public static var sectionTitle: String { tr("Risposte", "Replies") }
     public static var spokenToggle: String { tr("Leggi le risposte ad alta voce", "Read replies aloud") }
 
-    /// The line under the toggle. Off, the speaking voice is not needed (speech recognition is unaffected).
-    public static func status(spoken: Bool) -> String {
-        spoken
-            ? tr(
+    /// The line under the toggle. Off, the speaking voice is not needed (speech recognition is unaffected), but for the alerts if they are spoken.
+    public static func status(spoken: Bool, alerts: Bool) -> String {
+        if spoken {
+            return tr(
                 "Le risposte compaiono scritte e vengono anche lette ad alta voce (più lento).",
                 "Replies appear on screen and are also read aloud (slower)."
             )
-            : tr("Le risposte compaiono scritte in basso sullo schermo.", "Replies appear in writing at the bottom of the screen.")
+        }
+        return alerts
+            ? tr(
+                "Le risposte compaiono scritte sullo schermo. A voce ti dice solo gli avvisi, se il Mac non è muto e nessuno parla.",
+                "Replies appear in writing on the screen. Only alerts are spoken, unless the Mac is muted or somebody speaks."
+            )
+            : tr("Le risposte compaiono scritte sullo schermo.", "Replies appear in writing on the screen.")
     }
 }
 
 public enum ConfirmationTexts {
-    public static var sectionTitle: String { tr("Conferme", "Confirmations") }
+    public static var sectionTitle: String { tr("Conferme", "Approvals") }
+    public static var soundToggle: String { tr("Un suono quando serve il tuo clic o scatta un avviso", "A sound when your click is needed or an alert goes off") }
+    public static var alertVoiceToggle: String { tr("Gli avvisi anche a voce", "Speak alerts too") }
 }
 
 extension SafetyProfile {

@@ -21,9 +21,12 @@
 // `messages`, at most three more breakpoints (four in all, the API's limit):
 // - on the last block of the last message. Between prunes the next request repeats this one
 //   unchanged and extends it, so it reads everything up to here back and writes one turn further;
-// - after a prune, on the last block of the message holding the newest image replaced by that prune,
-//   for each of the last two prunes. Nothing before that point changes until the following prune,
-//   which reads the entry back there instead of starting again from the system block.
+// - on the same block of the request before. The API looks for it 20 positions back from the last
+//   one, and a response of ten calls with a thinking block before each is more than that;
+// - after a prune, on the last block of the message holding the newest image replaced by that prune.
+//   Nothing before that point changes until the following prune, whose request reads the entry back
+//   there instead of starting again from the system block: it marks that point and its own, and no
+//   request before, since nothing of what was sent after that point is the same.
 import Foundation
 import OnlySkyContract
 
@@ -108,8 +111,11 @@ struct PlannerConversation: Sendable {
             rendered.append((message.role, content))
         }
 
-        var breakpoints = Set(prunes.suffix(2).map { messageOfImage[$0 - 1] })
-        if let last = rendered.indices.last { breakpoints.insert(last) }
+        // The end of the request before, unless a prune has changed what it had sent.
+        let answer = messages.lastIndex { $0.role == .assistant }
+        let previousEnd = answer.flatMap { $0 > 0 && messages[$0].prunedWhenProduced == prunedImages ? $0 - 1 : nil }
+        var breakpoints = Set(prunes.suffix(previousEnd == nil ? 2 : 1).map { messageOfImage[$0 - 1] })
+        breakpoints.formUnion([previousEnd, rendered.indices.last].compactMap(\.self))
         return rendered.enumerated().map { index, message in
             let lastBlock = message.content.count - 1
             let content = message.content.enumerated().map { blockIndex, block in

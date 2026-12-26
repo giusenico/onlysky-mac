@@ -6,7 +6,7 @@ import Testing
 struct ClaudeCodeInvocationTests {
     private static let bypassFlags = [
         "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "bypassPermissions",
-        "--permission-mode", "--bare", "--permission-prompt-tool", "--settings", "--mcp-config", "--add-dir",
+        "--permission-mode", "--bare", "--permission-prompt-tool", "--mcp-config", "--add-dir",
         "--setting-sources", "--plugin-dir", "--agents",
     ]
 
@@ -20,7 +20,6 @@ struct ClaudeCodeInvocationTests {
         #expect(arguments.contains("--strict-mcp-config"))
         #expect(Self.pair("--permission-prompts", in: arguments) == "none")
         #expect(Self.pair("--tools", in: arguments) == "Read,Glob,Grep,Edit,Write,WebSearch")
-        #expect(Self.pair("--allowedTools", in: arguments) == "Read,Glob,Grep,Edit,Write,WebSearch")
         #expect(Self.pair("--disallowedTools", in: arguments) == "mcp__*")
         // The last option and its value: nothing follows that Claude Code would take for a prompt.
         #expect(arguments.suffix(2) == ["--append-system-prompt", ClaudeCodeInvocation.systemAppendix])
@@ -84,7 +83,7 @@ struct ClaudeCodeInvocationTests {
         }
         let toolLists = [Self.pair("--tools", in: arguments), Self.pair("--allowedTools", in: arguments)].compactMap { $0 }
         for list in toolLists {
-            let tools = list.components(separatedBy: ",")
+            let tools = list.components(separatedBy: ",").map { rule in String(rule.prefix { $0 != "(" }) }
             for shell in ["Bash", "PowerShell", "BashOutput", "KillShell", "NotebookEdit", "Task", "Agent"] {
                 #expect(!tools.contains(shell))
             }

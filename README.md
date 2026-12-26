@@ -35,7 +35,7 @@ then either **shows you where to click** or **does it for you**: it moves the po
 - Sending, paying, deleting and other risky actions wait for a **real click of yours**. Your voice can never approve them.
 
 
-> **Status: early (0.2.1).** It still gets things wrong, and it controls a real computer: read [Safety](#safety) before you switch it to Act mode.
+> **Status: early (0.3.0).** It still gets things wrong, and it controls a real computer: read [Safety](#safety) before you switch it to Act mode.
 
 > **Two languages.** The interface, the written messages, the commands and the voice work in English and in Italian: see [Languages](#languages).
 
@@ -52,16 +52,22 @@ then either **shows you where to click** or **does it for you**: it moves the po
 | You say | What happens |
 |---|---|
 | "open Safari", "scroll down", "open a new tab in Safari" | Done at once, on the Mac, with no model |
-| "click Send" | Finds the control with that name in the window in front and clicks it |
+| "click Send" | Finds the control with that name in the window in front and clicks it; Send waits for your approval |
 | "search the web for flights to Rome" | Opens a new tab in your default browser and searches |
 | "what's on the screen?", "summarize this page" | Looks at the screen, or reads the whole text of the window, and answers in writing |
 | "open Notes and write a shopping list" | Works through several steps and apps, looking at the screen as it goes |
 | "show me where to turn on dark mode" | Points at the control and explains, without clicking |
 | "circle the two most important headlines" | Draws marks over the screen; clicks pass through them |
 | "draw me a diagram while I talk" | Opens a board and draws a diagram while you talk |
-| "in the background, …" | Hands a long job to your own Claude Code, if you have it installed |
+| "translate this into English", "make it shorter" | Changes the text you have selected; "undo" brings yours back |
+| "start dictation" … "end dictation" | Types what you say, as you say it |
+| "show the numbers", then "twelve" | Puts a number on every control, and clicks the one you say |
+| "timer for ten minutes", "tell me when the download is finished" | Reminds you, or does what you asked when it happens |
+| "turn the volume down", "window to the left", "take a screenshot" | Done at once, by the Mac itself |
+| "in the background, …" | Hands a long job to your own Claude Code, if you have it installed; also in a folder you name |
 | "remember that I use Spotify for music" | Keeps the preference for next time |
-| "stop", or Esc twice | Stops everything |
+| "what can I say?" | Lists a few sentences that fit the app in front |
+| "stop" | Stops the task; "stop everything", or Esc twice, stops those in the background too |
 
 You can change your mind while it works ("never mind, open Spotify") or add something ("and make it bold").
 
@@ -78,7 +84,7 @@ You can change your mind while it works ("never mind, open Spotify") or add some
 
 - It does not approve anything by itself, and it does not type passwords: while a password field has the keyboard, it neither acts nor looks.
 - It does not work inside password managers or Keychain Access, nor on its own windows.
-- It sees the main display only, and it does not drag things from one app to another.
+- It does not play fast games or follow a live video: it looks at still pictures, one step at a time.
 - It has no wake word. With continuous listening on, a sentence from a video, a call or another person can be taken for a request.
 - Recognising your voice ("Listen Only to Me") is a convenience, not a lock: a recording can fool it.
 - It is not an accessibility product and has not been tested as one.
@@ -130,11 +136,11 @@ open build/OnlySky.app
 At the first start a window takes you through the permissions and the speech model:
 
 1. **Grant the permissions** (see the next section). Each one is asked only when you click its button.
-2. **Download the speech model** ("Download Voice"): about 480 MB, once. Until then you can type your requests in the menu.
+2. **Download the speech model** ("Download Voice"): about 480 MB, once. Until then you can type your requests in the panel under the cloud.
 3. **Add your API key**, there or later in Settings › API Key. The app keeps it in the Keychain, where
    macOS lets no other program read it without asking you.
 
-OnlySky lives in the menu bar (a small cloud) and has no Dock icon.
+OnlySky lives in the menu bar (a small cloud: click it) and has no Dock icon.
 
 ### Permissions, and why
 
@@ -167,7 +173,15 @@ again.
 </p>
 
 **Talk.** Hold the right Option key (⌥), speak, let go. A short tap on the same key turns continuous listening on or off: from then on you just talk.
-You can also type in the menu. The key can be changed in the settings.
+You can also type, in the panel under the cloud or with ⌥⇧ Space from anywhere. The keys can be changed in the settings.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/panel-dark-en.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/panel-light-en.png">
+    <img src="assets/panel-light-en.png" alt="The panel that opens under the cloud in the menu bar: OnlySky is working, with a Stop button; a field to type in; Guide and Act; a background task and a timer, each with a button to end it; what was spent this month." width="340">
+  </picture>
+</p>
 
 **Two modes.**
 
@@ -235,10 +249,13 @@ to download.
 |---|---|---|
 | **Audio** | Never | — |
 | Your sentence, your saved preferences, the name of the app and window in front, and the names of up to 150 of its controls | A request that needs the fast model | Anthropic |
-| All of that, plus **a picture of your main display**, the names of the open apps and, if needed, the text of the window in front | A request that needs to look, in Guide mode too | Anthropic |
+| All of that, plus **a picture of the display with the window in front**, the names of the open apps and, if needed, the text of the window in front | A request that needs to look, in Guide mode too | Anthropic |
 | The same request, picture included, **before OnlySky is sure that you were talking to it** | With continuous listening on, when a sentence sounds like an order. At most twice per sentence and 10 times a minute. If it was not for OnlySky, the answer is thrown away | Anthropic |
 | The text of a doubtful sentence, with your last exchanges | With continuous listening on, at most 20 times a minute | Anthropic |
 | Your message, your last exchanges and preferences, the date and the time zone | Chat | Anthropic |
+| What you asked on another day: your words, the apps and how it went | Only when you name the day ("do what we did yesterday again") | Anthropic |
+| The text you have selected, or that of a short field | "translate this into English", "make it shorter" and the like. Capitals, replaced words and counts are done on the Mac | Anthropic |
+| A picture of the window in front, now and then | Only for an alert that nothing on the Mac can notice ("tell me when the chart turns red"), until it goes off or you remove it | Anthropic |
 | **Everything the microphone hears, as text** | Only while the live board is drawing | Anthropic |
 | Your sentence, the action, the name of the control and of the app | When the safety check asks for a risk score | Anthropic |
 | The task you give to "in the background …", and what Claude Code reads for it | Only for that task | Your Claude Code |
@@ -263,7 +280,7 @@ How long Anthropic keeps API requests is in Anthropic's own terms, and can diffe
 | `~/Library/Caches/local.onlysky.app/` | What macOS keeps by itself for any app; answers from the API are not cached |
 | Keychain, service `local.onlysky` | Your API key |
 
-The journal is not encrypted and the app never deletes it: do not dictate secrets, and delete old files when you like. A private window of your browser is
+The journal is not encrypted, and it is deleted only when you ask, in the settings (it goes to the Trash). Dictated text is not in it. Do not tell OnlySky secrets. A private window of your browser is
 a window like any other: what you ask there is journaled, and a task that looks at the screen sends its picture.
 
 Background tasks leave no transcript in Claude Code's own history. What Claude Code itself keeps under `~/.claude` is described in its documentation.
@@ -286,7 +303,7 @@ Their licences are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/approval-dark-en.png">
     <source media="(prefers-color-scheme: light)" srcset="assets/approval-light-en.png">
-    <img src="assets/approval-light-en.png" alt="The approval panel: Mail, press Send, with a Send button, Esc to cancel and a 30-second limit. Only a click counts: the voice never approves." width="620">
+    <img src="assets/approval-light-en.png" alt="The approval panel: Mail, press Send, with a Send button, Esc to cancel and a limit of 110 seconds. Only a click counts: the voice never approves." width="620">
   </picture>
   <br><sub>The approval panel. The button wakes up after a moment, so that a click meant for something else cannot approve by accident.</sub>
 </p>
@@ -441,7 +458,7 @@ flowchart TB
   s -- no --> c{{"Only chat?"}}
   c -- "yes" --> talk["Reply in words<br/>Haiku 5.5, no tools"]
   c -- no --> x{{"Excluded app in front?"}}
-  x -- "yes" --> only["Only #quot;open another app#quot; works.<br/>Nothing is sent"]
+  x -- "yes" --> only["Only #quot;open another app#quot; and the sound work.<br/>Nothing is sent"]
   x -- no --> b{{"Starts with<br/>#quot;in the background#quot;?"}}
   b -- "yes" --> l6["Level 6: Claude Code"]
   b -- no --> g{{"In the grammar,<br/>or a web search?"}}
@@ -541,7 +558,7 @@ flowchart TB
 
 | Problem | Try |
 |---|---|
-| The talk key does nothing | Grant Accessibility (menu › More › Permissions and Voice…). It takes effect within a few seconds |
+| The talk key does nothing | Grant Accessibility (menu › ⋯ › Permissions and Voice…). It takes effect within a few seconds |
 | Permissions are on, but nothing works after a rebuild | See [Signing](#signing-what-happens-after-a-rebuild): remove OnlySky from the list with "−" and add it again |
 | macOS asks for your Keychain password | OnlySky is reading your API key and its signature has changed since you last allowed it. Choose Always Allow if you trust this build |
 | It says that the API key is missing | No key saved: Settings › API Key |

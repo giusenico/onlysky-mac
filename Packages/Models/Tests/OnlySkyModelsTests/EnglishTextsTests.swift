@@ -25,7 +25,7 @@ struct EnglishModelTextsTests {
             PlannerPrompt.emptyReplyNudge, PlannerConversation.prunedPlaceholder,
         ]
         let errors: [ComputerUseMappingError] = [
-            .outOfBounds, .unknownKey("Foo"), .invalidInput("scroll"), .textTooLong(max: 2_000), .tooManyLines(max: 30), .textWithControlCharacters,
+            .outOfBounds, .unknownKey("Foo"), .invalidInput("scroll"), .textTooLong(max: 2_000), .tooManyLines(max: 30), .textWithControlCharacters, .pathTooShort(minPixels: 10), .tooManyPoints(max: 100),
             .repeatTooLarge(max: 10), .dragTooShort(minPixels: 10), .unsupported("scroll"),
         ]
         return outcomes + results + errors.map(\.message)

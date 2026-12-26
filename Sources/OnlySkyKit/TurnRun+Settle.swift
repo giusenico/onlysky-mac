@@ -7,6 +7,8 @@
 // announced action, i.e. before every capture, before a confirmation's control is looked up, and before any other action that
 // uses the screen. Every action is judged on a table of its own all the same, run or no run.
 //
+// The strokes of a drawing follow each other the same way: they are aimed at the picture the model saw.
+//
 // Return and Space act on whatever has the focus, and may open or close what comes next. Before them the last key gets a
 // short settle, so that the gate judges the control they will land on; after them the whole one. A Tab moves the focus, so
 // every key after it gets that short settle too: its letter must be judged in the field it will be written in. When the
@@ -32,6 +34,8 @@ enum SettlePace: Equatable {
             self = .brief
         case (.key(let chord), .action(.key(let following))) where Self.isPlain(chord) && Self.isPlain(following) && !Self.activates(chord):
             self = Self.activates(following) || Self.movesFocus(chord) ? .brief : .none
+        case (.stroke(let points, _, _, _), .action(.stroke(let following, _, _, _))) where points.count > 1 && following.count > 1:
+            self = .none
         default:
             self = .whole
         }

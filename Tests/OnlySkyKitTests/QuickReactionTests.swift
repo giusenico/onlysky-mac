@@ -270,7 +270,10 @@ struct EarlyCloseTests {
               ("Cerca un regalo su Amazon.", .closeLikely(7)), ("OnlySky, cerca un regalo su Amazon.", .closeLikely(7)),
               ("Aprimi un documento di Google.", .closeLikely(7)),
               ("Cerca un regalo su Amazon", .closeLikely(7)),
-              ("Cerca un regalo su Amazon e.", nil), ("Cerca un regalo su Amazon e", nil), ("Scrivi a Marco che arrivo tardi", nil), ("Marco, vieni a tavola che è pronto.", nil),
+              ("Cerca un regalo su Amazon e.", .expectMore(7)), ("Cerca un regalo su Amazon e", .expectMore(7)), ("Apri la", .expectMore(7)), ("Search for flights to", .expectMore(7)),
+              // A text to write stops where it stops: here it is not over.
+              ("Scrivi ci vediamo domani con", .expectMore(7)),
+              ("Scrivi a Marco che arrivo tardi", nil), ("Marco, vieni a tavola che è pronto.", nil),
           ] as [(String, FakeListener.PartialCall?)])
     func allTheWords(text: String, call: FakeListener.PartialCall?) async throws {
         let rig = try await ListeningRig.make([])
@@ -292,6 +295,20 @@ struct EarlyCloseTests {
         #expect(await rig.sayPartial("Apri Safari.", segment: 3, covers: true))
         #expect(await rig.sayPartial("Apri Safari.", segment: 3, stable: true, covers: true))
         #expect(await eventually { rig.listener.partialCalls == [.transcriber(true), .closeLikely(3), .closeEarly(3)] })
+    }
+
+    @Test("More is expected only once all that was said is in the text, at every silence it comes back in; never of a stop word")
+    func moreExpected() async throws {
+        let rig = try await ListeningRig.make([])
+        #expect(await rig.sayPartial("Apri", segment: 3, stable: true))
+        #expect(await rig.sayPartial("Apri", segment: 3, covers: true))
+        // A cough: speech for the microphone, no new word. The silence after it is waited for as long.
+        #expect(await rig.sayPartial("Apri", segment: 3, covers: true))
+        #expect(await rig.sayPartial("Apri Safari", segment: 3))
+        #expect(await rig.sayPartial("Apri Safari", segment: 3, covers: true))
+        #expect(await eventually { rig.listener.partialCalls == [.transcriber(true), .expectMore(3), .expectMore(3), .closeEarly(3)] })
+        #expect(await rig.sayPartial("Basta", segment: 4, covers: true))
+        #expect(!rig.listener.partialCalls.contains(.expectMore(4)))
     }
 
     @Test("A sentence read already is not transcribed again; an empty reading is")

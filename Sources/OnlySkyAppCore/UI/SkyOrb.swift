@@ -59,8 +59,10 @@ struct SkyOrb: View {
         case .error: symbol("xmark", 0.42)
         case .done: symbol("checkmark", 0.44)
         case .background: symbol("clock", 0.5)
+        case .paused: symbol("pause.fill", 0.46)
         case .ignored: symbol("ear", 0.46)
         case .yourTurn: symbol("hand.point.up.left.fill", 0.46)
+        case .dictating: symbol("pencil.line", 0.46)
         }
     }
 
@@ -86,7 +88,7 @@ struct SkyOrb: View {
 }
 
 /// OnlySky's pointer, as a mark (upright, pointing up-left, filling its rect).
-private struct Kite: Shape {
+struct Kite: Shape {
     func path(in rect: CGRect) -> Path {
         let outline = CursorArrow.outline
         let width = outline.map(\.x).max() ?? 1, height = outline.map(\.y).max() ?? 1

@@ -23,22 +23,22 @@ final class PlannerEscalation: SessionEscalationHandling, Sendable {
     /// nil without an API key: the planner path then fails readably.
     private let planner: (any VisionPlanning)?
     private let runner: any BackgroundTaskRunning
-    private let mainDisplayBounds: @Sendable () -> CGRect?
+    private let displays: @Sendable () -> DisplayLayout
 
-    /// - Parameter mainDisplayBounds: the main display in global points (the planner sees only that one).
+    /// - Parameter displays: those connected now.
     init(
         planner: (any VisionPlanning)?, runner: any BackgroundTaskRunning,
-        mainDisplayBounds: @escaping @Sendable () -> CGRect? = CaptureGuard.liveMainDisplayBounds
+        displays: @escaping @Sendable () -> DisplayLayout = { ConnectedDisplays.layout() }
     ) {
         self.planner = planner
         self.runner = runner
-        self.mainDisplayBounds = mainDisplayBounds
+        self.displays = displays
     }
 
     var canPlan: Bool { planner != nil }
 
     func firstCaptureEdge(for table: UISnapshot, excluding excluded: Set<String>) -> Int? {
-        let guardrail = CaptureGuard(excludedBundleIDs: excluded, mainDisplayBounds: mainDisplayBounds)
+        let guardrail = CaptureGuard(excludedBundleIDs: excluded, displays: displays)
         return canPlan && guardrail.refusal(for: table) == nil ? Self.captureLongEdge : nil
     }
 
@@ -70,8 +70,8 @@ final class PlannerEscalation: SessionEscalationHandling, Sendable {
             await context.fail(screen)
             return
         }
-        let guardrail = CaptureGuard(excludedBundleIDs: context.excludedBundleIDs, mainDisplayBounds: mainDisplayBounds)
-        // An excluded app or a window on another display: do not even start (checked again before each screenshot, as
+        let guardrail = CaptureGuard(excludedBundleIDs: context.excludedBundleIDs, displays: displays)
+        // An excluded app or a window off the screen: do not even start (checked again before each screenshot, as
         // the frontmost app can change during the run). An empty table is waited for below.
         if let table, let refusal = guardrail.refusal(for: table), !table.elements.isEmpty || guardrail.isExcluded(table) {
             await context.fail(refusal)
@@ -230,15 +230,23 @@ final class PlannerEscalation: SessionEscalationHandling, Sendable {
             return
         }
         let runner = self.runner
-        let launch = await context.launchBackground(Messages.backgroundStarted(task)) { runner.run(task: task) }
-        guard !context.isCancelled() else { return }
-        switch launch {
-        case .started:
-            break
-        case .busy:
-            await context.fail(Messages.backgroundBusy)
-        case .failed(let message):
-            await context.fail(message)
+        let works = await context.prepareBackground(task)
+        let leaving = works.flatMap { $0.folder?.except.names ?? [] }
+        for (index, work) in works.enumerated() {
+            // Said once, for all of them.
+            let launch = await context.launchBackground(work, index == 0 ? Messages.backgroundStarted(task, leaving: leaving) : nil) {
+                work.folder.map { runner.run(task: work.task, in: $0.url, leaving: $0.except) } ?? runner.run(task: work.task)
+            }
+            guard !context.isCancelled() else { return }
+            switch launch {
+            case .started:
+                continue
+            case .busy:
+                await context.fail(Messages.backgroundBusy)
+            case .failed(let message):
+                await context.fail(message)
+            }
+            return
         }
     }
 }

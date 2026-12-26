@@ -219,6 +219,21 @@ struct BarMarkScreenTests {
         #expect(BarGeometry.screenIndex(usual: 7, avoid: [], screens: frames, mainScreenHeight: Desk.mainHeight) == nil)
     }
 
+    @Test("No mark, but OnlySky acted on another screen in this turn: the bar is there; a mark still comes first")
+    func followsTheWork() {
+        for (worked, screen) in Desk.screens.enumerated() {
+            let recent = CGRect(x: screen.topLeft.midX - 40, y: screen.topLeft.midY - 15, width: 80, height: 30)
+            func index(_ avoid: [CGRect], usual: Int?) -> Int? {
+                BarGeometry.screenIndex(usual: usual, avoid: avoid, recent: recent, screens: frames, mainScreenHeight: Desk.mainHeight)
+            }
+            for usual in [nil] + Desk.screens.indices.map(Optional.some) { #expect(index([], usual: usual) == worked) }
+            #expect(index([CGRect(x: 10, y: 10, width: 44, height: 44)], usual: 1) == 0)
+        }
+        // Where it acted is no longer a screen: the usual one, not the nearest.
+        let gone = CGRect(x: 9_000, y: 9_000, width: 80, height: 30)
+        #expect(BarGeometry.screenIndex(usual: 1, avoid: [], recent: gone, screens: frames, mainScreenHeight: Desk.mainHeight) == 1)
+    }
+
     @Test("There the usual rule applies: bottom centre when clear, else the first clear place, inside that screen")
     func placedThere() throws {
         let size = Desk.barSizes[1]

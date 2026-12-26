@@ -69,9 +69,11 @@ struct MicrophoneRecoveryTests {
         hints.send()
         for _ in 0..<(2 * Self.quickTries) {
             #expect(await eventually { rig.listener.isStarted })
+            // The wait that has just ended may still read the hints: only the next one counts.
+            rig.session.shared.withLock { $0.openMic.triesAgainSince = nil }
             rig.listener.endOnItsOwn()
             if rig.session.shared.withLock({ $0.openMic.retries }) == Self.quickTries {
-                #expect(await eventually { hints.readerCount == 1 })
+                #expect(await rig.waitsToTryAgain())
                 hints.send()
             }
         }
@@ -113,6 +115,20 @@ struct MicrophoneRecoveryTests {
         #expect(await eventually { hints.readerCount == 0 })
     }
 
+    @Test("A microphone that gives no sound at all: said once, nothing restarted, and listening goes on")
+    func silent() async throws {
+        let rig = try await ListeningRig.make(["apri Safari"], mode: .act)
+        for _ in 0..<3 { rig.listener.isSilent() }
+        #expect(await rig.events.waitUntil { _ in !rig.events.voiceNotices.isEmpty })
+        #expect(rig.starts == 1 && rig.session.isContinuousListening)
+        #expect(await rig.hearTurn(0))
+        #expect(rig.events.voiceNotices == [Messages.microphoneSilent])
+        // Switched off: what comes late says nothing.
+        try await rig.session.setContinuousListening(false)
+        rig.listener.isSilent()
+        #expect(rig.events.voiceNotices.count == 1)
+    }
+
     @Test("Switched on with no microphone there: said once, still wanted, and on as soon as there is one")
     func switchedOnWithout() async throws {
         let hints = MicrophoneHints()
@@ -127,6 +143,30 @@ struct MicrophoneRecoveryTests {
         #expect(await eventually { rig.listener.isStarted })
         #expect(await rig.hearTurn(0))
         #expect(rig.events.voiceNotices == [Messages.listeningLost, Messages.listeningBack])
+    }
+
+    @Test("Ended for good, or not started, while OnlySky speaks: the microphone is not left muted for the next time", arguments: [true, false])
+    func mutedMeanwhile(wasOn: Bool) async throws {
+        let speech = Latch()
+        defer { speech.signal() }
+        let rig = try await ListeningRig.make(["apri Safari"], mode: .act, switchOn: wasOn, onSleep: { if $0 == 333 { await speech.wait() } }, tuning: { $0.listeningUnmuteDelayMs = 333 })
+        let missing = PlatformError.permissionMissing(.microphone)
+        rig.listener.startError.withLock { $0 = missing }
+        if wasOn {
+            rig.session.say("Ho finito.")
+            #expect(await eventually { rig.listener.calls.contains(.mute(true)) })
+            rig.listener.endOnItsOwn()
+        } else {
+            rig.listener.onCall.withLock { $0 = { [session = rig.session] call in if call == .start { session.say("Ho finito.") } } }
+            await #expect(throws: missing) { try await rig.session.setContinuousListening(true) }
+            rig.listener.onCall.withLock { $0 = nil }
+        }
+        #expect(await rig.events.waitUntil { _ in if case .failed? = rig.events.listeningStatuses.last { true } else { false } })
+        rig.listener.startError.withLock { $0 = nil }
+        try await rig.session.setContinuousListening(true)
+        await rig.session.listenerCalls.enqueue {}.value
+        #expect(rig.listener.calls.last { if case .mute = $0 { true } else { false } } == .mute(false))
+        #expect(await rig.hearTurn(0))
     }
 
     @Test("A session let go while it tries is not kept alive by that")

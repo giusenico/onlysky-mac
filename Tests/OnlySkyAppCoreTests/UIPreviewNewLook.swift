@@ -1,5 +1,5 @@
 // Test-only previews of the new look (opt-in like `UIPreviewRenderer`, never shipped): the moments of the bar's movements,
-// the accessibility looks, the menu-bar icon and the menu's rows, the first window, the ring, the panel with a typed
+// the accessibility looks, the menu-bar icon and the panel under it, the first window, the ring, the panel with a typed
 // text; and the owner's before/after sheet, which also needs the folder of the old pictures:
 //     ONLYSKY_UI_PREVIEWS=<folder> ONLYSKY_UI_BEFORE=<old pictures> swift test --filter UIPreview
 import AppKit
@@ -47,98 +47,90 @@ private struct GlidingBar: View {
     }
 }
 
-/// The menu as macOS lays it out, more or less: the system draws the real one, only the icon and the two rows with views
-/// are OnlySky's drawing.
+/// The panel under the icon, on a desktop, as it is at one moment.
 private struct MenuStage: View {
+    let model = MenuPanelModel()
+    let title: String
+    let icon: NSImage
     let dark: Bool
 
-    private struct Item: Identifiable {
-        let id: String
-        let symbol: String
-        var detail: String?
-        var mark: String?
-        var key: String?
-        var dimmed = false
+    init(_ moment: MenuMoment, dark: Bool, more: Bool = false) {
+        title = moment.title
+        self.dark = dark
+        icon = StatusIcon.image(state: moment.snapshot.state, continuousListening: moment.snapshot.continuousListeningActive)
+        model.update(moment.snapshot, now: MenuMoment.now)
+        model.showsMore = more
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(verbatim: title).font(.system(size: 13, weight: .semibold))
             HStack(spacing: 16) {
                 Spacer()
                 Image(systemName: "wifi")
-                Image(nsImage: StatusIcon.image(state: .idle, continuousListening: true)).renderingMode(.template)
+                Image(nsImage: icon).renderingMode(.template)
                 Text(verbatim: tr("gio 12 mar  10:24", "Thu Mar 12  10:24 AM")).font(.system(size: 13, weight: .medium))
             }
-            .padding(.horizontal, 14)
-            .frame(width: 420, height: 30)
-            .background(.primary.opacity(0.07))
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 8) {
-                    Image(nsImage: StatusIcon.image(state: .idle, continuousListening: true)).renderingMode(.template)
-                    Text(verbatim: StatusMenuLines.state(.idle, mode: .dryRun, continuousListening: true))
-                }
-                .font(.system(size: 13)).foregroundStyle(.secondary).padding(.horizontal, 14).frame(height: 26)
-                Hosted(view: CommandFieldView(model: CommandFieldModel(scheduler: ManualScheduler(), ownPID: 1))).frame(width: 340, height: 54)
-                items([
-                    Item(id: StatusMenuLabels.continuousListening, symbol: "waveform", detail: StatusMenuLabels.continuousListeningShortcut(.default), mark: "checkmark"),
-                    Item(id: StatusMenuLabels.stop, symbol: "stop.circle", detail: StatusMenuLabels.stopHint),
-                    Item(id: StatusMenuLabels.lastReply, symbol: "text.bubble"),
-                ])
-                line
-                items([
-                    Item(id: ModeTexts.menuTitle(.dryRun), symbol: "hand.point.up.left", mark: "checkmark"),
-                    Item(id: ModeTexts.menuTitle(.act), symbol: "cursorarrow.click"),
-                ])
-                line
-                Text(verbatim: SpendPresentation.sectionTitle).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, 20)
-                spend
-                line
-                items([
-                    Item(id: StatusMenuLabels.settings, symbol: "gearshape", key: "⌘,"), Item(id: StatusMenuLabels.more, symbol: "ellipsis.circle", key: "›"),
-                    Item(id: StatusMenuLabels.quit, symbol: "power", key: "⌘Q"),
-                ])
-            }
-            .padding(.vertical, 6)
-            .frame(width: 352)
-            .background(dark ? Color(white: 0.17) : Color(white: 0.97), in: RoundedRectangle(cornerRadius: 13))
-            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(0.12), lineWidth: 0.5))
-            .padding(.leading, 40)
+            .padding(.horizontal, 14).frame(width: 388, height: 28).background(.primary.opacity(0.07))
+            MenuPanelView(model: model, field: CommandFieldView(model: CommandFieldModel(scheduler: ManualScheduler(), ownPID: 1), isBare: true))
+                .background { RoundedRectangle(cornerRadius: 22).fill(.black).blur(radius: 16).opacity(0.28).offset(y: 9) }
+                .padding(.horizontal, 20)
         }
-        .padding(.bottom, 24)
-        .frame(width: 420)
-        .background { PlainBackdrop(dark: dark) }
+        .padding(.vertical, 24).padding(.horizontal, 14)
+    }
+}
+
+private struct MenuMoment {
+    static let now = Date(timeIntervalSince1970: 1_798_000_000)
+    let title: String
+    let snapshot: MenuSnapshot
+
+    init(_ title: String, _ change: (inout MenuSnapshot) -> Void) {
+        self.title = title
+        var snapshot = MenuSnapshot()
+        (snapshot.listening, snapshot.voice, snapshot.typeShortcut) = (true, .ready, .default)
+        snapshot.spend = SpendPresentation(MonthlySpend(month: "2026-12", spentUSD: 12.3, capUSD: 100, unreadable: nil))
+        change(&snapshot)
+        self.snapshot = snapshot
     }
 
-    private var line: some View { Divider().padding(.horizontal, 14).padding(.vertical, 5) }
+    static let rain = { tr("Domani a Trento piove fino alle 15, poi schiarisce. Porta l'ombrello la mattina.", "Tomorrow it rains in Trento until 3 PM, then it clears up. Take an umbrella in the morning.") }
+    static func alert(_ id: Int, _ text: String, _ minutes: Double?) -> AlertSummary { AlertSummary(id: id, text: text, date: minutes.map { now + $0 * 60 }) }
 
-    private var spend: some View {
-        let view = SpendMenuView()
-        view.show(SpendPresentation(MonthlySpend(month: "2026-12", spentUSD: 12.3, capUSD: 100, unreadable: nil)))
-        return Hosted(view: view).frame(width: 340, height: view.frame.height)
+    static var all: [MenuMoment] {
+        [
+            MenuMoment(tr("Pronto", "Ready")) { $0.lastReply = rain() },
+            MenuMoment(tr("Ti ascolta", "Listening")) {
+                ($0.continuousListening, $0.continuousListeningActive, $0.lastReply) = (true, true, rain())
+                $0.ownerVoice = OwnerVoiceState(isModelOnDisk: true, isVoiceLearned: true, onlyOwner: false)
+            },
+            MenuMoment(tr("Al lavoro", "Working")) {
+                ($0.state, $0.mode, $0.continuousListening, $0.continuousListeningActive) = (.acting, ModeDisplay(running: .act, desired: .act), true, true)
+                $0.ownerVoice = OwnerVoiceState(isModelOnDisk: true, isVoiceLearned: true, onlyOwner: true)
+                $0.tasks = [BackgroundTaskSummary(id: UUID(), text: tr("Cerco tre ricette con le zucchine", "Find three zucchini recipes"), startedAt: now - 250)]
+                $0.alerts = [alert(1, tr("Timer di 10 minuti: finisce alle 10:30.", "10-minute timer: it ends at 10:30 AM."), 6)]
+            },
+            MenuMoment(tr("Manca la chiave", "No key")) { $0.keyPresent = false },
+        ]
     }
 
-    private func items(_ items: [Item]) -> some View {
-        ForEach(items) { item in
-            HStack(spacing: 7) {
-                Image(systemName: item.mark ?? "checkmark").font(.system(size: 10, weight: .semibold)).opacity(item.mark == nil ? 0 : 1)
-                Image(systemName: item.symbol).frame(width: 18)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(verbatim: item.id).lineLimit(1)
-                    if let detail = item.detail { Text(verbatim: detail).font(.system(size: 11)).foregroundStyle(.secondary) }
-                }
-                Spacer(minLength: 0)
-                if let key = item.key { Text(verbatim: key).foregroundStyle(.secondary) }
-            }
-            .font(.system(size: 13))
-            .padding(.leading, 6).padding(.trailing, 14)
-            .frame(height: item.detail == nil ? 24 : 38)
-        }
-    }
-
-    private struct Hosted: NSViewRepresentable {
-        let view: NSView
-        func makeNSView(context: Context) -> NSView { view }
-        func updateNSView(_ view: NSView, context: Context) {}
+    static var others: [MenuMoment] {
+        [
+            MenuMoment(tr("Ci pensa, lavagna aperta", "Thinking, whiteboard open")) {
+                ($0.state, $0.boardOpen, $0.mode) = (.thinking, true, ModeDisplay(running: .dryRun, desired: .act))
+                $0.spend = SpendPresentation(MonthlySpend(month: "2026-12", spentUSD: 86, capUSD: 100, unreadable: nil))
+            },
+            MenuMoment(tr("Aspetta una conferma", "Waiting for an OK")) { ($0.state, $0.lastReply) = (.awaitingConfirmation, rain()) },
+            MenuMoment(tr("Molti avvisi", "Many alerts")) {
+                $0.state = .background
+                $0.tasks = [BackgroundTaskSummary(id: UUID(), text: tr("Riordina i download per tipo", "Tidy the downloads by kind"), startedAt: now - 20)]
+                $0.alerts = (1...5).map { alert($0, tr("Ti avviso quando finisce il download di un file dal nome molto lungo numero \($0)", "When the download of a file with a rather long name number \($0) ends"), $0 == 1 ? 130 : nil) }
+            },
+            MenuMoment(tr("Limite raggiunto", "Limit reached")) {
+                $0.voice = .notPrepared
+                $0.spend = SpendPresentation(MonthlySpend(month: "2026-12", spentUSD: 100, capUSD: 100, unreadable: nil))
+            },
+        ]
     }
 }
 
@@ -340,7 +332,18 @@ struct UIPreviewNewLookTests {
         for dark in [false, true] {
             let look = dark ? "dark" : "light"
             try OffscreenRenderer.picture(IconStage(dark: dark), name: "menu-1-icona-\(look)", dark: dark)
-            try OffscreenRenderer.render(MenuStage(dark: dark), name: "menu-2-ricostruito-\(look)", dark: dark)
+func sheet(_ moments: [MenuMoment], more: Int? = nil) -> some View {
+                HStack(alignment: .top, spacing: 0) {
+                    ForEach(moments.indices, id: \.self) { MenuStage(moments[$0], dark: dark, more: $0 == more) }
+                }
+                .background { PlainBackdrop(dark: dark) }
+            }
+            try OffscreenRenderer.render(sheet(MenuMoment.all), name: "menu-2-pannello-\(look)", dark: dark)
+            try OffscreenRenderer.render(sheet(MenuMoment.others, more: 0), name: "menu-3-altri-momenti-\(look)", dark: dark)
+            let moments = [MenuMoment.all[2], MenuMoment.others[1]]
+            try OffscreenRenderer.render(
+                sheet(moments).environment(\._colorSchemeContrast, .increased), name: "menu-4-aumenta-contrasto-\(look)", dark: dark, highContrast: true
+            )
             try OffscreenRenderer.picture(
                 Image(nsImage: AppIcon.image()).padding(12).background { PlainBackdrop(dark: dark) }, name: "icona-app-\(look)", dark: dark
             )
@@ -349,21 +352,22 @@ struct UIPreviewNewLookTests {
     }
 
     @Test("The first window, as it opens and whole; a last reply read whole")
-    func windows() throws {
+    func windows() async throws {
         for granted in [false, true] {
             let permissions = FakePermissions()
             if granted { permissions.grantAll() }
             let onboarding = OnboardingModel(checker: permissions, requester: permissions, scheduler: ManualScheduler())
             onboarding.refresh()
-            let voice = VoicePreparationModel(engine: FakeVoiceEngine(), store: InMemoryPreferences(), isModelCached: { false })
+            let engine = FakeVoiceEngine()
+            if granted { try await engine.prepare() }
+            let voice = VoicePreparationModel(engine: engine, store: InMemoryPreferences(), isModelCached: { false })
             let view = OnboardingView(onboarding: onboarding, voice: voice, apiKey: APIKeyModel(store: FakeSecretStore(), forgetCachedKey: {}), close: {})
             for dark in [false, true] {
                 let look = dark ? "dark" : "light"
                 let name = granted ? "avvio-2-permessi-dati" : "avvio-1-primo"
                 try OffscreenRenderer.render(view, name: "\(name)-\(look)", dark: dark)
-                if !granted {
-                    try OffscreenRenderer.render(view.page.frame(width: 620).background(SkyColor.window).tint(SkyColor.control), name: "avvio-3-pagina-intera-\(look)", dark: dark)
-                }
+                let whole = granted ? "avvio-4-pagina-intera-pronta" : "avvio-3-pagina-intera"
+                try OffscreenRenderer.render(view.page.frame(width: 620).background(SkyColor.window).tint(SkyColor.control), name: "\(whole)-\(look)", dark: dark)
             }
         }
         for dark in [false, true] {

@@ -122,4 +122,30 @@ struct TalkCancelledTests {
         #expect(harness.events.heard == [Sample.modelUtterance])    // the typed request only, no voice one
         #expect(harness.transcriber.transcribeCalls == 0)
     }
+
+    /// A sentence judged while its task ended is accepted while the key is already down: no task is left to take it, and the hold keeps the session.
+    @Test("An instruction accepted during a hold that comes to nothing runs after it", arguments: [InputEvent.talkCancelled, .talkUp])
+    func waitingInstruction(ending: InputEvent) async throws {
+        let rig = try await ListeningRig.make(["apri Safari"], mode: .act)
+        rig.harness.input.send(.talkDown)
+        #expect(await eventually { rig.session.state == .listening })
+        #expect(rig.session.queueInstruction("scorri giù"))
+        #expect(rig.harness.actor.performed.isEmpty)
+        rig.harness.input.send(ending)
+        #expect(await rig.events.waitForTurns(1))
+        #expect(rig.harness.actor.performed == [.scroll(.down, amount: 3)])
+        #expect(await eventually { rig.session.state == .idle })
+    }
+
+    @Test("Stopped meanwhile, it does not run")
+    func stoppedInstruction() async throws {
+        let rig = try await ListeningRig.make([], mode: .act)
+        rig.harness.input.send(.talkDown)
+        #expect(await eventually { rig.session.state == .listening })
+        #expect(rig.session.queueInstruction("scorri giù"))
+        rig.session.cancel()
+        #expect(await eventually { rig.session.state == .idle })
+        #expect(rig.session.shared.withLock { !$0.instructions.hasPending && $0.openMic.dispatched == 0 })
+        #expect(rig.harness.actor.performed.isEmpty)
+    }
 }

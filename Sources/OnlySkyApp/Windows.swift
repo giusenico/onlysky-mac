@@ -66,6 +66,27 @@ enum ForgetVoiceQuestion {
     }
 }
 
+enum EraseLogQuestion {
+    /// Asks once; «Annulla» is the default button. Returns whether the owner confirmed.
+    @MainActor
+    static func confirm() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = SettingsTexts.logEraseQuestion
+        alert.informativeText = SettingsTexts.logEraseExplanation
+        alert.addButton(withTitle: OwnerVoiceTexts.cancel)
+        alert.addButton(withTitle: SettingsTexts.logEraseConfirm).hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn && UserInput.allows(.guarded, "erase log")
+    }
+
+    @MainActor
+    static func sayItFailed() {
+        let alert = NSAlert()
+        alert.messageText = SettingsTexts.logEraseFailed
+        alert.informativeText = SettingsTexts.logEraseFailedExplanation
+        alert.runModal()
+    }
+}
+
 enum ActModeExplanation {
     /// The one-time explanation before the first switch to "agisci". Returns whether the user confirmed.
     @MainActor

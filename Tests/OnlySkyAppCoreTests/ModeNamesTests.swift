@@ -22,10 +22,7 @@ struct ModeNamesTests {
         #expect(SettingsTexts.actOption == "Azione — muove il tuo puntatore, clicca, scrive e preme tasti")
         #expect(SettingsTexts.rememberAct == "Ricorda «Azione» al prossimo avvio")
         #expect(SettingsTexts.rememberCaption == "Senza «Ricorda», OnlySky riparte in Guida a ogni avvio.")
-        #expect(StatusMenuLines.state(.idle, mode: .dryRun) == "OnlySky — pronto · Guida")
-        #expect(StatusMenuLines.state(.idle, mode: .act) == "OnlySky — pronto")
         #expect(BarReducer.dryRunNote == "Guida: non tocco nulla")
-        #expect(SessionCoordinator.actActivatedNotice == "Modalità Azione attiva")
     }
 
     @Test("The one-time explanation before «Azione»")
@@ -55,11 +52,11 @@ struct ModeNamesTests {
             DisplayText.modeName(.dryRun), DisplayText.modeName(.act),
             ModeTexts.menuTitle(.dryRun), ModeTexts.menuTitle(.act),
             SettingsTexts.dryRunOption, SettingsTexts.actOption, SettingsTexts.rememberAct, SettingsTexts.rememberCaption,
-            StatusMenuLines.state(.listening, mode: .dryRun), BarReducer.dryRunNote, SessionCoordinator.actActivatedNotice,
+            BarReducer.dryRunNote,
             ModeTexts.explanationTitle, ModeTexts.explanationBody, ModeTexts.stayButton, ModeTexts.activateButton,
             ModeTexts.onboardingIntro, ModeTexts.onboardingTryTitle,
-            ModeDisplay(running: .dryRun, desired: .act, waitingForBackgroundTask: true).pendingTitle(for: .act) ?? "",
-            ModeDisplay(running: .act, desired: .dryRun, waitingForBackgroundTask: false).pendingTitle(for: .dryRun) ?? "",
+            ModeDisplay(running: .dryRun, desired: .act).pendingTitle(for: .act) ?? "",
+            ModeDisplay(running: .act, desired: .dryRun).pendingTitle(for: .dryRun) ?? "",
         ]
         for text in shown {
             #expect(text.range(of: "dry-run", options: .caseInsensitive) == nil, "\(text)")
@@ -91,6 +88,6 @@ struct CurrentTextsTests {
 
     @Test("Without the API key: no chat")
     func apiKey() {
-        #expect(SettingsTexts.apiKeyCaption.contains("niente chat"))
+        #expect(SettingsTexts.apiKeyWithout.contains("niente chat"))
     }
 }

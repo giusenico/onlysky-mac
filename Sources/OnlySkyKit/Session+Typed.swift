@@ -27,7 +27,9 @@ extension Session {
         }
         guard let turn = ticket.turn, !turn.isCancelled else { return .turn(text) }
         if let stop { return .turn(stop) }
+        if changesSteadyScroll(text) { return .taken }
         if GuidancePhrases.isDone(text), noteGuidanceDone() { return .taken }
+        if startsDictationLater(text) { return .taken }
         if isConfirmationPending, filter.onlyApproves(text) {
             emit(.voiceNotice(Messages.typedNotTaken(Messages.ignoredDuringConfirmation)))
             return .taken
@@ -47,6 +49,7 @@ extension Session {
             followBeside(order, text)
             return .taken
         }
+        if takesSound(text, recorder: recorder) { return .taken }
         if takesTalkRoute(text, whileRunning: true) {
             guard case .started(let reply) = startTalkBeside(text, admission: .request, recorder: recorder, ticket: ticket) else { return .turn(text) }
             await withTaskCancellationHandler {

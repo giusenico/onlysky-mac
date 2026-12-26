@@ -63,10 +63,11 @@ public final class VoicePreparationModel: ObservableObject {
         case .notPrepared, .failed: break
         }
         phase = .preparing
-        let engine = engine
+        // Begun outside the main actor: at a launch that one is busy for a while with the windows and the first session.
+        let preparation = Task.detached(priority: .userInitiated) { [engine] in try await engine.prepare() }
         Task { @MainActor [weak self] in
             do {
-                try await engine.prepare()
+                try await preparation.value
                 self?.succeeded()
             } catch {
                 self?.phase = .failed(Self.reason(of: error))

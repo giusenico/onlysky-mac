@@ -4,14 +4,18 @@ import Foundation
 
 public struct MessageRequest: Encodable, Equatable, Sendable {
     /// A top-level system text block; `cacheBreakpoint` adds `cache_control: {"type": "ephemeral"}`
-    /// (5-minute cache) so everything up to and including this block can be read from the prompt cache.
+    /// (5-minute cache) so everything up to and including this block can be read from the prompt cache. `lastsAnHour`: with
+    /// `"ttl": "1h"`, for what is asked again after minutes of silence (https://platform.claude.com/docs/en/build-with-claude/prompt-caching:
+    /// the write costs more, each read starts the hour again, and breakpoints that last 5 minutes come after it).
     public struct SystemBlock: Encodable, Equatable, Sendable {
         public var text: String
         public var cacheBreakpoint: Bool
+        public var lastsAnHour: Bool
 
-        public init(_ text: String, cacheBreakpoint: Bool = false) {
+        public init(_ text: String, cacheBreakpoint: Bool = false, lastsAnHour: Bool = false) {
             self.text = text
             self.cacheBreakpoint = cacheBreakpoint
+            self.lastsAnHour = lastsAnHour
         }
 
         private enum CodingKeys: String, CodingKey { case type, text, cacheControl = "cache_control" }
@@ -20,7 +24,7 @@ public struct MessageRequest: Encodable, Equatable, Sendable {
             var container = encoder.container(keyedBy: CodingKeys.self)
             try container.encode("text", forKey: .type)
             try container.encode(text, forKey: .text)
-            if cacheBreakpoint { try container.encode(CacheControl.ephemeral, forKey: .cacheControl) }
+            if cacheBreakpoint { try container.encode(lastsAnHour ? CacheControl.hour : .ephemeral, forKey: .cacheControl) }
         }
     }
 
@@ -31,7 +35,7 @@ public struct MessageRequest: Encodable, Equatable, Sendable {
 
     public enum ContentBlock: Encodable, Equatable, Sendable {
         case text(String, cacheBreakpoint: Bool = false)
-        /// Base64 image (`image/jpeg`, `image/png`, `image/gif`, `image/webp`). Only the vision planner sends these.
+        /// Base64 image (`image/jpeg`, `image/png`, `image/gif`, `image/webp`). Only the vision planner and the screen judge send these.
         case image(mediaType: String, base64Data: String)
         case toolResult(toolUseID: String, content: [ContentBlock], isError: Bool)
         /// Any block passed through verbatim, e.g. an assistant `tool_use` or `thinking` block sent back unchanged.
@@ -175,8 +179,11 @@ public struct MessageRequest: Encodable, Equatable, Sendable {
 }
 
 private struct CacheControl: Encodable {
-    let type: String
-    static let ephemeral = CacheControl(type: "ephemeral")
+    var type = "ephemeral"
+    /// Left out: 5 minutes.
+    var ttl: String?
+    static let ephemeral = CacheControl()
+    static let hour = CacheControl(ttl: "1h")
 }
 
 /// Opaque JSON, for tool declarations and blocks passed through unchanged.

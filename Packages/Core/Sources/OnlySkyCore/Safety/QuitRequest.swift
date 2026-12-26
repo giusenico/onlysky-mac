@@ -36,6 +36,20 @@ enum QuitRequest {
         return false
     }
 
+    /// The same for the app in front, and `utterance` orders nothing else: ⌘Q is all there is to do. Finder does not close.
+    static func isWhole(_ utterance: String, front: UISnapshot) -> Bool {
+        let parts = sentences(utterance).map { $0.filter { !isEmptyTalk($0) } }.filter { !$0.isEmpty }
+        return parts.count == 1 && parts[0].count == 1 && front.bundleID != "com.apple.finder"
+            && names(GateContext(utterance: utterance, appName: front.appName, bundleID: front.bundleID), policy: SafetyPolicy())
+    }
+
+    /// An app is what `utterance` first orders to close, whichever is in front, or everything.
+    static func isOrder(_ utterance: String) -> Bool {
+        guard let clause = sentences(utterance).joined().first(where: { !isEmptyTalk($0) }), let order = orderedObject(clause) else { return false }
+        let thing = Thing(order.object, afterArticle: order.endsWithArticle)
+        return isFrontApp(order.object, afterArticle: order.endsWithArticle) || thing.isKnownApp || thing.isWholeLibrary || ["tutto", "everything"].contains(thing.name)
+    }
+
     // MARK: - The order
 
     /// Close or quit, as an order; `infinitive` only after "puoi", "vorrei" and the like.
@@ -196,7 +210,7 @@ enum QuitRequest {
 
         /// "Chiudi le foto", "chiudi le note", "chiudi la musica": all of them is the app that shows them. These apps keep everything by
         /// themselves, so nothing is lost by closing them (no second question). "La foto" is one.
-        private var isWholeLibrary: Bool { Self.libraries[name].map { $0 == article } ?? false }
+        var isWholeLibrary: Bool { Self.libraries[name].map { $0 == article } ?? false }
         private static let libraries = ["foto": "le", "note": "le", "mappe": "le", "musica": "la", "promemoria": "i", "contatti": "i", "podcast": "i", "libri": "i"]
             .merging(["photos", "notes", "maps", "music", "reminders", "contacts", "podcasts", "books"].map { ($0, "the") }) { own, _ in own }
 

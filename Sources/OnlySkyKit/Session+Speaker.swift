@@ -327,6 +327,7 @@ extension Session {
     /// Typed, or said with the talk key: the owner's, at once.
     func switchByOwner(to mode: SpeakerMode) {
         let on = mode == .onlyOwner
+        closeHelp()
         if changeOnlyOwner(to: on) { emit(.voiceNotice(on ? Messages.onlyOwnerOn : Messages.onlyOwnerOff)) }
     }
 
@@ -357,6 +358,7 @@ extension Session {
             }
             return
         }
+        closeHelp()
         if voice == .owner {
             if changeOnlyOwner(to: on, since: changes) { emit(.voiceNotice(on ? Messages.onlyOwnerOn : Messages.onlyOwnerOff)) }
         } else if voice != nil {

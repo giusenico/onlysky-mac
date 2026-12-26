@@ -44,7 +44,7 @@ struct VoiceNoticeBarTests {
         rig.model.continuousListening = true
         rig.apply(.voiceNotice(refused))
         #expect(rig.content == BarContent(mark: .reply, text: refused))
-        rig.scheduler.advance(by: BarModel.asideTime(for: refused) - 0.01)
+        rig.scheduler.advance(by: BarModel.readingTime(for: refused) - 0.01)
         #expect(rig.text == refused)
         rig.scheduler.advance(by: 0.01)
         #expect(rig.content == .resting)
@@ -144,30 +144,34 @@ struct VoiceNoticeBarTests {
         #expect(rig.beside == [refused] || rig.text == refused)
     }
 
-    @Test("In Azione, while OnlySky acts, it never brings the bar over the screen; it shows when the bar is back")
+    @Test("In Azione, while OnlySky acts, it never opens the pill; it shows when the bar is back")
     func acting() {
         let rig = NoticeRig(mode: .act)
         rig.apply(.heard("prenota il volo"), .state(.thinking), .state(.acting), .voiceNotice(refused))
-        #expect(rig.model.display == nil)
+        #expect(rig.content == .working(listening: false))
         rig.apply(.state(.thinking))
         #expect(rig.beside == [refused])
-        // Up already when it starts to act again: the bar goes all the same.
+        // Up already when it starts to act again: the bar closes to the pill all the same.
         rig.apply(.state(.acting))
-        #expect(rig.model.display == nil)
+        #expect(rig.content == .working(listening: false))
         // A real reply beside the task still brings it back, and takes the notice's place.
         rig.apply(.aside("Domani piove.", done: true))
         #expect(rig.beside == ["Domani piove."])
     }
 
-    @Test("What was refused is old news after 20 s: it is dropped, not shown late")
-    func stale() {
-        #expect(BarModel.noticePatience == 20)
+    @Test("It waits for its place as long as it takes: the last one, then for its reading time")
+    func waitsForRoom() {
+        let over = "Dettatura finita: il cursore non è più dov'era."
         let rig = NoticeRig()
         rig.apply(.heard("invia la mail"), .state(.awaitingConfirmation), .voiceNotice(refused))
-        rig.scheduler.advance(by: BarModel.noticePatience)
-        rig.apply(.state(.thinking))
+        rig.scheduler.advance(by: 300)
+        rig.apply(.voiceNotice(over))
+        rig.scheduler.advance(by: 300)
         #expect(rig.beside.isEmpty)
-        #expect(rig.text == BarReducer.thinkingText)
+        rig.apply(.state(.thinking))
+        #expect(rig.beside == [over])
+        rig.scheduler.advance(by: BarModel.readingTime(for: over))
+        #expect(rig.beside.isEmpty && rig.text == BarReducer.thinkingText)
     }
 
     @Test("«Solo io» changed: that is said however long it takes, whichever event comes first", arguments: [true, false])
@@ -181,13 +185,16 @@ struct VoiceNoticeBarTests {
         #expect(rig.beside == [gone])
     }
 
-    @Test("A switch by hand long before does not keep an old refusal alive")
-    func notEveryNotice() {
-        let rig = NoticeRig()
-        rig.apply(voice(onlyOwner: true), .heard("invia la mail"), .state(.awaitingConfirmation), .voiceNotice(refused))
-        rig.scheduler.advance(by: BarModel.noticePatience)
-        rig.apply(.state(.thinking))
-        #expect(rig.beside.isEmpty)
+    @Test("While it waits a new command answers a refusal, even after a switch by hand long before; not that «solo io» changed")
+    func answered() {
+        for isChange in [false, true] {
+            let rig = NoticeRig()
+            rig.apply(voice(onlyOwner: true), .heard("invia la mail"), .state(.awaitingConfirmation))
+            rig.apply(.voiceNotice(refused))
+            if isChange { rig.apply(voice(onlyOwner: false)) }
+            rig.apply(.heard("apri Safari"), .state(.thinking))
+            #expect(rig.beside == (isChange ? [refused] : []))
+        }
     }
 
     @Test("Esc and a new command take it away like anything said beside")

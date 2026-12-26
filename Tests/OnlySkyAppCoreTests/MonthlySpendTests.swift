@@ -13,9 +13,9 @@ import Testing
 /// Kit's own texts (`Messages.monthlyWarning` / `monthlyCapReached` / `monthlyLedgerUnreadable`, internal to
 /// Kit), as they reach the app.
 private enum KitText {
-    static let warning = "Attenzione: questo mese ho speso $85.00 di credito API su un tetto mensile di $100.00 (oltre l'80%). "
+    static let warning = "Attenzione: questo mese ho speso $85,00 di credito API su un tetto mensile di $100,00 (oltre l'80%). "
         + "Al tetto userò solo i comandi istantanei."
-    static let capReached = "Raggiunto il tetto mensile di spesa API ($100.12 su $100.00): per questo mese niente modelli. "
+    static let capReached = "Raggiunto il tetto mensile di spesa API ($100,12 su $100,00): per questo mese niente modelli. "
         + "I comandi istantanei e i clic sulle etichette funzionano ancora."
     static let unreadable = "Non riesco a leggere il registro della spesa mensile "
         + "(/Users/someone/Library/Application Support/OnlySky/usage/2026-12.json): per sicurezza non uso i modelli "
@@ -49,7 +49,7 @@ struct SpendPresentationTests {
         #expect(SpendPresentation(spend(0, cap: 250.5)).title == "Questo mese: $0,00 di $250,50")
     }
 
-    @Test("Bar: normal below 80%, amber from 80%, red at 100% with «Limite mensile raggiunto: funzionano solo i comandi locali»")
+    @Test("Bar: normal below 80%, amber from 80%, red at 100% with «Limite mensile raggiunto: restano i comandi che il Mac fa da solo»")
     func thresholds() {
         let below = SpendPresentation(spend(79.99))
         #expect(below.level == .normal)
@@ -61,7 +61,7 @@ struct SpendPresentationTests {
         #expect(SpendPresentation(spend(99.99)).level == .warning)
         let reached = SpendPresentation(spend(100))
         #expect(reached.level == .reached)
-        #expect(reached.detail == "Limite mensile raggiunto: funzionano solo i comandi locali")
+        #expect(reached.detail == "Limite mensile raggiunto: restano i comandi che il Mac fa da solo")
         #expect(reached.fraction == 1)
         let over = SpendPresentation(spend(150))
         #expect(over.level == .reached)
@@ -83,7 +83,7 @@ struct SpendPresentationTests {
 
     @Test("Accessible text: the title and the line under the bar, so the state never depends on colour alone")
     func accessibility() {
-        #expect(SpendPresentation(spend(100)).accessibilityText == "Spesa. Questo mese: $100,00 di $100. Limite mensile raggiunto: funzionano solo i comandi locali")
+        #expect(SpendPresentation(spend(100)).accessibilityText == "Spesa. Questo mese: $100,00 di $100. Limite mensile raggiunto: restano i comandi che il Mac fa da solo")
         #expect(SpendPresentation(spend(1)).accessibilityText == "Spesa. Questo mese: $1,00 di $100")
     }
 }
@@ -156,42 +156,22 @@ struct MonthlyCapSettingTests {
 @Suite("Monthly cap: session")
 @MainActor
 struct MonthlyCapSessionTests {
-    @Test("The cap reaches the session; raising it waits for a background task, lowering it applies at once")
-    func raiseDeferredLowerImmediate() async throws {
+    @Test("The cap reaches the session: raising it is debounced, lowering it applies at once")
+    func raisedAndLowered() throws {
         let harness = CoordinatorHarness()
-        var notices: [String] = []
-        harness.coordinator.onNotice = { notices.append($0) }
         harness.coordinator.launch()
         #expect(harness.sessions[0].configuration.monthlyCapUSD == MonthlySpend.defaultCapUSD)
 
-        harness.sessions[0].hasBackgroundTask = true
-        #expect(harness.settings.setMonthlyCap(300))           // more permissive: waits
-        harness.scheduler.advance(by: SessionCoordinator.rebuildDelay)
-        #expect(harness.sessions.count == 1)
-        #expect(harness.coordinator.isWaitingForBackgroundTask)
-        #expect(notices == [SessionCoordinator.rebuildDeferredNotice])
-        harness.sessions[0].hasBackgroundTask = false
-        harness.sessions[0].emit(.state(.idle))
-        try #require(await eventually { harness.sessions.count == 2 })
-        #expect(harness.sessions[1].configuration.monthlyCapUSD == 300)
-
-        harness.sessions[1].hasBackgroundTask = true
-        #expect(harness.settings.setMonthlyCap(20))            // less permissive: at once, the task stops
-        try #require(harness.sessions.count == 3)
-        #expect(harness.sessions[1].settingsStops == 1)
-        #expect(harness.sessions[2].configuration.monthlyCapUSD == 20)
-        #expect(await eventually { notices == [SessionCoordinator.rebuildDeferredNotice, SessionCoordinator.backgroundInterruptedNotice] })
-    }
-
-    @Test("Without a background task raising the cap is only debounced")
-    func raiseDebounced() throws {
-        let harness = CoordinatorHarness()
-        harness.coordinator.launch()
-        _ = harness.settings.setMonthlyCap(150)
+        #expect(harness.settings.setMonthlyCap(300))
         #expect(harness.sessions.count == 1)
         harness.scheduler.advance(by: SessionCoordinator.rebuildDelay)
         try #require(harness.sessions.count == 2)
-        #expect(harness.sessions[1].configuration.monthlyCapUSD == 150)
+        #expect(harness.sessions[1].configuration.monthlyCapUSD == 300)
+
+        #expect(harness.settings.setMonthlyCap(20))
+        try #require(harness.sessions.count == 3)
+        #expect(harness.sessions[1].settingsStops == 1)
+        #expect(harness.sessions[2].configuration.monthlyCapUSD == 20)
     }
 
     @Test("The figure: read when the session is built, after every turn, and on request (menu opening)")
@@ -246,15 +226,15 @@ struct BarLongMessageTests {
         #expect(BarReducer.maxMessage >= 300)
     }
 
-    @Test("A long message stays up long enough to read; a short one lingers as before")
+    @Test("A long message stays up long enough to read; what is left of a short turn goes as before")
     func lingerScales() {
         let scheduler = ManualScheduler()
         let bar = BarModel(scheduler: scheduler)
         bar.apply(.failed(KitText.unreadable))
         bar.apply(.state(.idle))
-        scheduler.advance(by: BarModel.lingerSeconds)
+        scheduler.advance(by: BarModel.minMessageTime)
         #expect(bar.display != nil)
-        scheduler.advance(by: BarModel.linger(characters: KitText.unreadable.count) - BarModel.lingerSeconds)
+        scheduler.advance(by: BarModel.messageTime(for: KitText.unreadable) - BarModel.minMessageTime)
         #expect(bar.display == nil)
 
         let short = BarModel(scheduler: scheduler)
@@ -264,6 +244,5 @@ struct BarLongMessageTests {
         short.apply(.state(.idle))
         scheduler.advance(by: BarModel.lingerSeconds)
         #expect(short.display == nil)
-        #expect(BarModel.linger(characters: KitText.warning.count + 10) >= BarModel.lingerSeconds)
     }
 }

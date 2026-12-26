@@ -20,7 +20,10 @@ public struct InstantGrammar: Sendable {
 
     /// The actions for `utterance` if it is, as a whole, an instant command, plain or as people say it ("aprimi un attimo Notion", "mi apri una nuova finestra su Safari"); otherwise nil. It says what the sentence means, not whom it is for.
     public func match(_ utterance: String) -> [Action]? {
-        plainMatch(utterance) ?? everydayMatch(utterance) ?? EnglishCommands.command(EnglishRequest(utterance))?.actions
+        if let plain = plainMatch(utterance) { return plain }
+        // «È muto» says how he is: without its accent it would be «e muto», one more order.
+        if let first = utterance.first(where: \.isLetter), "èÈ".contains(first) { return nil }
+        return everydayMatch(utterance) ?? EnglishCommands.command(EnglishRequest(utterance))?.actions
     }
 
     /// True for an instant command with nothing but politeness around it ("apri Safari", "ok, scorri giù per favore"): certain
@@ -29,6 +32,9 @@ public struct InstantGrammar: Sendable {
     public func isPlainCommand(_ utterance: String) -> Bool {
         plainMatch(utterance) != nil
     }
+
+    /// What `match` found takes away a whole text: nobody else must have been meant.
+    public static func deletesAll(_ actions: [Action]) -> Bool { actions == EditPhrases.deleteAll }
 
     private func plainMatch(_ utterance: String) -> [Action]? {
         let analysis = UtteranceTokens(utterance)
@@ -46,7 +52,9 @@ public struct InstantGrammar: Sendable {
         guard !core.isEmpty, core.joined(separator: " ").count <= Self.maxCommandLength else { return nil }
         if Self.isStop(core, whileRunning: false) || OnlySkyName.isWhole(core) { return nil }
         if let fixed = GrammarTables.fixedPhrases[core.joined(separator: " ")] { return fixed }
+        if let scroll = SteadyScroll.order(core) { return [scroll.step] }
         if let scroll = matchScroll(core) { return scroll }
+        if let keys = KeyPhrases.pressed(core), keys.isCertain { return keys.actions }
         if let nameStart = analysis.verbEnd(GrammarTables.newTabInApp) {
             return matchNew(analysis, nameStart: nameStart, key: "t")
         }
@@ -73,6 +81,16 @@ public struct InstantGrammar: Sendable {
     public func isStop(_ utterance: String, whileRunning: Bool) -> Bool {
         let core = Self.stripFillers(TextNormalizer.words(utterance))
         return Self.isStop(core, whileRunning: whileRunning) || Self.isEnglishStop(core, whileRunning: whileRunning)
+    }
+
+    /// Of a stop: «ferma tutto», "stop everything". What goes on in the background too, whatever runs in front.
+    public func stopsEverything(_ utterance: String) -> Bool {
+        isStop(utterance, whileRunning: true) && TextNormalizer.words(utterance).contains { $0 == "tutto" || $0 == "everything" }
+    }
+
+    /// The sound, or a scroll that goes on: said to people as well, and without a verb («volume al 30», «prossima canzone»).
+    func isAboutSoundOrScroll(_ utterance: String) -> Bool {
+        SteadyScroll.start(utterance) != nil || match(utterance).map { $0.count == 1 && SoundKey($0[0]) != nil } == true
     }
 
     // MARK: - Stop
@@ -124,7 +142,9 @@ public struct InstantGrammar: Sendable {
     private static let englishTypeVerbs: [[String]] = EnglishTyping.verbs.map { [$0] }
 
     private func matchType(_ analysis: UtteranceTokens, verbEnd: Int) -> [Action]? {
-        var text = analysis.originalText(afterWord: verbEnd - 1).trimmingCharacters(in: .whitespacesAndNewlines)
+        var text = analysis.originalText(afterWord: verbEnd - 1)
+        let quoted = analysis.original[analysis.tokenRanges[analysis.words[verbEnd - 1].token]].hasSuffix(":") ? text : ItalianTyping.quoted(text)
+        text = (quoted ?? text).trimmingCharacters(in: .whitespacesAndNewlines)
         while let first = text.unicodeScalars.first, ":;,.-–—".unicodeScalars.contains(first) {
             text.unicodeScalars.removeFirst()
             text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -133,9 +153,11 @@ public struct InstantGrammar: Sendable {
 
         let words = TextNormalizer.words(text)
         if let first = words.first {
-            if GrammarTables.typeRefusedFirstWords.contains(first) { return nil }
-            let padded = " " + words.joined(separator: " ") + " "
-            if GrammarTables.typeRefusedPrefixes.contains(where: { padded.hasPrefix(" \($0) ") }) { return nil }
+            if quoted == nil {
+                if GrammarTables.typeRefusedFirstWords.contains(first) ? !ItalianTyping.takesLeave(words) : ItalianTyping.describes(text) { return nil }
+                let padded = " " + words.joined(separator: " ") + " "
+                if GrammarTables.typeRefusedPrefixes.contains(where: { padded.hasPrefix(" \($0) ") }) { return nil }
+            }
             if Self.chainsInstruction(text, words: words) { return nil }
         }
         return [.type(element: nil, text: text)]

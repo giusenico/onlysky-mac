@@ -5,6 +5,7 @@
 import CoreGraphics
 import Foundation
 import OnlySkyContract
+import OnlySkyCore
 import OnlySkyKit
 import SwiftUI
 import Testing
@@ -117,6 +118,33 @@ struct ApprovalViewHeightTests {
         let flood = String(repeating: "\u{202E}", count: 200)
         #expect(height(ApprovalScenes.planner(flood, label: String(repeating: "W", count: 500), role: "AXButton")) == bound(14))
     }
+
+    /// `ApprovalPanelController.maxHeight`.
+    private static let most: CGFloat = 600
+
+    @Test("A task in folders of the owner's: the longest question is whole in the panel, and an everyday one would be with its words twice as big", arguments: AppLanguage.allCases)
+    func folder(language: AppLanguage) {
+        AppLanguage.$forced.withValue(language) {
+            func request(_ folders: String, leaving: [String], several: Bool) -> ConfirmationRequest {
+                let left = SafetyGate.leftAlone(leaving)
+                let reason = "\(SafetyGate.folderWorkTitle(folders, leaving: left, several: several)) \(SafetyGate.folderWorkTerms(several: several, once: !leaving.isEmpty))"
+                return ConfirmationRequest(action: .say(left.isEmpty ? folders : "\(folders)\n\(left)"), targetLabel: nil, appName: "OnlySky", reason: reason)
+            }
+            let long = String(repeating: "Fatture e ricevute ", count: 3)
+            let longest = request("Documenti/Vacanze e viaggi, Download e Scrivania", leaving: [long + "1", long + "2", "Banca", "pdf", "foto"], several: true)
+            let shown = prompt(longest)
+            #expect(shown.kind == .folder && "\(shown.headingText) \(shown.folderTerms ?? "")" == longest.reason)
+            #expect(height(longest) <= Self.most)
+
+            let everyday = request("Documenti/Vacanze", leaving: [], several: false)
+            func text(_ text: String, _ size: CGFloat) -> CGFloat {
+                NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: .semibold)])
+                    .boundingRect(with: CGSize(width: 400, height: CGFloat.greatestFiniteMagnitude), options: .usesLineFragmentOrigin).height
+            }
+            let words = [prompt(everyday).headingText, prompt(everyday).folderTerms ?? ""]
+            #expect(words.map { text($0, 26) - text($0, 13) }.reduce(height(everyday), +) <= Self.most)
+        }
+    }
 }
 
 @Suite("Approval prompt: planner-requested vs ordinary")
@@ -202,21 +230,21 @@ struct PlannerConfirmationModelTests {
         let approving = Task { @MainActor in await model.request(plannerRequest("Pago 12 € su Amazon?")) }
         _ = await eventually { model.prompt != nil }
         #expect(model.prompt?.plannerSummary == "Pago 12 € su Amazon?")
-        #expect(scheduler.pendingCount >= 1)                                 // the 30 s countdown
+        #expect(scheduler.pendingCount >= 1)                                 // the countdown
         #expect(!model.click(at: scheduler.uptime))       // too early: not armed yet
         scheduler.advance(by: ApprovalModel.armingDelay)
         #expect(model.click(at: scheduler.uptime))
-        #expect(await approving.value == true)
+        #expect(await approving.value == .approved)
 
         let denying = Task { @MainActor in await model.request(plannerRequest("Elimino la cartella?")) }
         _ = await eventually { model.prompt != nil }
         #expect(model.handleKey(.escape.at(scheduler.uptime)))
-        #expect(await denying.value == false)
+        #expect(await denying.value == .denied)
 
         let timingOut = Task { @MainActor in await model.request(plannerRequest("Invio?")) }
         _ = await eventually { model.prompt != nil }
         scheduler.advance(by: ApprovalModel.timeout)
-        #expect(await timingOut.value == false)
+        #expect(await timingOut.value == .unanswered)
     }
 }
 
@@ -232,6 +260,39 @@ struct BoxedTextPromptTests {
         #expect(shown.typedText?.contains("come stai?") == true && shown.typedText?.contains("\u{202E}") == false)
         #expect(shown.typedCountText == "17 caratteri")
         #expect(prompt(plannerRequest("Invio «ok» a Marta")).typedText == nil)
+    }
+
+    @Test("A yes that sends never says that it will be asked again: that it sends, and what could not be read")
+    func sends() {
+        func request(_ read: SentTextRead?, text: String? = nil, label: String? = nil) -> ConfirmationRequest {
+            ConfirmationRequest(
+                action: .say("Invio «ok» a Marta"), targetLabel: label, appName: "Signal", reason: PlannerConfirmationText.heading, targetFrame: label.map { _ in Sample.frame },
+                targetRole: label.map { _ in "AXButton" }, sentText: text, sentRead: read
+            )
+        }
+        for (read, note) in [
+            (.whole, "Con il tuo clic parte."), (.beginning, "Vedo solo l'inizio del testo: controllalo prima."), (.nothing, "Non vedo il testo nel campo: controllalo prima."),
+        ] as [(SentTextRead, String)] {
+            let shown = prompt(request(read))
+            #expect(shown.sendNote == note && shown.askedAgainText == nil)
+            #expect(shown.voiceOverText == "Descrizione di OnlySky: Invio «ok» a Marta. \(note)")
+            // It goes to the command line too.
+            #expect(TerminalText.confirmationPrompt(request(read)).contains(note))
+        }
+        // The text in the box says it; what is missing from it is said all the same, and beside a button too.
+        #expect(prompt(request(.whole, text: "Ciao")).sendNote == nil && prompt(request(.whole, label: "Invia")).sendNote == nil)
+        #expect(prompt(request(.beginning, text: "Ciao…")).sendNote != nil && prompt(request(.nothing, label: "Invia")).sendNote != nil)
+        #expect(prompt(request(nil)).sendNote == nil && prompt(request(nil)).askedAgainText == ApprovalPrompt.askedAgain)
+    }
+
+    @Test("Asked again because the text is another: the key's own panel has it in the box, whole, and how much is not shown")
+    func sentByAKey() {
+        let text = String(repeating: "Ci vediamo alle otto. ", count: 150)
+        let shown = prompt(ConfirmationRequest(
+            action: .key(KeyChord(modifiers: [], key: "return")), targetLabel: "Messaggio", appName: "Signal", reason: "invio di un messaggio", sentText: text, sentRead: .whole
+        ))
+        #expect(shown.kind == .action && shown.boxHeader == "Testo che verrà inviato" && shown.typedCountText == "3.300 caratteri" && shown.sendNote == nil)
+        #expect(shown.typedText?.hasSuffix("… (altri 1.300 caratteri non mostrati)") == true)
     }
 
     @Test("What the safety checks would ask of the same click is said beside the control, not as OnlySky's description, and aloud too")
@@ -254,5 +315,24 @@ struct BoxedTextPromptTests {
         #expect(shown.kind == .memory && shown.headingText == heading && !shown.showsActionDetails)
         #expect(shown.typedText == line && shown.boxHeader == "Quello che ho sentito")
         #expect(shown.approveTitle == "Conferma" && shown.plannerSummary == nil && shown.askedAgainText == nil && shown.controlText == nil)
+    }
+
+    @Test("A folder for a background task: which one, what is done there, «Conferma», in the language it was asked in", arguments: AppLanguage.allCases)
+    func folder(language: AppLanguage) {
+        let request = AppLanguage.$forced.withValue(language) {
+            ConfirmationRequest(action: .say("Documenti/Invia"), targetLabel: nil, appName: "OnlySky", reason: "\(SafetyGate.folderWorkTitle("Documenti/Invia", several: false)) \(SafetyGate.folderWorkTerms(several: false, once: false))")
+        }
+        let shown = prompt(request)
+        #expect(shown.kind == .folder && !shown.showsActionDetails)
+        #expect(shown.headingText == (language == .italian ? "Lavorare nella cartella Documenti/Invia?" : "Work in the Documenti/Invia folder?"))
+        #expect(shown.folderTerms.map { "\(shown.headingText) \($0)" } == request.reason)
+        #expect(shown.approveTitle == "Conferma" && shown.typedText == nil && shown.plannerSummary == nil && shown.controlText == nil)
+        let two = AppLanguage.$forced.withValue(language) {
+            ConfirmationRequest(action: .say("A, B"), targetLabel: nil, appName: "OnlySky", reason: "\(SafetyGate.folderWorkTitle("A, B", several: true)) \(SafetyGate.folderWorkTerms(several: true, once: false))")
+        }
+        #expect(prompt(two).kind == .folder && prompt(two).headingText == (language == .italian ? "Lavorare nelle cartelle A, B?" : "Work in the A, B folders?"))
+        // The planner's own words cannot pass for it.
+        let copied = ConfirmationRequest(action: .say(request.reason), targetLabel: nil, appName: "Mail", reason: PlannerConfirmationText.heading)
+        #expect(prompt(copied).kind == .unboundPlanner)
     }
 }

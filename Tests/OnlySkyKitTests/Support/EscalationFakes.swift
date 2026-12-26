@@ -42,9 +42,12 @@ enum PlannerSample {
     static let mainDisplay = CGRect(x: 0, y: 0, width: 1280, height: 800)
 }
 
-/// The session's escalation handler with the test display.
-func testEscalation(_ planner: (any VisionPlanning)?, runner: any BackgroundTaskRunning) -> PlannerEscalation {
-    PlannerEscalation(planner: planner, runner: runner, mainDisplayBounds: { PlannerSample.mainDisplay })
+/// The session's escalation handler with the test display, or `displays`.
+func testEscalation(
+    _ planner: (any VisionPlanning)?, runner: any BackgroundTaskRunning,
+    displays: @escaping @Sendable () -> DisplayLayout = { DisplayLayout([PlannerSample.mainDisplay]) }
+) -> PlannerEscalation {
+    PlannerEscalation(planner: planner, runner: runner, displays: displays)
 }
 
 // MARK: - Planner
@@ -63,6 +66,8 @@ final class FakePlanner: VisionPlanning, @unchecked Sendable {
         case performPlanning(Action, next: Action)
         /// `host.perform(_:next:)` with this, whatever comes then.
         case performUpcoming(Action, UpcomingAction)
+        /// `host.actionComing()`: a call is being written.
+        case coming
         /// Spend recorded into `meter` (as the client would after a response).
         case spend(Usage)
         case call(@Sendable () async -> Void)
@@ -80,6 +85,8 @@ final class FakePlanner: VisionPlanning, @unchecked Sendable {
         case instructions
         /// `host.captureZoom(region:)`; what it gave is kept in `zooms` ("frame", "nil", "cancelled", "error").
         case zoom(CGRect)
+        /// `host.captureDisplay(named:)`; what it gave is kept in `looks`, as for `.zoom`.
+        case look(String)
         /// `host.readText()`; what it gave is kept in `texts`.
         case read
         /// Guide mode's `point_at`: `host.point(at:note:)`, counted in the report's `pointsShown`.
@@ -89,8 +96,13 @@ final class FakePlanner: VisionPlanning, @unchecked Sendable {
         case waitForUser
         /// `draw_on_screen`: `host.draw(_:)`, the answer kept in `drawn`.
         case draw(ScreenDrawingChange)
+        /// `host.modelIsAway(_:)`: Claude cannot be reached, or answers again.
+        case away(Bool)
         /// `host.tell(_:)` (`tell_user`).
         case tell(String)
+        /// `set_alert`: `host.setAlert(_:)`, the answer kept in `alertAnswers`. As with the real planner, one that is set by the last step ends the
+        /// run with its line.
+        case setAlert(PlannerAlert)
         /// A `wait` as the real planner runs it (`OwnerWords`): raced against `host.waitForInstruction()`; when
         /// that wakes it, the words are taken (kept in `instructionBatches`) and, if there were any, the wait's
         /// task is cancelled. Its result is kept in `results`; a cut wait never ends the run.
@@ -103,6 +115,8 @@ final class FakePlanner: VisionPlanning, @unchecked Sendable {
     }
 
     private let steps: [Step]
+    /// What the runs after the first do; nil: the same.
+    private let laterSteps: [Step]?
     private let outcome: PlannerOutcome
     private let meter: CostMeter?
     private let honoursStops: Bool
@@ -117,12 +131,14 @@ final class FakePlanner: VisionPlanning, @unchecked Sendable {
     private let observationList = Locked<[PlannerObservation?]>([])
     private let instructionList = Locked<[[String]]>([])
     private let zoomList = Locked<[String]>([])
+    private let lookList = Locked<[String]>([])
     private let textList = Locked<[PlannerText?]>([])
     private let modeList = Locked<[PlannerMode]>([])
     private let toldList = Locked<[[String]]>([])
     private let waitList = Locked<[GuidanceWait]>([])
     private let pointCount = Locked(0)
     private let drawnList = Locked<[ScreenDrawingAnswer]>([])
+    private let alertList = Locked<[PlannerAlertAnswer]>([])
     private let observationRejection: String?
     /// Signalled when a run returns.
     let ended = Latch()
@@ -132,10 +148,11 @@ final class FakePlanner: VisionPlanning, @unchecked Sendable {
     /// says `.endedWithoutReply`, which tests pass explicitly), ask → `.askedUser`, stopped →
     /// `.hostStopped`, failed → `.failed`.
     init(
-        _ steps: [Step] = [], outcome: PlannerOutcome = .done(summary: nil), meter: CostMeter? = nil, honoursStops: Bool = true,
+        _ steps: [Step] = [], later laterSteps: [Step]? = nil, outcome: PlannerOutcome = .done(summary: nil), meter: CostMeter? = nil, honoursStops: Bool = true,
         ending: PlannerEnding? = nil, finalText: String? = nil, observationRejection: String? = nil
     ) {
         self.steps = steps
+        self.laterSteps = laterSteps
         self.outcome = outcome
         self.meter = meter
         self.honoursStops = honoursStops
@@ -150,6 +167,8 @@ final class FakePlanner: VisionPlanning, @unchecked Sendable {
     var instructionBatches: [[String]] { instructionList.current }
     /// What every `.zoom` step got, in order.
     var zooms: [String] { zoomList.current }
+    /// What every `.look` step got, in order.
+    var looks: [String] { lookList.current }
     /// What every `.read` step got, in order.
     var texts: [PlannerText?] { textList.current }
     /// The preferences given before every run and every request ahead, in order.
@@ -164,6 +183,8 @@ final class FakePlanner: VisionPlanning, @unchecked Sendable {
     var waits: [GuidanceWait] { waitList.current }
     /// What every `.draw` step got, in order.
     var drawn: [ScreenDrawingAnswer] { drawnList.current }
+    /// What every `.setAlert` step got, in order.
+    var alertAnswers: [PlannerAlertAnswer] { alertList.current }
 
     /// The answers to every `.confirm` step, in order.
     var confirmations: [PlannerConfirmation] { confirmationList.current }
@@ -208,8 +229,10 @@ final class FakePlanner: VisionPlanning, @unchecked Sendable {
         contextList.withLock { $0.append(context) }
         keptHost.withLock { $0 = host }
         defer { ended.signal() }
-        for step in steps {
+        var alertLine: String?
+        for step in runs.count > 1 ? laterSteps ?? steps : steps {
             if honoursStops, Task.isCancelled { return .stopped("Annullato.") }
+            alertLine = nil
             switch step {
             case .capture:
                 do {
@@ -236,6 +259,8 @@ final class FakePlanner: VisionPlanning, @unchecked Sendable {
                 let result = await host.perform(action, next: next)
                 resultList.withLock { $0.append(result) }
                 if honoursStops, case .stopped(let reason) = result { return .stopped(reason) }
+            case .coming:
+                await host.actionComing()
             case .spend(let usage):
                 meter?.record(usage)
             case .call(let body):
@@ -265,6 +290,15 @@ final class FakePlanner: VisionPlanning, @unchecked Sendable {
                     zoomList.withLock { $0.append(cancelled ? "cancelled" : "error") }
                     if honoursStops { return cancelled ? .stopped("Annullato.") : .failed("Non riesco a catturare lo schermo.") }
                 }
+            case .look(let name):
+                do {
+                    let frame = try await host.captureDisplay(named: name)
+                    lookList.withLock { $0.append(frame == nil ? "nil" : "frame") }
+                } catch {
+                    let cancelled = error is CancellationError
+                    lookList.withLock { $0.append(cancelled ? "cancelled" : "error") }
+                    if honoursStops { return cancelled ? .stopped("Annullato.") : .failed("Non riesco a catturare lo schermo.") }
+                }
             case .read:
                 do {
                     let text = try await host.readText()
@@ -282,15 +316,21 @@ final class FakePlanner: VisionPlanning, @unchecked Sendable {
             case .draw(let change):
                 let answer = await host.draw(change)
                 drawnList.withLock { $0.append(answer) }
+            case .away(let isAway):
+                await host.modelIsAway(isAway)
             case .tell(let text):
                 await host.tell(text)
+            case .setAlert(let alert):
+                let answer = await host.setAlert(alert)
+                alertList.withLock { $0.append(answer) }
+                if case .set(let line, isAlreadySo: false) = answer { alertLine = line }
             case .racedWait(let milliseconds):
                 let (result, cut) = await racedWait(milliseconds, host: host)
                 resultList.withLock { $0.append(result) }
                 if honoursStops, !cut, case .stopped(let reason) = result { return .stopped(reason) }
             }
         }
-        return outcome
+        return alertLine.map { .done(summary: $0) } ?? outcome
     }
 
     private func racedWait(_ milliseconds: Int, host: any PlannerHost) async -> (PlannerActionResult, cut: Bool) {

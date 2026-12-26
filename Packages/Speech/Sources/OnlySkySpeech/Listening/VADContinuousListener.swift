@@ -14,6 +14,10 @@ import Synchronization
 /// are 256 ms, that pause is counted in whole frames (3 frames = 768 ms). Speech shorter than 300 ms is
 /// dropped (in practice a single 256 ms frame). Segments are cut at 20 s.
 ///
+/// **Two rows of frames.** A silence can be seen only from the first frame that is all silent, up to half a second after the last
+/// word. A second row of frames, half a frame after the first and with its own state of the model, sees it 64 ms sooner on average:
+/// silences are counted from whichever row sees them first (`SpeechSegmenter.feedBetween`).
+///
 /// **Model.** Uses the Silero model shared with `SileroVAD`. `start()` never downloads or loads it: it
 /// throws `ContinuousListeningError` until the model is loaded. `ParakeetTranscriber.prepare()` (the app's
 /// voice preparation) loads it only if it is already on disk. The first download happens only through
@@ -55,6 +59,8 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
     public struct Configuration: Sendable, Equatable {
         /// Silence that ends a sentence. Counted in 256 ms frames, rounded up.
         public var pauseDuration: TimeInterval
+        /// The same after `expectMore(in:)`: a sentence that is plainly not over («apri la…») is waited for this long.
+        public var unfinishedPause: TimeInterval
         /// Audio kept from before the first speech frame, so the first syllable is not clipped.
         public var preRoll: TimeInterval
         /// Sentences whose voiced span is shorter than this are dropped (coughs, clicks).
@@ -76,7 +82,9 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
         /// practice 360 ms. Not between the last one and the look at a silence, which comes at once.
         public var partialInterval: TimeInterval
         /// Silence that confirms `closeSegmentEarly(_:)`, a `.certain` one. Counted in 256 ms frames, rounded up: the
-        /// default is one frame.
+        /// default is one frame. With two rows of frames half a frame more is asked, 384 ms: one silent frame of either would come
+        /// twice as often in a short pause in the middle of a sentence. A sentence whose words were all read before its silence
+        /// closes some 60 ms later for it; one read at its first silence does not.
         public var earlyCloseSilence: TimeInterval
         /// Silence that confirms `closeSegmentEarly(_:confidence:)` with `.likely`. Counted in 256 ms frames,
         /// rounded up: the default is two frames (512 ms), one less than the full pause.
@@ -84,6 +92,7 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
 
         public init(
             pauseDuration: TimeInterval = 0.75,
+            unfinishedPause: TimeInterval = 1.6,
             preRoll: TimeInterval = 0.4,
             minimumSpeech: TimeInterval = 0.3,
             maximumSegment: TimeInterval = 20,
@@ -96,6 +105,7 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
             likelyCloseSilence: TimeInterval = 0.5
         ) {
             self.pauseDuration = pauseDuration
+            self.unfinishedPause = unfinishedPause
             self.preRoll = preRoll
             self.minimumSpeech = minimumSpeech
             self.maximumSegment = maximumSegment
@@ -134,6 +144,10 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
         /// Chunks this capture delivered, counted as the pump takes them, and whether it is at work on one.
         var chunksTaken = 0
         var isProcessing = false
+        /// This capture has given something other than zeros.
+        var hasSound = false
+        var tellSilence: (@Sendable () -> Void)?
+        var tellSpeech: (@Sendable () -> Void)?
         /// Published by the pump after every chunk, cleared at once by every epoch change.
         var openSegmentID: Int?
         /// Speech frames of this epoch, published with `openSegmentID`: a text read when they were as many
@@ -144,6 +158,8 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
         /// The app's latest `closeSegmentEarly` of each confidence, at the stream position where it was made;
         /// taken by the pump at its next chunk.
         var earlyClose: (segmentID: Int, positions: [EarlyCloseConfidence: Int])?
+        /// The segment `expectMore(in:)` was last called for; taken by the pump at its next chunk.
+        var expectsMore: Int?
         var partialTranscriber: (any SpeechTranscribing)?
         /// The one partial decode allowed at a time. It stays here until its task ends, even when cancelled.
         var partialDecode: PartialDecode?
@@ -157,6 +173,7 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
         /// The last partial emitted, for `isStable` and the segment's transcript, until its segment ends: with a
         /// final, or without one (then a discarded notice goes out, see `noticeDiscarded`).
         var lastPartial: LastPartial?
+        var sounds: SoundSpotter?
     }
 
     /// What a partial is decoded from.
@@ -173,13 +190,14 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
         var ms: Int { samples.count * 1_000 / Int(VADContinuousListener.sampleRate) }
     }
 
-    private struct LastPartial {
+    struct LastPartial {
         let segmentID: Int
         let text: String
         let audioMs: Int
-        /// The speech frames after which `text` is also what a final transcription would say; `nil` when it is
-        /// only a preview.
-        let finalAfter: Int?
+        /// The speech frames after which the silence came that `text` was read in; `nil` when there was still speech.
+        let silentAfter: Int?
+        /// Why a final transcription might say something else (`PartialTranscript.doubt`).
+        let doubt: String?
     }
 
     private struct PartialDecode {
@@ -214,6 +232,8 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
         /// `segmenter.fedSamples + pending.count` is the stream position minus this.
         var streamOffset = 0
         var pending: [Float] = []
+        /// The second half of the last frame, until the second row's frame that begins with it is judged.
+        var lastHalf: [Float] = []
         var segmenter: SpeechSegmenter
         /// Frames the VAD has failed on in a row.
         var failedFrames = 0
@@ -221,6 +241,8 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
 
     private let capture: any AudioCapturing
     private let vad: VoiceActivityEngine
+    /// Judges the second row of frames; nil: one row.
+    private let between: VoiceActivityEngine?
     private let isModelCached: @Sendable () -> Bool
     private let parameters: SpeechSegmenter.Parameters
     /// The wait between two looks at a capture (the test's own clock in tests).
@@ -242,20 +264,22 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
         partialTranscriber: (any SpeechTranscribing)? = nil
     ) {
         self.init(
-            capture: capture, vad: FluidSileroEngine(), isModelCached: { SileroVAD.isModelCached },
+            capture: capture, vad: FluidSileroEngine(), between: FluidSileroEngine(), isModelCached: { SileroVAD.isModelCached },
             configuration: configuration, partialTranscriber: partialTranscriber)
     }
 
     init(
-        capture: any AudioCapturing, vad: VoiceActivityEngine, isModelCached: @escaping @Sendable () -> Bool,
+        capture: any AudioCapturing, vad: VoiceActivityEngine, between: VoiceActivityEngine? = nil,
+        isModelCached: @escaping @Sendable () -> Bool,
         configuration: Configuration, partialTranscriber: (any SpeechTranscribing)? = nil,
-        pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+        pause: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0, tolerance: $0 / 4) }
     ) {
         self.pause = pause
         self.capture = capture
         self.vad = vad
+        self.between = between
         self.isModelCached = isModelCached
-        parameters = Self.parameters(for: configuration)
+        parameters = Self.parameters(for: configuration, twoRows: between != nil)
         firstPartialSamples = Self.samples(configuration.firstPartialAfter)
         partialIntervalSamples = max(1, Self.samples(configuration.partialInterval))
         control = Mutex(Control(outputs: Outputs(), partialTranscriber: partialTranscriber))
@@ -293,6 +317,27 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
         stale?.cancel()
     }
 
+    /// `told`: a capture has given nothing but zeros since it started, which a quiet room never does: the microphone is muted by its own
+    /// switch, or the Mac is closed. Once for each capture, which goes on. Replaces what was asked before.
+    public func tellSilence(_ told: @escaping @Sendable () -> Void) {
+        control.withLock { $0.tellSilence = told }
+    }
+
+    /// `told`: a sentence has just opened (`openSegmentID`). Replaces what was asked before.
+    public func tellSpeech(_ told: @escaping @Sendable () -> Void) {
+        control.withLock { $0.tellSpeech = told }
+    }
+
+    public func listen(for sounds: [SoundTarget], heard: @escaping @Sendable (String) -> Void) async -> Bool {
+        await listen(for: sounds, classifier: AppleSoundClassifier.self, heard: heard)
+    }
+
+    func listen(for sounds: [SoundTarget], classifier: any SoundClassifying.Type, heard: @escaping @Sendable (String) -> Void) async -> Bool {
+        let spotter = sounds.isEmpty ? nil : SoundSpotter(sounds, classifier: classifier, heard: heard)
+        control.withLock { $0.sounds = spotter }
+        return true
+    }
+
     /// `closeSegmentEarly(_:confidence:)` with `.certain`.
     public func closeSegmentEarly(_ segmentID: Int) async {
         await closeSegmentEarly(segmentID, confidence: .certain)
@@ -312,6 +357,14 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
             control.earlyClose?.positions[confidence] = control.consumedSamples
         }
         speechLog.debug("Early close requested")
+    }
+
+    /// The silence the open segment `segmentID` ends in now closes it after `Configuration.unfinishedPause` instead of the full pause, from
+    /// the next 40 ms chunk on and until speech comes. Ignored if `segmentID` is not `openSegmentID`.
+    public func expectMore(in segmentID: Int) async {
+        control.withLock { control in
+            if control.started, !control.muted, control.openSegmentID == segmentID { control.expectsMore = segmentID }
+        }
     }
 
     /// `true` from a successful `start()` until `stop()`, or until the capture ends on its own. Stays `true`
@@ -466,6 +519,7 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
             control.captureActive = true
             control.chunksTaken = 0
             control.isProcessing = false
+            control.hasSound = false
             return control.captureGeneration
         }
         let parameters = self.parameters
@@ -490,17 +544,23 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
     static let quietLooks = 5
     /// The same before its first chunk.
     static let quietLooksAtFirst = 10
+    /// A capture that has given only zeros for this many looks (30 s) is told of.
+    static let silentLooks = 60
     static let failedFramesLimit = 8
     private static let lookInterval = Duration.milliseconds(500)
 
-    /// Ends a capture that is alive but delivers nothing: its stream never finishes by itself.
+    /// Ends a capture that is alive but delivers nothing: its stream never finishes by itself. One that delivers only zeros goes on: the
+    /// microphone's own switch may be off, and a new capture would be just as silent.
     private func watch(_ generation: Int) {
         Task { [weak self, pause] in
             var quiet = 0
             var before = 0
+            var silent = 0
             while true {
                 await pause(Self.lookInterval)
                 guard let self, let (taken, isProcessing) = progress(of: generation) else { return }
+                silent += 1
+                if silent == Self.silentLooks { control.withLock { $0.hasSound || taken == 0 ? nil : $0.tellSilence }?() }
                 quiet = taken == before && !isProcessing ? quiet + 1 : 0
                 before = taken
                 guard quiet >= (taken == 0 ? Self.quietLooksAtFirst : Self.quietLooks) else { continue }
@@ -537,26 +597,31 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
                 $0.isProcessing = false
             }
         }
-        let (epoch, muted, position, nextID, request, decoding) = control.withLock { control in
+        let (epoch, muted, position, nextID, request, unfinished, decoding, sounds) = control.withLock { control in
             control.chunksTaken += 1
+            if !control.hasSound { control.hasSound = chunk.contains { $0 != 0 } }
             control.isProcessing = true
-            let request = control.earlyClose
-            control.earlyClose = nil
+            let (request, unfinished) = (control.earlyClose, control.expectsMore)
+            (control.earlyClose, control.expectsMore) = (nil, nil)
             // A decode is started by this pump or by the end of another one, so a slot free now is still free
             // when this chunk is published.
             let decoding = PartialSlot(
                 isOn: control.partialTranscriber != nil, isFree: control.partialDecode == nil,
                 nextPartial: control.nextPartial, lookedAfter: control.lookedAfter)
-            return (control.epoch, control.muted, control.consumedSamples, control.nextSegmentID, request, decoding)
+            return (control.epoch, control.muted, control.consumedSamples, control.nextSegmentID, request, unfinished, decoding, control.sounds)
         }
         if epoch != processing.epoch {
             processing = Processing(
                 epoch: epoch, streamOffset: position,
                 segmenter: SpeechSegmenter(parameters, nextSegmentID: nextID))
             await vad.reset()
+            sounds?.reset()
+            await between?.reset()
         }
         guard !muted else { return }
+        sounds?.hear(chunk)
         var completed: [SpeechSegmenter.Ended] = []
+        if let unfinished { processing.segmenter.expectMore(in: unfinished) }
         if let request {
             for (confidence, position) in request.positions {
                 if let ended = processing.segmenter.requestEarlyClose(
@@ -567,9 +632,12 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
             }
         }
         processing.pending.append(contentsOf: chunk)
-        while processing.pending.count >= Self.frameSamples {
+        while true {
+            if let ended = await judgeBetween(&processing) { completed.append(ended) }
+            guard processing.pending.count >= Self.frameSamples else { break }
             let frame = Array(processing.pending.prefix(Self.frameSamples))
             processing.pending.removeFirst(Self.frameSamples)
+            if between != nil { processing.lastHalf = Array(frame.suffix(Self.halfFrame)) }
             let probability: Float
             do {
                 probability = try await vad.probability(ofFrame: frame)
@@ -583,9 +651,27 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
                 }
                 probability = 0
             }
+            let wasOpen = processing.segmenter.openSegmentID != nil
             completed += processing.segmenter.feed(frame, probability: probability)
+            if !wasOpen, processing.segmenter.openSegmentID != nil { await between?.reset() }
         }
         publish(completed, partial: duePartial(decoding, processing), processing)
+    }
+
+    private static let halfFrame = frameSamples / 2
+
+    /// The second row's frame that ends in the middle of the audio not framed yet, once that much is there. One it fails on is not
+    /// judged: the first row goes on alone. Between sentences there is no silence to see sooner: that row rests, and starts afresh with
+    /// the next one.
+    private func judgeBetween(_ processing: inout Processing) async -> SpeechSegmenter.Ended? {
+        guard let between, processing.segmenter.openSegmentID != nil, !processing.lastHalf.isEmpty,
+            processing.pending.count >= Self.halfFrame
+        else { return nil }
+        let ahead = Array(processing.pending.prefix(Self.halfFrame))
+        let frame = processing.lastHalf + ahead
+        processing.lastHalf = []
+        guard let probability = try? await between.probability(ofFrame: frame) else { return nil }
+        return processing.segmenter.feedBetween(ahead: ahead, probability: probability)
     }
 
     /// The partial decodes as they stood when a chunk arrived.
@@ -606,10 +692,10 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
         let speechFrames = processing.segmenter.speechFrames
         if processing.segmenter.isPausing {
             guard slot.lookedAfter != speechFrames else { return nil }
-            // Without the audio not yet framed (under 40 ms when a silence begins): it may be the first of the
+            // Without the audio not yet judged (under 40 ms when a silence begins): it may be the first of the
             // next words, which this segment will not have if it closes now.
             return PartialAudio(
-                segmentID: id, samples: processing.segmenter.openSamples,
+                segmentID: id, samples: processing.segmenter.openSamplesJudged,
                 speechSamples: processing.segmenter.openSpeechSamples, speechFrames: speechFrames, isSilent: true)
         }
         let speech = processing.segmenter.openSpeechSamples + processing.pending.count
@@ -628,19 +714,23 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
         let epoch = processing.epoch
         let openID = processing.segmenter.openSegmentID
         let nextID = processing.segmenter.nextSegmentID
-        let (delivered, stale) = control.withLock { control -> ([SpeechSegment], Task<Void, Never>?) in
+        var readings: [String] = []
+        let (delivered, stale, tellSpeech) = control.withLock { control -> ([SpeechSegment], Task<Void, Never>?, (@Sendable () -> Void)?) in
             control.nextSegmentID = max(control.nextSegmentID, nextID)
             let current = control.started && !control.muted && control.epoch == epoch
-            guard current else { return ([], nil) }
+            guard current else { return ([], nil, nil) }
+            let opens = openID != nil && openID != control.openSegmentID
             var delivered: [SpeechSegment] = []
             // A segment with partials is long enough to be kept, so it is never dropped here; the notice
             // below is a safety net. In practice notices come from `newEpoch` (mute, push-to-talk, stop,
             // capture lost).
             for ended in completed {
                 guard let audio = ended.segment else { continue }
+                let unread = Self.unread(ended, lastPartial: control.lastPartial)
+                readings.append(unread ?? "read")
                 let segment = SpeechSegment(
                     samples: audio.samples, sampleRate: audio.sampleRate,
-                    transcript: Self.transcript(of: ended, lastPartial: control.lastPartial), closingSilence: audio.closingSilence)
+                    transcript: unread == nil ? control.lastPartial?.text : nil, closingSilence: audio.closingSilence)
                 control.outputs.segmentSink.yield(segment)
                 delivered.append(segment)
                 if control.lastPartial?.segmentID == ended.id { control.lastPartial = nil }  // it has its final
@@ -662,21 +752,23 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
                     control.waitingLook = partial
                 }
             }
-            return (delivered, stale)
+            return (delivered, stale, opens ? control.tellSpeech : nil)
         }
+        tellSpeech?()
         stale?.cancel()
+        // Kept in the system's log, to be counted: how often a sentence is decoded once more after it has ended, and why.
+        for reading in readings { speechLog.notice("First silence: \(reading, privacy: .public)") }
         for segment in delivered {
             speechLog.debug("Speech segment delivered: \(segment.duration, format: .fixed(precision: 2), privacy: .public) s")
         }
     }
 
-    /// The last partial's text, if it has every word of the segment that just ended and is what a final
-    /// transcription would say. Not for a segment cut at the maximum length, nor for the rest of it.
-    private static func transcript(of ended: SpeechSegmenter.Ended, lastPartial: LastPartial?) -> String? {
-        guard let lastPartial, ended.isWhole, lastPartial.segmentID == ended.id,
-            lastPartial.finalAfter == ended.speechFrames
-        else { return nil }
-        return lastPartial.text
+    /// Why the last partial's text does not stand for the segment that just ended; `nil` when it does: it has every word of it and is
+    /// what a final transcription would say. Not for a segment cut at the maximum length, nor for the rest of it.
+    static func unread(_ ended: SpeechSegmenter.Ended, lastPartial: LastPartial?) -> String? {
+        guard ended.isWhole else { return "cut" }
+        guard let lastPartial, lastPartial.segmentID == ended.id, lastPartial.silentAfter == ended.speechFrames else { return "no text yet" }
+        return lastPartial.doubt
     }
 
     /// Takes the free slot, under the lock. The task cannot reach `finishPartial`, which takes it too, before
@@ -697,15 +789,15 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
     /// `ParakeetTranscriber` decodes it in its low lane, behind any final.
     private static func decodePartial(
         _ samples: [Float], with transcriber: any SpeechTranscribing
-    ) async -> (text: String, matchesFinal: Bool)? {
+    ) async -> (text: String, doubt: String?)? {
         do {
             let text: String
-            var matchesFinal = true
+            var doubt: String?
             if let yielding = transcriber as? any PartialTranscribing {
                 let result = try await yielding.transcribePartial(samples: samples)
                 guard !result.checked.scriptMismatch else { return nil }
                 text = result.checked.transcript.text
-                matchesFinal = result.matchesFinal
+                doubt = result.doubt
             } else if let checked = transcriber as? any ScriptCheckedTranscribing {
                 let result = try await checked.transcribeChecked(samples: samples)
                 guard !result.scriptMismatch else { return nil }
@@ -713,7 +805,7 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
             } else {
                 text = try await transcriber.transcribe(samples: samples).text
             }
-            return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : (text, matchesFinal)
+            return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : (text, doubt)
         } catch is CancellationError {
             return nil
         } catch {
@@ -724,7 +816,7 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
 
     /// The decode returned: emits the partial if its segment is still the open one, and gives the slot to the
     /// look that was waiting for it.
-    private func finishPartial(_ read: (text: String, matchesFinal: Bool)?, of audio: PartialAudio, epoch: Int) {
+    private func finishPartial(_ read: (text: String, doubt: String?)?, of audio: PartialAudio, epoch: Int) {
         control.withLock { control in
             control.partialDecode = nil
             if let read, control.epoch == epoch { Self.emit(read, of: audio, &control) }
@@ -736,14 +828,14 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
         }
     }
 
-    private static func emit(_ read: (text: String, matchesFinal: Bool), of audio: PartialAudio, _ control: inout Control) {
+    private static func emit(_ read: (text: String, doubt: String?), of audio: PartialAudio, _ control: inout Control) {
         guard control.started, !control.muted, !control.pushToTalkActive, control.openSegmentID == audio.segmentID,
             control.partialTranscriber != nil
         else { return }
         let previous = control.lastPartial
         control.lastPartial = LastPartial(
             segmentID: audio.segmentID, text: read.text, audioMs: audio.ms,
-            finalAfter: audio.isSilent && read.matchesFinal ? audio.speechFrames : nil)
+            silentAfter: audio.isSilent ? audio.speechFrames : nil, doubt: read.doubt)
         control.outputs.partialSink.yield(
             SpeechPartial(
                 segmentID: audio.segmentID, text: read.text, audioMs: audio.ms,
@@ -765,7 +857,7 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
     private static func newEpoch(_ control: inout Control) -> Task<Void, Never>? {
         control.epoch += 1
         control.openSegmentID = nil
-        control.earlyClose = nil
+        (control.earlyClose, control.expectsMore) = (nil, nil)
         control.speechFrames = 0
         control.nextPartial = nil
         control.waitingLook = nil
@@ -823,18 +915,19 @@ public final class VADContinuousListener: ContinuousListening, SpeechPreparing {
 
     private static func samples(_ seconds: TimeInterval) -> Int { max(0, Int((seconds * sampleRate).rounded())) }
 
-    static func parameters(for configuration: Configuration) -> SpeechSegmenter.Parameters {
+    static func parameters(for configuration: Configuration, twoRows: Bool = false) -> SpeechSegmenter.Parameters {
         return SpeechSegmenter.Parameters(
             sampleRate: sampleRate,
             frameSamples: frameSamples,
             preRollSamples: samples(configuration.preRoll),
             pauseMs: max(0, Int((configuration.pauseDuration * 1_000).rounded())),
+            unfinishedPauseMs: max(0, Int((configuration.unfinishedPause * 1_000).rounded())),
             minimumSpeechSamples: samples(configuration.minimumSpeech),
             maximumSegmentSamples: max(frameSamples, samples(configuration.maximumSegment)),
             trailingPaddingSamples: samples(configuration.trailingPadding),
             speechThreshold: configuration.speechThreshold,
             silenceThreshold: min(configuration.silenceThreshold, configuration.speechThreshold),
-            earlyCloseSilenceSamples: samples(configuration.earlyCloseSilence),
+            earlyCloseSilenceSamples: samples(configuration.earlyCloseSilence) + (twoRows ? halfFrame : 0),
             likelyCloseSilenceSamples: samples(configuration.likelyCloseSilence))
     }
 }

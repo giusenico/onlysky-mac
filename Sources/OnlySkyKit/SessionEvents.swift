@@ -95,21 +95,32 @@ public enum SessionEvent: Equatable, Sendable {
     /// What OnlySky has drawn over the apps now, all of it (`draw_on_screen`, `Session+Drawings`); empty: nothing. In global
     /// screen points; the words are model text.
     case drawings(ScreenDrawing)
+    /// The numbers over the controls of the window in front (`Session+Numbers`), all of them; empty: none. In global screen points.
+    case numbers(ShownNumbers)
+    /// «Cosa posso dire?» (`Session+Help`): the list, its next page, its end. No turn.
+    case help(HelpStep)
     /// Who may command, or what is known of the owner's voice, changed (`Session.voiceState`): the app remembers `onlyOwner`
     /// from here.
     case voiceState(OwnerVoiceState)
     /// A line for the bar about whether OnlySky hears and whose voice it listens to: the microphone lost or back, a sentence refused because only the owner may command, the switch
     /// said by voice, «solo io» with nothing left to recognise the owner by. Whole and readable; it never holds what was said.
     case voiceNotice(String)
+    /// A task stopped halfway (the owner's hands, «aspetta», a limit) waits, and «continua» takes it up for this many seconds more. nil: it
+    /// waits no longer, whatever ended that: it went on, something else was asked for, Esc, a stop, the settings.
+    case taskPaused(secondsLeft: TimeInterval?)
     /// Where the owner wants OnlySky's own writing and how big («spostati in alto a destra», «più grande»), in order: the app's
     /// to do and to remember. No turn: whatever runs goes on.
     case bar([BarCommand])
+    /// «Continua a leggere»: the rest of the reply that is cut on the bar (`SessionDependencies.replyIsCut`). No turn either.
+    case readOn
     /// How fast the owner wants OnlySky to move («vai più veloce»): the same, for the app.
     case pace(PaceCommand)
     /// The live board (`Session+Board`) as it is now; nil: closed.
     case board(BoardStatus?)
     /// The words the board is hearing, for its foot: the tail of them, on screen only (never logged). "" when there are none.
     case boardHearing(String)
+    /// A dictation goes on (`Session+DictationMode`): the words being said, on screen only (never logged), "" when there are none. nil: it is over.
+    case dictation(String?)
     /// «Copia lo schema» was said: the app copies the board's diagram as an image.
     case boardCopyAsked
 }

@@ -59,7 +59,7 @@ struct WholeScreenTests {
             #expect(harness.events.failures.count == 1)
         }
         // Not asked yet, or nobody to ask: as before.
-        let guardrail = CaptureGuard(excludedBundleIDs: [], mainDisplayBounds: { PlannerSample.mainDisplay })
+        let guardrail = CaptureGuard(excludedBundleIDs: [], displays: { DisplayLayout([PlannerSample.mainDisplay]) })
         #expect(guardrail.refusal(for: Self.windowless) == Messages.emptyTableForPlanner)
         #expect(guardrail.refusal(for: Self.windowless, front: .noWindow) == nil)
     }

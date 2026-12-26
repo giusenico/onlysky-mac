@@ -215,7 +215,7 @@ public struct HaikuAddresseeJudge: AddresseeJudging {
         case cancelled
     }
 
-    private static func ask(_ client: ClaudeClient, _ request: MessageRequest) async -> Outcome {
+    static func ask(_ client: ClaudeClient, _ request: MessageRequest) async -> Outcome {
         var text = ""
         var stop: String?
         var usage: Usage?

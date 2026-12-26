@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import OnlySkyPlatform
@@ -37,6 +38,30 @@ struct SelfInputGuardTests {
         #expect(verdict(InputOrigin(sourcePID: 321, sourceUserData: 7), .guarded).isAccepted)
     }
 
+    @Test("The icon in the menu bar: macOS makes the event of a press on it inside OnlySky, so its pid is no reason to refuse the owner")
+    func iconPress() throws {
+        let event = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 100, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        )?.cgEvent)
+        let made = InputOrigin(cgEvent: event), pid = Int64(getpid()), icon = CGRect(x: 1000, y: 5, width: 37, height: 22)
+        #expect(made.sourcePID == pid)
+        func verdict(_ origin: InputOrigin?, _ press: OwnPress?, icon: CGRect? = icon) -> SelfInputVerdict {
+            SelfInputGuard.iconVerdict(origin, icon: icon, lastOwnPress: press, now: 100)
+        }
+        #expect(verdict(made, nil) == .accepted)
+        #expect(verdict(nil, nil) == .accepted)
+        // OnlySky pressed there a moment ago: that press is this one.
+        let onIcon = CGPoint(x: 1010, y: 12)
+        #expect(verdict(made, OwnPress(point: onIcon, at: 99.8)) == .ownProcess)
+        #expect(verdict(nil, OwnPress(point: onIcon, at: 99.8)) == .ownProcess)
+        #expect(verdict(made, OwnPress(point: onIcon, at: 90)) == .accepted)
+        // It is at work elsewhere while the owner clicks the icon.
+        #expect(verdict(made, OwnPress(point: CGPoint(x: 400, y: 500), at: 99.8)) == .accepted)
+        // No telling where the icon is.
+        #expect(verdict(made, OwnPress(point: CGPoint(x: 400, y: 500), at: 99.8), icon: nil) == .ownProcess)
+        #expect(verdict(InputOrigin(sourcePID: 0, sourceUserData: SyntheticEventMarker.userData), nil) == .synthetic)
+    }
+
     @Test("No readable event: refused for guarded actions, accepted for standard ones")
     func unreadable() {
         #expect(verdict(nil, .guarded) == .unreadable)
@@ -55,9 +80,9 @@ struct SelfInputGuardTests {
         #expect(SelfInputGuard.verdict(InputOrigin(cgEvent: event), sensitivity: .guarded, ownPID: pid) == .synthetic)
     }
 
-    @Test("Status menu: submit, Ferma tutto, both mode items, Ascolto continuo, Ascolta solo me, Impostazioni… and Esci are guarded; the rest is standard")
+    @Test("Status menu: submit, Ferma tutto, both mode items, Ascolto continuo, Ascolta solo me, Avvisi, Impostazioni… and Esci are guarded; the rest is standard")
     func menuSensitivity() {
-        let guarded: Set<StatusMenuAction> = [.submit, .stop, .chooseDryRun, .chooseAct, .settings, .quit, .continuousListening, .onlyOwner]
+        let guarded: Set<StatusMenuAction> = [.submit, .stop, .chooseDryRun, .chooseAct, .settings, .quit, .continuousListening, .onlyOwner, .removeAlert, .board, .stopTask, .apiKey]
         for action in StatusMenuAction.allCases {
             #expect(action.sensitivity == (guarded.contains(action) ? .guarded : .standard), "\(action)")
         }

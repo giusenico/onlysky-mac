@@ -33,7 +33,12 @@ enum EnglishCommands {
         let words = tokens.words.map(\.text)
         guard !words.isEmpty, words.joined(separator: " ").count <= InstantGrammar.maxCommandLength else { return nil }
         if let found = fixed(words) { return allows(request, words) ? found : nil }
+        if let steady = SteadyScroll.start(words) { return Found(actions: [steady.step], isCertain: false) }
         if let found = scroll(words) { return !request.isLoose || request.isAsked || words[0].hasPrefix("scroll") || words.contains("scrolling") ? found : nil }
+        if let sound = SoundPhrases.key(words) { return Found(actions: [sound.action], isCertain: false) }
+        if let keys = KeyPhrases.pressed(words) { return !request.isLoose || request.isAsked || keys.hasModifiers ? Found(actions: keys.actions, isCertain: keys.isCertain) : nil }
+        let phrase = words.joined(separator: " ")
+        if let actions = EditPhrases.everyday[phrase] ?? PagePhrases.everyday[phrase] ?? EditPhrases.deletion(words) { return Found(actions: actions, isCertain: false) }
         return newWindow(tokens, words, request) ?? open(tokens, words, request)
     }
 
@@ -41,8 +46,8 @@ enum EnglishCommands {
 
     private static func fixed(_ words: [String]) -> Found? {
         let phrase = words.joined(separator: " ")
-        if let actions = EnglishTables.certain[phrase] { return Found(actions: actions, isCertain: true) }
-        return EnglishTables.everyday[phrase].map { Found(actions: $0, isCertain: false) }
+        if let actions = EnglishTables.certain[phrase] ?? MacPhrases.english.certain[phrase] { return Found(actions: actions, isCertain: true) }
+        return (EnglishTables.everyday[phrase] ?? MacPhrases.english.everyday[phrase]).map { Found(actions: $0, isCertain: false) }
     }
 
     /// The words around the phrase leave no doubt that it is for the Mac.
@@ -65,7 +70,7 @@ enum EnglishCommands {
         }
         guard let first = words.first, EnglishTables.goVerbs.contains([first]), words.count > 1 else { return nil }
         // "Go down a bit"; "go left" and "go right" are ways to walk.
-        guard let actions = moved(words.dropFirst(), needsDirection: true), case .scroll(let direction, _)? = actions.first, direction == .down || direction == .up else { return nil }
+        guard let actions = moved(words.dropFirst(), needsDirection: true), case .scroll(let direction, _, _)? = actions.first, direction == .down || direction == .up else { return nil }
         return Found(actions: actions, isCertain: first == "go" && !words.contains("page"))
     }
 
@@ -168,6 +173,7 @@ enum EnglishCommands {
         let article = written.count > 1 ? TextNormalizer.words(written[0]).first.flatMap { EnglishTables.nameArticles.contains($0) ? $0 : nil } : nil
         if article != nil { written.removeFirst() }
         let spoken = TextNormalizer.words(written.joined(separator: " ")).joined(separator: " ")
+        if let site = site(spoken, article: article), verb != .start { return (site, verb == .open || verb == .change) }
         // "The App Store" is a name, "the store app" is not one.
         if alias(spoken) == nil, let called = calledApp(written) {
             guard article != "a", article != "an", let app = called.isEmpty ? nil : knownOrWritten(called) else { return nil }
@@ -179,6 +185,13 @@ enum EnglishCommands {
         // After a pause it may be who is called.
         guard !(request.isAsked && tokens.endsClause(afterWord: start - 1)), let app = unknown(written, spoken, verb, request) else { return nil }
         return (app, true)
+    }
+
+    /// "YouTube", "the YouTube website".
+    private static func site(_ spoken: String, article: String?) -> String? {
+        let words = spoken.split(separator: " ")
+        if let noun = words.last, words.count > 1, KnownSites.siteNouns.contains(String(noun)) { return KnownSites.name(words.dropLast().joined(separator: " ")) }
+        return article == nil && GrammarTables.appAliases[spoken] == nil ? KnownSites.name(spoken) : nil
     }
 
     /// Whether the known name `spoken` is opened by `verb`: nil if it is not, true if nothing else can be meant.

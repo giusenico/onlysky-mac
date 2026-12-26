@@ -1,3 +1,4 @@
+import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
@@ -24,7 +25,7 @@ public final class EventTapMonitor: InputMonitoring, @unchecked Sendable {
     private let lifecycle = NSRecursiveLock()
     private var session: TapSession?
     /// Looks at the running session's tap (`lookAtTap`).
-    private var watch: (any DispatchSourceTimer)?
+    private var watch: TapWatch?
     private var enabledAgain = false
 
     /// `talkKeyCode`: virtual key code of the push-to-talk key; 61 is right Option.
@@ -117,6 +118,9 @@ public final class EventTapMonitor: InputMonitoring, @unchecked Sendable {
     /// it is given back: the talk key and the double Escape would be dead with the app working.
     static let checkSeconds = 5
 
+    /// The same with the display off or the Mac locked: no key is pressed there.
+    static func checkSeconds(isDark: Bool) -> Int { isDark ? 60 : checkSeconds }
+
     enum Cure: Equatable { case none, enable, rebuild }
 
     /// What a tap in this state needs; nothing without the permission: the next look finds it given back.
@@ -130,17 +134,17 @@ public final class EventTapMonitor: InputMonitoring, @unchecked Sendable {
 
     /// With `lifecycle` held.
     private func watchLocked() {
-        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-        timer.schedule(deadline: .now() + .seconds(Self.checkSeconds), repeating: .seconds(Self.checkSeconds), leeway: .seconds(1))
-        timer.setEventHandler { [weak self] in self?.lookAtTap() }
-        watch = timer
-        timer.resume()
+        watch = TapWatch(
+            workspace: NSWorkspace.shared.notificationCenter, distributed: DistributedNotificationCenter.default(),
+            seconds: { Self.checkSeconds(isDark: CGDisplayIsAsleep(CGMainDisplayID()) != 0 || ScreenLock.isLocked) },
+            look: { [weak self] in self?.lookAtTap() }
+        )
     }
 
     private func lookAtTap() {
         // The stream is written to once `lifecycle` is released, as it is finished (see there).
-        lifecycle.withLock { () -> TapContext? in
-            guard let session, let tap = session.tap else { return nil }
+        let (context, wasOff) = lifecycle.withLock { () -> (TapContext?, Bool) in
+            guard let session, let tap = session.tap else { return (nil, false) }
             let cure = Self.cure(
                 isValid: CFMachPortIsValid(tap), isEnabled: CGEvent.tapIsEnabled(tap: tap),
                 isPermitted: Self.permitsTap(accessibilityTrusted: AXIsProcessTrusted(), listenEventGranted: CGPreflightListenEventAccess()),
@@ -149,19 +153,20 @@ public final class EventTapMonitor: InputMonitoring, @unchecked Sendable {
             enabledAgain = cure == .enable
             switch cure {
             case .none:
-                return nil
+                return (session.context, false)
             case .enable:
                 CGEvent.tapEnable(tap: tap, enable: true)
             case .rebuild:
                 let oldRunLoop = session.context.runLoop
                 CFMachPortInvalidate(tap)
                 // The same stream goes on: whoever reads it notices nothing.
-                guard let newTap = try? Self.makeTap(for: session.context) else { return nil }
+                guard let newTap = try? Self.makeTap(for: session.context) else { return (nil, false) }
                 if let oldRunLoop { CFRunLoopStop(oldRunLoop) }
                 self.session = TapSession(tap: newTap, context: session.context)
             }
-            return session.context
-        }?.eventsWereLost()
+            return (session.context, true)
+        }
+        if wasOff { context?.eventsWereLost() } else { context?.releaseIfUp() }
     }
 
     /// With `lifecycle` held: makes `context` the running session; its stream ending stops it.
@@ -208,7 +213,7 @@ public final class EventTapMonitor: InputMonitoring, @unchecked Sendable {
     private func stopLocked() -> AsyncStream<InputEvent>.Continuation? {
         guard let session else { return nil }
         self.session = nil
-        watch?.cancel()
+        watch?.stop()
         (watch, enabledAgain) = (nil, false)
         if let tap = session.tap {
             CGEvent.tapEnable(tap: tap, enable: false)
@@ -236,14 +241,42 @@ public final class EventTapMonitor: InputMonitoring, @unchecked Sendable {
         accessibilityTrusted || listenEventGranted
     }
 
+    /// Not `mouseMoved`: it means nothing here (`InputInterpreter`), and it would wake this thread a hundred times a second.
     static let eventMask: CGEventMask = {
         let types: [CGEventType] = [
             .keyDown, .keyUp, .flagsChanged,
             .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp,
-            .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel,
+            .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .scrollWheel,
         ]
         return types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << CGEventMask($1.rawValue)) }
     }()
+}
+
+/// Has the tap looked at every `seconds`, asked for each time, and at once when the display is back or the Mac is unlocked: whoever comes
+/// back must not find the talk key and the double Escape dead until the look that was planned in the dark.
+final class TapWatch: Sendable {
+    private let timer: any DispatchSourceTimer
+    private let screenIsBack: SignalObserver
+
+    init(workspace: NotificationCenter, distributed: NotificationCenter, seconds: @escaping @Sendable () -> Int, look: @escaping @Sendable () -> Void) {
+        timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
+        timer.schedule(deadline: .now() + .seconds(seconds()), leeway: .seconds(1))
+        timer.setEventHandler { [weak timer] in
+            // Before the look: a screen that comes back during it asks for another.
+            timer?.schedule(deadline: .now() + .seconds(seconds()), leeway: .seconds(1))
+            look()
+        }
+        timer.resume()
+        screenIsBack = SignalObserver([
+            (workspace, NSWorkspace.screensDidWakeNotification), (workspace, NSWorkspace.sessionDidBecomeActiveNotification),
+            (distributed, Notification.Name("com.apple.screenIsUnlocked")),
+        ]) { [timer] in timer.schedule(deadline: .now(), leeway: .milliseconds(100)) }
+    }
+
+    func stop() {
+        screenIsBack.stop()
+        timer.cancel()
+    }
 }
 
 private struct TapSession {
@@ -287,6 +320,13 @@ final class TapContext: @unchecked Sendable {
     /// While the tap was off: a held talk key is released, so that the next press works.
     func eventsWereLost() {
         for inputEvent in lock.withLock({ interpreter.tapReenabled() }) {
+            continuation.yield(inputEvent)
+        }
+    }
+
+    /// The tap works, and one event may still have been lost.
+    func releaseIfUp() {
+        for inputEvent in lock.withLock({ interpreter.releaseIfUp() }) {
             continuation.yield(inputEvent)
         }
     }

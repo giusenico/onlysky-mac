@@ -29,7 +29,7 @@ struct TypedRunAnchor: Equatable {
     }
 
     func matches(_ other: TypedRunAnchor) -> Bool {
-        guard bundleID == other.bundleID, windowTitle == other.windowTitle, role == other.role, label == other.label else { return false }
+        guard bundleID == other.bundleID, role == other.role, label == other.label, DictationField.isSameDocument(windowTitle, other.windowTitle) else { return false }
         switch (origin, other.origin) {
         case (nil, nil): return true
         case let (mine?, theirs?):
@@ -79,7 +79,7 @@ extension TurnRun {
     static func addsToTypedRun(_ action: Action) -> Bool {
         switch action {
         case .type(nil, _): return true
-        case .key(let chord): return typedCharacter(chord) != nil
+        case .key(let chord), .holdKey(let chord, _): return typedCharacter(chord) != nil
         default: return false
         }
     }
@@ -110,13 +110,13 @@ extension TurnRun {
             // Typing into element N focuses it (a single-line field takes the whole value): a new run there.
             resetTypedRun()
             if adds { append(text, focus: target) }
-        case .key(let chord):
+        case .key(let chord), .holdKey(let chord, _):
             if let character = Self.typedCharacter(chord) {
                 if adds { append(character, focus: TargetResolver.focusedElement(in: snapshot)) }
             } else {
                 resetTypedRun()
             }
-        case .press, .clickElement, .clickPoint, .pointerClick, .drag, .scroll, .open, .wait:
+        case .press, .clickElement, .clickPoint, .pointerClick, .drag, .stroke, .scroll, .open, .wait:
             resetTypedRun()
         case .movePointer:
             // A hover moves no focus: what was typed is still in front of the next Return.
@@ -126,10 +126,10 @@ extension TurnRun {
         }
     }
 
-    /// What was left in the app and on the page in front.
+    /// What was left in the app and on the page in front, dictated before this turn included.
     var draftsHere: [Draft] {
         let here = DraftPlace(snapshot)
-        return drafts.filter { $0.place.matches(here) }
+        return session.dictatedDrafts(on: snapshot) + drafts.filter { $0.place.matches(here) }
     }
 
     var holdsDraft: Bool { !draftsHere.isEmpty }
@@ -144,16 +144,24 @@ extension TurnRun {
             guard !SafetyGate.isSearchField(field), field.map(SearchFocus.isAddressField) != true, !snapshot.choosesFile,
                   field != nil || !opensPage(text) else { return }
             drafts.append(Draft(text: field?.secure == true ? nil : text, field: field.map { TypedRunAnchor(table: snapshot, element: $0) }, place: here))
+        case .holdKey(let chord, _):
+            if let character = Self.typedCharacter(chord) { addToDraft(character) }
         case .key, .clickPoint, .pointerClick, .press, .clickElement:
             // A file, or anything else approved on the way, sends nothing yet.
             if actionApproved, Self.sends(approvedCode, target) {
                 drafts.removeAll { $0.place.matches(here) }
-            } else if case .key(let chord) = action, let character = Self.typedCharacter(chord), let last = drafts.lastIndex(where: { $0.place.matches(here) }) {
-                drafts[last].text? += character
+                session.forgetDictated(on: snapshot)
+            } else if case .key(let chord) = action, let character = Self.typedCharacter(chord) {
+                addToDraft(character)
             }
         default:
             break
         }
+    }
+
+    private func addToDraft(_ character: String) {
+        let here = DraftPlace(snapshot)
+        if let last = drafts.lastIndex(where: { $0.place.matches(here) }) { drafts[last].text? += character }
     }
 
     /// Where nothing shows the focus: whatever is typed once a shortcut went to the browser's bar opens a page, and an address does without one too,
@@ -176,7 +184,7 @@ extension TurnRun {
             allSelectedIn = chord.modifiers == [.cmd] && chord.key.lowercased() == "a" ? snapshot.bundleID : nil
         case .press, .clickElement, .clickPoint, .pointerClick:
             allSelectedIn = target.map { Self.selectAllLabels.contains(TextNormalizer.normalize($0.label)) } == true ? snapshot.bundleID : nil
-        case .type, .drag, .open:
+        case .type, .drag, .stroke, .holdKey, .open:
             allSelectedIn = nil
         case .movePointer, .scroll, .wait, .say, .ask, .escalate, .done:
             break

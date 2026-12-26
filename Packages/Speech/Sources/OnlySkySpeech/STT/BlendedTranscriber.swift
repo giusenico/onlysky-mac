@@ -34,6 +34,12 @@ public final class BlendedTranscriber: SpeechTranscribing, SpeechPreparing, Spee
         case parakeet
         case apple(AppLanguage)
 
+        var name: String {
+            switch self {
+            case .parakeet: "parakeet"
+            case .apple(let language): "apple \(language.rawValue)"
+            }
+        }
         var grace: Duration { self == .parakeet ? BlendedTranscriber.parakeetGrace : BlendedTranscriber.appleGrace }
     }
 
@@ -172,7 +178,7 @@ public final class BlendedTranscriber: SpeechTranscribing, SpeechPreparing, Spee
             if let engine = apple[language], engine.isPrepared { engines.append((.apple(language), engine)) }
         }
         guard parakeet.isPrepared, engines.count > 1, samples.count >= ParakeetTranscriber.minimumSamples else {
-            return PartialTranscript(checked: try await run(parakeet), matchesFinal: true)
+            return PartialTranscript(checked: try await run(parakeet))
         }
         let (events, sink) = AsyncStream.makeStream(of: Event.self)
         let decodes = engines.map { side, engine in
@@ -207,7 +213,7 @@ public final class BlendedTranscriber: SpeechTranscribing, SpeechPreparing, Spee
             }
             let awaited = decodes.map(\.side).filter { answers[$0] == nil && !late.contains($0) && !isKnownLate($0) }
             if awaited.isEmpty {
-                return try result(answers, of: decodes.count, languages: languages, samples: samples, isPartial: isPartial)
+                return try result(answers, of: decodes.map(\.side), languages: languages, samples: samples, isPartial: isPartial)
             }
             guard isAnswer, timers.isEmpty else { continue }
             timers = awaited.map { side in
@@ -222,32 +228,30 @@ public final class BlendedTranscriber: SpeechTranscribing, SpeechPreparing, Spee
 
     /// What the answers that came amount to; at least one did.
     private func result(
-        _ answers: [Side: Result<CheckedTranscript, any Error>], of asked: Int, languages: [AppLanguage],
+        _ answers: [Side: Result<CheckedTranscript, any Error>], of asked: [Side], languages: [AppLanguage],
         samples: [Float], isPartial: Bool
     ) throws -> PartialTranscript {
         var hearing = Hearing()
-        var heard = 0
+        var missing = asked
         for (side, answer) in answers {
             guard case .success(let checked) = answer else { continue }
-            heard += 1
+            missing.removeAll { $0 == side }
             switch side {
             case .parakeet: hearing.parakeet = checked
             case .apple(let language): hearing.apple[language] = checked
             }
         }
-        if heard < asked {
-            speechLog.debug("\(heard, privacy: .public) engines of \(asked, privacy: .public) heard this: the others were late or failed")
-        }
-        let isWhole = heard == asked
+        let doubt = missing.isEmpty ? nil : "late or failed: " + missing.map(\.name).joined(separator: ", ")
+        if let doubt { speechLog.debug("Decoded without all the engines, \(doubt, privacy: .public)") }
         if languages.count == 1 {
             if let checked = hearing.text(in: languages[0], knownNames: knownNames(languages[0])) {
-                return PartialTranscript(checked: checked, matchesFinal: isWhole)
+                return PartialTranscript(checked: checked, doubt: doubt)
             }
         } else {
             let choice = hearing.choice(among: languages, shown: isPartial ? shown(for: samples) : nil, knownNames: knownNames)
             if let checked = choice.checked {
                 if isPartial { show(choice.language, for: samples) }
-                return PartialTranscript(checked: checked, matchesFinal: isWhole && !choice.isHeldByPartial)
+                return PartialTranscript(checked: checked, doubt: doubt ?? (choice.isHeldByPartial ? "language kept" : nil))
             }
         }
         for side in [.parakeet] + languages.map(Side.apple) {

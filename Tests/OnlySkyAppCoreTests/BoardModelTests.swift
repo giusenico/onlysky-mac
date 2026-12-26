@@ -62,6 +62,13 @@ struct BoardModelTests {
         #expect(board.model.display == nil && !board.model.isVisible)
     }
 
+    @Test("A board open for hours remembers the size of the words it shows, not of all it has shown")
+    func forgetsOldWords() {
+        let board = Harness()
+        for version in 1...50 { board.show("node a start Idea \(version)\nnode b step Prototipo\nlink a b via \(version)") }
+        #expect(board.model.measuredLabels <= 3)
+    }
+
     @Test("The placement is computed only when the diagram changes, each time from the last one")
     func placement() throws {
         let board = Harness()

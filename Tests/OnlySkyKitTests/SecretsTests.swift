@@ -42,7 +42,7 @@ struct SecretsTests {
             let line = String(data: try encoder.encode(record), encoding: .utf8) ?? ""
             #expect(!line.contains("SENTINEL"))
         }
-        #expect(harness.events.failures.contains { $0.contains("401") })
+        #expect(harness.events.failures.contains { $0.contains("non accetta la tua chiave API") })
         #expect(harness.events.failures.allSatisfy { !$0.contains("SENTINEL") })
         // Error descriptions that could end up in a message.
         #expect(!Messages.model(ClaudeError.transport("bad \(Self.sentinel)")).contains("SENTINEL"))

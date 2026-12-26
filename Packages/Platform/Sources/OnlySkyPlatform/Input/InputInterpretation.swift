@@ -166,6 +166,13 @@ struct InputInterpreter {
         return setTalkHeld(isDown)
     }
 
+    /// Now and then, with the tap working: a talk key that is held here and up on the Mac had its release swallowed (the lock screen had
+    /// the keyboard), and without it the microphone would stay open. A press is never made up.
+    mutating func releaseIfUp() -> [InputEvent] {
+        guard talkHeld, let mask = talkKey.deviceFlagMask, currentFlags() & mask == 0 else { return [] }
+        return setTalkHeld(false)
+    }
+
     /// The talk key's own events: `[talkDown]`, `[talkUp]`, `[]` for repeats; nil if not the talk key.
     private mutating func talkTransition(_ event: RawInputEvent) -> [InputEvent]? {
         guard event.keyCode == talkKey.keyCode else { return nil }

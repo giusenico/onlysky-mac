@@ -2,6 +2,7 @@
 // Claude Code passes through `scrub` (no key-shaped text, no control characters, bounded length).
 import Foundation
 import OnlySkyContract
+import OnlySkyCore
 
 extension Messages {
     // MARK: - Planner
@@ -43,8 +44,8 @@ extension Messages {
 
     /// Secure keyboard input came on during a planner run: nothing more is captured.
     static var secureInputStop: String {
-        tr("Mi fermo: stai scrivendo in un campo protetto (password o Terminale protetto) e lì non guardo lo schermo.",
-           "I’m stopping: you’re typing in a protected field (a password or a protected Terminal), and I don’t look at the screen there.")
+        tr("Mi fermo: c'è un campo password attivo, o il Terminale è protetto, e lì non guardo lo schermo.",
+           "I’m stopping: a password field is active, or Terminal is protected, and I don’t look at the screen there.")
     }
 
     /// The written reply that ends a planner run (a guide or act mode) when secure input comes on: resumable.
@@ -53,7 +54,7 @@ extension Messages {
     }
 
     /// A coordinate click on no known element: the gate cannot label it, so the user decides.
-    static var unknownElementAtPoint: String { tr("elemento sconosciuto alle coordinate", "unknown element at those coordinates") }
+    static var unknownElementAtPoint: String { tr("clic in un punto che non riconosco", "click at a point I don’t recognize") }
 
     /// The planner's closing sentence (an answer: up to `maxReplyLength` characters), or a plain confirmation.
     static func plannerDone(_ summary: String?) -> String {
@@ -62,9 +63,9 @@ extension Messages {
     }
 
     static func screenCaptureFailed(_ error: Error) -> String {
-        tr("Non riesco a catturare lo schermo per il planner: serve il permesso Registrazione schermo per OnlySky "
+        tr("Non riesco a vedere lo schermo: a OnlySky serve il permesso Registrazione schermo "
                 + "(Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo). Dettaglio: \(describe(error))",
-            "I can’t capture the screen for the planner: OnlySky needs the Screen Recording permission (System Settings › Privacy & Security › "
+            "I can’t see the screen: OnlySky needs the Screen Recording permission (System Settings › Privacy & Security › "
                 + "Screen & System Audio Recording). Details: \(describe(error))")
     }
 
@@ -96,10 +97,16 @@ extension Messages {
            "An OnlySky window is still in the way: I’m stopping. Close it and ask me again.")
     }
 
-    static var windowOffMainDisplay: String {
-        tr("La finestra in primo piano non è sullo schermo principale e il planner vede "
-               + "solo quello: spostala sullo schermo principale e riprova.",
-           "The window in front isn’t on the main display, and the planner only sees that one: move it to the main display and try again.")
+    static var windowOffScreen: String {
+        tr("La finestra in primo piano è fuori dallo schermo: riportala dentro e riprova.",
+           "The window in front is off the screen: bring it back and try again.")
+    }
+
+    /// A display was connected, unplugged or moved after the screenshot a point was chosen on: nothing is clicked. Read by the owner and
+    /// by the model.
+    static var displaysChanged: String {
+        tr("Gli schermi collegati sono cambiati: guardo di nuovo prima di cliccare.",
+           "The connected displays have changed: looking again before clicking.")
     }
 
     /// Shown beside the task, once per app, while its elements cannot be read yet (it is starting).
@@ -109,12 +116,15 @@ extension Messages {
             "One moment: I’m waiting for \(name.isEmpty ? "the app in front" : "“\(name)”") to be ready.")
     }
 
+    /// Shown beside the task, once for each outage: it goes on by itself.
+    static var modelAway: String { tr("Claude non risponde: riprovo tra poco.", "Claude isn’t answering: I’ll try again in a moment.") }
+
     /// No element in the table and no window known in front: the display and exclusion checks have nothing to go on.
     static var emptyTableForPlanner: String {
-        tr("Non leggo nessun elemento nella finestra in primo piano, quindi non posso "
-               + "verificare cosa c'è sullo schermo: non passo al planner. Porta in primo piano la finestra dell'app e riprova.",
-           "I can’t read any element in the front window, so I can’t check what’s on the screen: I’m not handing over to the planner. Bring the "
-               + "app’s window to the front and try again.")
+        tr("Non riesco a leggere la finestra in primo piano, quindi non so cosa c'è sullo schermo: mi fermo. Porta davanti la "
+               + "finestra dell'app e riprova.",
+           "I can’t read the window in front, so I don’t know what’s on the screen: I’m stopping. Bring the app’s window to the front and try "
+               + "again.")
     }
 
     /// Said once, in act mode, before the planner's first screenshot.
@@ -151,8 +161,8 @@ extension Messages {
         guard let element else { return unknownElementAtPoint }
         let label = scrub(clip(element.label, 60))
         let named = label.isEmpty ? tr("un elemento senza nome", "an unnamed element") : "\"\(label)\""
-        return tr("clic in un punto dentro \(named) (\(ClickTarget.roleName(element.role))) — elemento non identificato",
-            "click at a point inside \(named) (\(ClickTarget.roleName(element.role))) — element not identified")
+        return tr("clic dentro \(named) (\(ClickTarget.roleName(element.role))), in un punto che non riconosco",
+            "click inside \(named) (\(ClickTarget.roleName(element.role))), at a point I don’t recognize")
     }
 
     // MARK: - Key
@@ -171,33 +181,21 @@ extension Messages {
         tr("Guida: avvierei un compito in background: \(scrub(clip(task, 120)))", "Guide: I would start a background task: \(scrub(clip(task, 120)))")
     }
 
-    static func backgroundStarted(_ task: String) -> String {
-        tr("Avvio in background: \(scrub(clip(task, 120)))", "Starting in the background: \(scrub(clip(task, 120)))")
+    /// `leaving`: what is left alone in the folder, as it was found there.
+    static func backgroundStarted(_ task: String, leaving: [String] = []) -> String {
+        let started = tr("Avvio in background: \(scrub(clip(task, 120)))", "Starting in the background: \(scrub(clip(task, 120)))")
+        guard !leaving.isEmpty else { return started }
+        let names = scrub(SafetyGate.leftAlone(leaving))
+        return started + (started.last.map { ".…!?".contains($0) } == true ? " " : ". ") + tr("Lascio stare \(names).", "I’ll leave \(names) alone.")
     }
 
-    static var backgroundBusy: String {
-        tr("Un compito in background è già in corso: aspetta che finisca, oppure fermalo con Esc due volte.",
-           "A background task is already running: wait for it to finish, or stop it by pressing Esc twice.")
-    }
-
-    /// Claude Code's result: its first ~200 characters, on one line.
-    static func backgroundFinished(_ result: String) -> String {
-        tr("Compito in background completato: \(scrub(result))", "Background task finished: \(scrub(result))")
-    }
-
-    static func backgroundFailed(_ message: String) -> String {
-        tr("Compito in background non riuscito: \(scrub(message))", "Background task failed: \(scrub(message))")
-    }
-
-    static var backgroundCancelled: String { tr("Compito in background annullato.", "Background task canceled.") }
+    static var backgroundCancelled: String { tr("Ho fermato il compito in background.", "I stopped the background task.") }
     /// «ferma» stopped the running turn while a background task runs: the task is not stopped by that.
     static var backgroundContinues: String {
-        tr("Il compito in background continua. Di' \"ferma\" di nuovo o premi due volte Esc per fermarlo.",
-           "The background task is still running. Say “stop” again or press Esc twice to stop it.")
+        tr("Il compito in background continua: per fermarlo di' ancora «ferma».", "The background task is still running: to stop it say “stop” again.")
     }
     static var backgroundEndedEarly: String {
-        tr("Il compito in background si è chiuso prima di partire.",
-           "The background task closed before it started.")
+        tr("Il compito in background si è chiuso prima di partire: riprova.", "The background task closed before it started: try again.")
     }
 
     // MARK: - Planner endings and confirmations
@@ -239,7 +237,7 @@ extension Messages {
 
     /// The planner's `request_confirmation` in dry-run: what would have been asked.
     static func dryRunPlannerConfirmation(_ summary: String) -> String {
-        tr("Guida: chiederei conferma prima di procedere — \(summary)", "Guide: I would ask for your approval before going on — \(summary)")
+        tr("Guida: prima di procedere ti chiederei conferma: \(summary)", "Guide: before going on I would ask for your approval: \(summary)")
     }
 
     /// The owner did not approve the planner's `request_confirmation` (Esc, or no answer in time).
@@ -264,13 +262,27 @@ public enum PlannerConfirmationText {
 
     /// The planner's own request: `.say(summary)` with the heading as its reason; with the `control` the
     /// approval is bound to, its label, frame and role (`targetLabel`, `targetFrame`, `targetRole`).
-    /// `sentText`: what the approval would send, where the summary does not say it.
-    static func request(summary: String, appName: String, control: UIElement? = nil, sentText: String? = nil, gateReason: String? = nil) -> ConfirmationRequest {
+    /// `sentText`: what the approval would send, where the summary does not say it, and `sentRead` how much of it could be read.
+    static func request(
+        summary: String, appName: String, control: UIElement? = nil, sentText: String? = nil, sentRead: SentTextRead? = nil, gateReason: String? = nil
+    ) -> ConfirmationRequest {
         ConfirmationRequest(
             action: .say(summary), targetLabel: control?.label, appName: appName, reason: heading,
-            targetFrame: control?.frame, targetRole: control?.role, sentText: sentText, gateReason: gateReason
+            targetFrame: control?.frame, targetRole: control?.role, sentText: sentText, sentRead: sentRead, gateReason: gateReason
         )
     }
+
+    /// What the yes does and the rest of the panel does not say: that it sends, or what of the text was not seen. Nil: nothing more.
+    public static func sendNote(in request: ConfirmationRequest) -> String? {
+        switch request.sentRead {
+        case nil: nil
+        case .whole: summary(in: request) != nil && !isBound(request) && request.sentText == nil ? clickSends : nil
+        case .beginning: tr("Vedo solo l'inizio del testo: controllalo prima.", "I can only see the start of the text: check it first.")
+        case .nothing: tr("Non vedo il testo nel campo: controllalo prima.", "I can’t see the text in the field: check it first.")
+        }
+    }
+
+    public static var clickSends: String { tr("Con il tuo clic parte.", "Your click sends it.") }
 
     /// The planner's request names the control the approval is bound to (the panel shows that control as what
     /// is approved, the summary as OnlySky's description); false when it binds nothing, and for an action's

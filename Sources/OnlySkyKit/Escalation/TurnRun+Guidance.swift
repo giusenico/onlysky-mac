@@ -143,7 +143,7 @@ extension TurnRun {
         let progress = self.progress
         let seconds = timing.guidanceRunMaxMs / 1_000
         let message = mode == .act ? Messages.teachingCap(seconds: seconds) : Messages.guidanceRunCap(seconds: seconds)
-        let cap = TurnWatchdog(clock: timing.now)
+        let cap = TurnWatchdog(clock: timing.now, asleep: timing.asleep)
         guidanceCap = cap
         cap.start(from: timing.now(), limitSeconds: Double(timing.guidanceRunMaxMs) / 1_000, pollMs: timing.watchdogPollMs) {
             control.cancel(reason: message)

@@ -15,7 +15,7 @@ struct LimitsTests {
         await harness.run(Sample.modelUtterance)
 
         #expect(harness.actor.performed.count == 150)
-        #expect(!harness.events.spoken.contains { $0.contains("Limite") })
+        #expect(!harness.events.spoken.contains { $0.contains("per un compito") })
         #expect(harness.journal.records.first?.actions.count == 150)
         #expect(harness.journal.records.first?.error == nil)
     }
@@ -77,6 +77,6 @@ struct LimitsTests {
         await harness.run(Sample.modelUtterance)
 
         #expect(actor.performed == [.press(3)])
-        #expect(harness.events.spoken.contains { $0.contains("300") })
+        #expect(harness.events.spoken.contains { $0.contains("per un compito è finito (5 minuti)") })
     }
 }

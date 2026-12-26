@@ -18,7 +18,7 @@ APP="$ROOT/build/OnlySky.app"
 ENTITLEMENTS="$ROOT/build/OnlySky.entitlements"
 BUNDLE_ID="local.onlysky.app"
 EXECUTABLE="OnlySky"
-VERSION="${ONLYSKY_VERSION:-0.2.1}"
+VERSION="${ONLYSKY_VERSION:-0.3.0}"
 
 echo "==> Building OnlySkyApp (release)"
 swift build -c release --product OnlySkyApp
@@ -57,10 +57,16 @@ done
 # What macOS says when it asks for the microphone, in the language of the Mac.
 MICROPHONE_EN="OnlySky listens to your voice while you hold the talk key, or while continuous listening is on, to understand your commands."
 MICROPHONE_IT="OnlySky ascolta la tua voce mentre tieni premuto il tasto per parlare o mentre l'ascolto continuo è acceso, per capire i comandi."
+# The same for the three folders it asks about, the first time a background task is to work in one.
+FOLDER_EN="OnlySky works in this folder only when you ask it to: it reads the files and moves or renames them, and never deletes or changes any."
+FOLDER_IT="OnlySky lavora in questa cartella solo quando glielo chiedi: legge i file e li sposta o rinomina, non ne cancella e non ne modifica."
 for language in en it; do
     mkdir -p "$APP/Contents/Resources/$language.lproj"
-    if [[ "$language" == it ]]; then text="$MICROPHONE_IT"; else text="$MICROPHONE_EN"; fi
-    printf '"NSMicrophoneUsageDescription" = "%s";\n' "$text" > "$APP/Contents/Resources/$language.lproj/InfoPlist.strings"
+    if [[ "$language" == it ]]; then text="$MICROPHONE_IT"; folder="$FOLDER_IT"; else text="$MICROPHONE_EN"; folder="$FOLDER_EN"; fi
+    {
+        printf '"NSMicrophoneUsageDescription" = "%s";\n' "$text"
+        for place in Downloads Desktop Documents; do printf '"NS%sFolderUsageDescription" = "%s";\n' "$place" "$folder"; done
+    } > "$APP/Contents/Resources/$language.lproj/InfoPlist.strings"
     plutil -lint -s "$APP/Contents/Resources/$language.lproj/InfoPlist.strings"
 done
 
@@ -102,6 +108,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>$MICROPHONE_EN</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>$FOLDER_EN</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>$FOLDER_EN</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>$FOLDER_EN</string>
 </dict>
 </plist>
 PLIST

@@ -30,7 +30,7 @@ public struct SystemFrontWindow: FrontWindowLocating {
         self.displays = displays
     }
 
-    @Sendable private static func regularApp(_ pid: pid_t) -> FrontmostApp? {
+    @Sendable static func regularApp(_ pid: pid_t) -> FrontmostApp? {
         guard let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular,
               let bundleID = app.bundleIdentifier, let name = app.localizedName else { return nil }
         return FrontmostApp(name: name, bundleID: bundleID, pid: pid)
@@ -75,6 +75,9 @@ struct ListedWindow: Equatable, Sendable {
     /// The Dock's own: its window covers the whole screen, see-through but for the Dock.
     static let dockLayer = Int(CGWindowLevelForKey(.dockWindow))
 
+    /// The image that follows the pointer while something is dragged.
+    static let draggedImageLayer = Int(CGWindowLevelForKey(.draggingWindow))
+
     /// Whose window is on top at `point` (`windows`: front to back).
     static func owner(at point: CGPoint, in windows: [ListedWindow], displays: [CGRect]) -> pid_t? {
         top(at: point, in: windows, displays: displays)?.ownerPID
@@ -88,11 +91,7 @@ struct ListedWindow: Equatable, Sendable {
 
     /// The displays' bounds, in global points.
     @Sendable static func activeDisplays() -> [CGRect] {
-        var count: UInt32 = 0
-        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return [] }
-        var displays = [CGDirectDisplayID](repeating: 0, count: Int(count))
-        guard CGGetActiveDisplayList(count, &displays, &count) == .success else { return [] }
-        return displays.prefix(Int(count)).map { CGDisplayBounds($0) }
+        ConnectedDisplays.active().map { CGDisplayBounds($0) }
     }
 
     /// The windows on screen, front to back.

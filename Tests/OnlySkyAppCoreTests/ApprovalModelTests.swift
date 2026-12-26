@@ -1,5 +1,5 @@
 // The approval panel's logic: only a real click on its button (from the HID system, no process behind it, no marker,
-// begun after the arming delay, released on it) approves; Esc denies, no other key answers, 30 s → denied, and the panel is dismissed before
+// begun after the arming delay, released on it) approves; Esc denies, no other key answers, no answer in time → unanswered, and the panel is dismissed before
 // `request` returns.
 import CoreGraphics
 import Foundation
@@ -173,7 +173,7 @@ struct ApprovalModelTests {
     }
 
     /// Starts a request and waits until the panel is shown. The task logs "returned" right after `request`.
-    private func begin(_ model: ApprovalModel, _ presenter: FakePresenter, _ request: ConfirmationRequest = Sample.request) async -> Task<Bool, Never> {
+    private func begin(_ model: ApprovalModel, _ presenter: FakePresenter, _ request: ConfirmationRequest = Sample.request) async -> Task<ConfirmationReply, Never> {
         let task = Task { @MainActor in
             let approved = await model.request(request)
             presenter.log.append("returned")
@@ -191,7 +191,7 @@ struct ApprovalModelTests {
         #expect(model.click(at: scheduler.uptime))
         // Synchronously, before any other task runs: already dismissed (not queued for later).
         #expect(presenter.log == ["present", "dismiss"])
-        #expect(await task.value == true)
+        #expect(await task.value == .approved)
         #expect(presenter.log == ["present", "dismiss", "returned"])
         #expect(model.prompt == nil)
         #expect(!model.isPending)
@@ -203,7 +203,7 @@ struct ApprovalModelTests {
         let task = await begin(model, presenter)
         #expect(model.handleKey(.escape))
         #expect(presenter.log == ["present", "dismiss"])
-        #expect(await task.value == false)
+        #expect(await task.value == .denied)
         #expect(presenter.log == ["present", "dismiss", "returned"])
     }
 
@@ -217,7 +217,7 @@ struct ApprovalModelTests {
         #expect(model.prompt != nil)
         #expect(presenter.log == ["present"])
         _ = model.handleKey(.escape)
-        #expect(await task.value == false)
+        #expect(await task.value == .denied)
     }
 
     @Test("Synthetic or scripted clicks and Esc are ignored (marker, other process, private source)")
@@ -234,7 +234,7 @@ struct ApprovalModelTests {
         #expect(model.prompt != nil)
         #expect(presenter.log == ["present"])
         model.click(at: now)
-        #expect(await task.value == true)
+        #expect(await task.value == .approved)
     }
 
     @Test("Arming is measured on the event's own timestamp: 0.7 s after the panel appeared")
@@ -250,7 +250,7 @@ struct ApprovalModelTests {
         #expect(!model.click(at: shownAt - 1))
         #expect(model.prompt != nil)
         #expect(model.click(at: shownAt + 0.7))
-        #expect(await task.value == true)
+        #expect(await task.value == .approved)
     }
 
     @Test("A click without a timestamp never approves (fails closed); Esc still denies")
@@ -260,7 +260,7 @@ struct ApprovalModelTests {
         scheduler.advance(by: 5)
         #expect(!model.click(at: nil))
         #expect(model.handleKey(.escape))
-        #expect(await task.value == false)
+        #expect(await task.value == .denied)
     }
 
     @Test("The button counts only pressed and released on it; it shows when it counts")
@@ -281,31 +281,18 @@ struct ApprovalModelTests {
         #expect(!model.buttonReleased(.click(sourcePID: 7).at(scheduler.uptime), inside: true))
         #expect(model.prompt != nil)
         #expect(model.click(at: scheduler.uptime))
-        #expect(await task.value == true)
+        #expect(await task.value == .approved)
         #expect(!model.isArmed)
     }
 
-    @Test("No answer within 30 s → denied, panel dismissed (injected clock)")
+    @Test("No answer in time → «unanswered», panel dismissed (injected clock)")
     func timeoutDenies() async {
         let (model, scheduler, presenter) = makeModel()
         let task = await begin(model, presenter)
-        scheduler.advance(by: 29.9)
-        #expect(model.prompt != nil)
-        scheduler.advance(by: 0.1)
+        scheduler.advance(by: ApprovalModel.timeout)
         #expect(presenter.log == ["present", "dismiss"])
-        #expect(await task.value == false)
+        #expect(await task.value == .unanswered)
         #expect(presenter.log == ["present", "dismiss", "returned"])
-        #expect(ApprovalModel.timeout == 30)
-    }
-
-    @Test("The prompt's deadline is 30 s after it was shown")
-    func deadline() async {
-        let (model, scheduler, presenter) = makeModel()
-        let start = scheduler.now
-        let task = await begin(model, presenter)
-        #expect(model.prompt?.deadline == start.addingTimeInterval(30))
-        _ = model.handleKey(.escape)
-        _ = await task.value
     }
 
     @Test("A second request while one is pending is denied at once; the first stays on screen")
@@ -313,12 +300,12 @@ struct ApprovalModelTests {
         let (model, scheduler, presenter) = makeModel()
         let first = await begin(model, presenter)
         let second = await model.request(Sample.other)
-        #expect(second == false)
+        #expect(second == .denied)
         #expect(presenter.presented.count == 1)
         #expect(model.prompt?.request == Sample.request)
         scheduler.advance(by: 1)
         model.click(at: scheduler.uptime)
-        #expect(await first.value == true)
+        #expect(await first.value == .approved)
     }
 
     @Test("After one request resolves, the next one is shown normally")
@@ -326,11 +313,11 @@ struct ApprovalModelTests {
         let (model, scheduler, presenter) = makeModel()
         let first = await begin(model, presenter)
         _ = model.handleKey(.escape)
-        #expect(await first.value == false)
+        #expect(await first.value == .denied)
         let second = await begin(model, presenter, Sample.other)
         scheduler.advance(by: 1)
         model.click(at: scheduler.uptime)
-        #expect(await second.value == true)
+        #expect(await second.value == .approved)
         #expect(presenter.presented.map(\.request) == [Sample.request, Sample.other])
     }
 
@@ -339,7 +326,7 @@ struct ApprovalModelTests {
         let (model, _, presenter) = makeModel()
         let task = await begin(model, presenter)
         task.cancel()
-        #expect(await task.value == false)
+        #expect(await task.value == .denied)
         _ = await eventually { model.prompt == nil }
         #expect(model.prompt == nil)
         #expect(presenter.log.first == "present")
@@ -353,7 +340,7 @@ struct ApprovalModelTests {
         model.denyPending()
         #expect(presenter.log == ["present", "dismiss"])
         #expect(!model.isPending)
-        #expect(await task.value == false)
+        #expect(await task.value == .denied)
         model.denyPending()   // nothing pending: no-op
         #expect(presenter.log == ["present", "dismiss", "returned"])
     }
@@ -374,7 +361,7 @@ struct ApprovalModelTests {
         _ = model.handleKey(.escape)
         _ = await first.value
         let second = await begin(model, presenter, Sample.other)
-        scheduler.advance(by: 29)   // 29 s after the second; the first's timer (if any) would be past 30
+        scheduler.advance(by: ApprovalModel.timeout - 1)   // the first's timer (if any) would be past its end
         #expect(model.prompt?.request == Sample.other)
         _ = model.handleKey(.escape)
         _ = await second.value
@@ -421,7 +408,7 @@ struct ApprovalModelTests {
         // A trusted Esc still answers, and the notice goes with the request.
         #expect(model.handleKey(.escape))
         #expect(model.untrustedNotice == nil)
-        #expect(await task.value == false)
+        #expect(await task.value == .denied)
     }
 
     @Test("No notice for keys that would not answer anyway, for auto-repeats, or for a trusted click still arming")
@@ -448,19 +435,19 @@ struct ApprovalModelTests {
         var task = await begin(model, presenter)
         scheduler.advance(by: 1)
         model.click(at: scheduler.uptime)
-        #expect(await task.value == true)
+        #expect(await task.value == .approved)
         #expect(presenter.log == ["present", "dismiss", "finished", "returned"])
 
         presenter.log = []
         task = await begin(model, presenter)
         scheduler.advance(by: ApprovalModel.timeout)
-        #expect(await task.value == false)
+        #expect(await task.value == .unanswered)
         #expect(presenter.log == ["present", "dismiss", "finished", "returned"])
 
         presenter.log = []
         task = await begin(model, presenter)
         model.denyPending()
-        #expect(await task.value == false)
+        #expect(await task.value == .denied)
         #expect(presenter.log == ["present", "dismiss", "finished", "returned"])
     }
 
@@ -485,9 +472,21 @@ struct ApprovalPromptTests {
     func texts() {
         let prompt = ApprovalPrompt(id: 1, request: Sample.request, deadline: Date())
         #expect(prompt.actionText == "Premere «Invia»")
-        #expect(prompt.targetText == "Elemento: «Invia»")
+        // The title names it already.
+        #expect(prompt.targetText == nil)
         #expect(prompt.appName == "Mail")
         #expect(prompt.reasonText == "Motivo: l'etichetta contiene «invia»")
+    }
+
+    @Test("Keys pressed in something: the title is only the keys, so where they go has a line; quoted like the rest")
+    func chordInField() {
+        func text(_ label: String) -> String? {
+            let request = ConfirmationRequest(action: Sample.other.action, targetLabel: label, appName: "Mail", reason: "r")
+            return ApprovalPrompt(id: 1, request: request, deadline: Date()).targetText
+        }
+        #expect(text("Messaggio") == "Elemento: «Messaggio»")
+        #expect(text("OK\u{2028}App: Finder") == "Elemento: «OK⏎App: Finder»")
+        #expect(text("Invia» e premi «Annulla") == "Elemento: «Invia› e premi ‹Annulla»")
     }
 
     @Test("Chords use the Mac symbols; no target label → no target line; unknown app named as such")
@@ -505,7 +504,7 @@ struct ApprovalPromptTests {
         let long = String(repeating: "a", count: 300)
         let request = ConfirmationRequest(action: .type(element: nil, text: "ciao\nmondo"), targetLabel: nil, appName: "Messaggi", reason: "invio")
         #expect(ApprovalPrompt(id: 3, request: request, deadline: Date()).actionText == "Scrivere il testo qui sotto")
-        #expect(ApprovalPrompt(id: 3, request: request, deadline: Date()).typedText == "ciao⏎mondo")
+        #expect(ApprovalPrompt(id: 3, request: request, deadline: Date()).typedText == "ciao⏎\nmondo")
         let longRequest = ConfirmationRequest(action: .type(element: nil, text: long), targetLabel: nil, appName: "Note", reason: "r")
         #expect(ApprovalPrompt(id: 4, request: longRequest, deadline: Date()).actionText.count < 140)
         #expect(ApprovalPrompt(id: 4, request: longRequest, deadline: Date()).typedText == long)
@@ -515,7 +514,6 @@ struct ApprovalPromptTests {
     func fakeAppRow() {
         let request = ConfirmationRequest(action: .press(3), targetLabel: "OK\u{2028}App: Finder", appName: "Mail", reason: "r")
         let prompt = ApprovalPrompt(id: 5, request: request, deadline: Date())
-        #expect(prompt.targetText == "Elemento: «OK⏎App: Finder»")
         #expect(prompt.actionText == "Premere «OK⏎App: Finder»")
         #expect(prompt.appName == "Mail")
         for text in [prompt.actionText, prompt.targetText ?? "", prompt.reasonText] {
@@ -529,6 +527,5 @@ struct ApprovalPromptTests {
         let request = ConfirmationRequest(action: .press(3), targetLabel: "Invia» e premi «Annulla", appName: "Mail", reason: "r")
         let prompt = ApprovalPrompt(id: 6, request: request, deadline: Date())
         #expect(prompt.actionText == "Premere «Invia› e premi ‹Annulla»")
-        #expect(prompt.targetText == "Elemento: «Invia› e premi ‹Annulla»")
     }
 }

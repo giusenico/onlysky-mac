@@ -20,6 +20,7 @@ import AppKit
 import Combine
 import OnlySkyAppCore
 import OnlySkyContract
+import OnlySkyCore
 import OnlySkyKit
 import OnlySkyPlatform
 import OnlySkySpeech
@@ -52,6 +53,10 @@ final class AppComposition {
     let guidance: GuidanceModel
     /// Marks and a card over the apps (`draw_on_screen`).
     let drawings: DrawingsModel
+    /// A number over each control («mostra i numeri»).
+    let numbers: NumbersModel
+    /// «Cosa posso dire?»: the sentences, a page at a time.
+    let help: HelpModel
     let coordinator: SessionCoordinator
     let listeningModel = LiveListeningModel()
     let continuous: ContinuousListeningModel
@@ -73,6 +78,8 @@ final class AppComposition {
     private let barWindow: BarWindowController
     private let guidanceWindow: GuidanceBubbleWindowController
     private let drawingsWindow: DrawingsWindowController
+    private let numbersWindow: NumbersWindowController
+    private let helpWindow: HelpWindowController
     private let boardWindow: BoardWindowController
     /// «Salva…» on the board, while it asks where.
     private var boardSavePanel: NSSavePanel?
@@ -80,7 +87,9 @@ final class AppComposition {
     /// Kit's `OverlayClearing`: before every live hit-test, the overlays on the points go (models, then windows).
     private let clearance = OverlayClearance()
     private let statusItem: StatusItemController
+    private let typingPanel: TypingPanelController
     private var settingsWindow: HostedWindowController?
+    private let settingsTab = PassthroughSubject<SettingsTab, Never>()
     private var onboardingWindow: HostedWindowController?
     private var continuousWindow: HostedWindowController?
     private var learningWindow: HostedWindowController?
@@ -100,6 +109,8 @@ final class AppComposition {
             store: preferences,
             isModelCached: { ParakeetTranscriber.isModelCached }
         )
+        // Now, not once the windows below and the first session are made: it is the longest wait of a launch, and goes on beside them.
+        voice.launch()
         onboarding = OnboardingModel(checker: permissions, requester: permissions, scheduler: scheduler)
         approval = ApprovalModel(scheduler: scheduler)
         approvalPanel = ApprovalPanelController(model: approval)
@@ -114,6 +125,11 @@ final class AppComposition {
         drawings = DrawingsModel()
         drawings.follow(guidance)
         drawingsWindow = DrawingsWindowController(model: drawings)
+        numbers = NumbersModel()
+        numbersWindow = NumbersWindowController(model: numbers)
+        help = HelpModel(scheduler: scheduler)
+        help.onAnnounce = { BarWindowController.announce($0) }
+        helpWindow = HelpWindowController(model: help)
         bar = BarModel(scheduler: scheduler)
         bar.follow(guidance)
         bar.onAnnounce = { BarWindowController.announce($0) }
@@ -130,10 +146,11 @@ final class AppComposition {
             store: preferences
         )
         statusItem = StatusItemController(scheduler: scheduler)
+        typingPanel = TypingPanelController(scheduler: scheduler, ownMenu: statusItem.ownMenu)
         // Models first (each window follows its model synchronously), then each window's own check.
         let members: [any HitTestClearing] = [
-            cursor, ripple, bar, ring, guidance, drawings, board,
-            cursorWindow, rippleWindow, barWindow, ringWindow, guidanceWindow, drawingsWindow, boardWindow,
+            cursor, ripple, bar, ring, guidance, drawings, numbers, help, board,
+            cursorWindow, rippleWindow, barWindow, ringWindow, guidanceWindow, drawingsWindow, numbersWindow, helpWindow, boardWindow,
         ]
         for member in members { clearance.add(member) }
         let overlays = SessionOverlayClearing(clearance: clearance)
@@ -147,14 +164,18 @@ final class AppComposition {
         let bar = bar
         let ownerPreferences = settings.ownerPreferences
         let ownMenu = statusItem.ownMenu
+        let cutReply = bar.cutReply
+        let helpOnScreen = help.onScreen
         let pace = settings.paceInUse
+        let alertChoices = settings.alertChoices
         let workArea: @Sendable (WorkArea) -> Void = { area in Task { @MainActor in bar.setWorkArea(area) } }
         let coordinator = SessionCoordinator(
             settings: settings, voice: voice, permissions: permissions, scheduler: scheduler, approval: approval
         ) { configuration in
             LiveSessionHandle(
                 configuration: configuration, confirmer: confirmer, transcriber: transcriber, speaker: speaker, quiet: quiet,
-                overlays: overlays, workArea: workArea, ownerPreferences: ownerPreferences, ownMenu: ownMenu, pace: pace, onTalkTap: onTalkTap
+                overlays: overlays, workArea: workArea, ownerPreferences: ownerPreferences, ownMenu: ownMenu, cutReply: cutReply, helpOnScreen: helpOnScreen,
+                pace: pace, alertChoices: alertChoices, onTalkTap: onTalkTap
             )
         }
         self.coordinator = coordinator
@@ -191,10 +212,17 @@ final class AppComposition {
     private func wire() {
         language.onInterfaceChange = { [weak self] in self?.languageChanged() }
         language.onSpokenChange = { [transcriber] in transcriber.listen(for: $0) }
+        approval.onPresented = { [weak settings] in
+            if settings?.approvalSound == true { AlertSound.play() }
+        }
+        approval.hearsOwner = { [weak continuous] in continuous?.status == .on }
         // The bar is never over the approval panel, and off the live board when there is another place.
         barWindow.approvalPanel = { [weak approvalPanel] in approvalPanel?.visibleFrame }
         barWindow.board = { [weak boardWindow] in boardWindow?.visibleFrame }
         barWindow.card = { [weak drawingsWindow] in drawingsWindow?.cardFrame }
+        barWindow.help = { [weak helpWindow] in helpWindow?.visibleFrame }
+        helpWindow.bar = { [weak barWindow] in barWindow?.visibleFrame }
+        help.textSize = { [weak bar] in bar?.look.size ?? .standard }
         approvalPanel.onShown = { [weak barWindow, weak drawings, weak approvalPanel] in
             // Nothing drawn covers what the owner reads and clicks to approve.
             if let frame = approvalPanel?.visibleFrame, let height = MainScreen.height {
@@ -214,6 +242,8 @@ final class AppComposition {
             ripple.apply(event)
             guidance.apply(event)
             drawings.apply(event)
+            numbers.apply(event)
+            help.apply(event)
             board.apply(event)
             if case .state(let state) = event { statusItem.update(state: state) }
             if case .continuousListening(let status) = event { continuous.apply(ListeningSwitchStatus(status)) }
@@ -323,6 +353,13 @@ final class AppComposition {
                 statusItem.update(snapshot)
             }
             .store(in: &subscriptions)
+        settings.$typeShortcut
+            .sink { [weak self] shortcut in
+                // Another app may have these keys: then the menu does not promise them.
+                let works = self?.typingPanel.listen(for: shortcut) == true
+                self?.statusItem.setTypeShortcut(works ? shortcut : .off)
+            }
+            .store(in: &subscriptions)
         // This month's API spend (read after every turn and when the menu opens).
         coordinator.spendStatus.$spend
             .sink { [weak self] spend in
@@ -357,12 +394,16 @@ final class AppComposition {
             DispatchQueue.main.async { self?.hideIfNoWindowIsOpen() }
         }
 
-        statusItem.onCommand = { [weak self] text in
+        let submit: (String) -> Void = { [weak self] text in
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: Self.typedCommandDelay)
+                self?.statusItem.ownMenu.handedOver()
                 self?.coordinator.submit(typed: text)
             }
         }
+        statusItem.onCommand = submit
+        typingPanel.onCommand = submit
+        typingPanel.onKeyboardFree = { [weak self] in self?.approvalPanel.takeKeyboard() }
         statusItem.onModeRequest = { [weak self] mode in self?.requestMode(mode) }
         statusItem.onStop = { [weak self] in
             self?.bar.ownerStopped()
@@ -374,11 +415,32 @@ final class AppComposition {
             ownerVoice.setOnlyOwner(!ownerVoice.state.onlyOwner)
         }
         statusItem.onBoard = { [weak self] in self?.board.open() }
+        statusItem.onHelp = { [weak self] in
+            guard let self else { return }
+            // With no session (a permission missing) there is nothing to ask what is in front.
+            if let session = coordinator.session { session.showHelp() } else { help.open(HelpScene()) }
+        }
+        statusItem.onRemoveAlert = { [weak self] id in
+            self?.coordinator.session?.removeAlert(id)
+            self?.refreshStatusItem()
+        }
+        statusItem.onStopTask = { [weak self] id in
+            self?.coordinator.session?.stopBackgroundTask(id)
+            self?.refreshStatusItem()
+        }
+        statusItem.onRemoveAllAlerts = { [weak self] in
+            self?.coordinator.session?.removeAllAlerts()
+            self?.refreshStatusItem()
+        }
         statusItem.onOnboarding = { [weak self] in self?.showOnboarding() }
         statusItem.onSettings = { [weak self] in self?.showSettings() }
+        statusItem.onAPIKey = { [weak self] in self?.showSettings(.apiKey) }
         statusItem.onJournal = { Self.openJournal() }
         statusItem.onLastReply = { [weak self] in self?.showLastReply() }
-        statusItem.onMenuWillOpen = { [weak self] in
+        statusItem.onTick = { [weak self] in self?.refreshStatusItem() }
+        // A confirmation that was waiting under it has the keyboard again.
+        statusItem.onKeyboardFree = { [weak self] in self?.approvalPanel.takeKeyboard() }
+        statusItem.onWillOpen = { [weak self] in
             self?.coordinator.permissionsMayHaveChanged()
             self?.apiKey.refresh()
             self?.coordinator.refreshMonthlySpend()
@@ -391,10 +453,12 @@ final class AppComposition {
     private func languageChanged() {
         MainMenu.languageChanged()
         statusItem.languageChanged()
+        typingPanel.languageChanged()
         refreshStatusItem()
         for window in [settingsWindow, onboardingWindow, continuousWindow, learningWindow, lastReplyWindow] { window?.languageChanged() }
         continuous.languageChanged()
         bar.languageChanged()
+        help.languageChanged()
         boardWindow.languageChanged()
         approval.languageChanged()
     }
@@ -413,6 +477,8 @@ final class AppComposition {
         snapshot.ownerVoice = ownerVoice.state
         snapshot.lastReply = bar.lastReply
         snapshot.boardOpen = board.display != nil
+        snapshot.tasks = coordinator.session?.backgroundTasks ?? []
+        snapshot.alerts = coordinator.session?.alerts ?? []
         statusItem.update(snapshot)
     }
 
@@ -422,6 +488,8 @@ final class AppComposition {
         bar.sessionReplaced()
         guidance.reset()
         drawings.reset()
+        numbers.reset()
+        help.close()
         cursor.reset()
         ripple.reset()
         bar.mode = configuration.mode
@@ -453,16 +521,22 @@ final class AppComposition {
         hideIfNoWindowIsOpen()
     }
 
-    private func showSettings() {
+    /// `tab`: the one to open it on; nil, as it was left.
+    private func showSettings(_ tab: SettingsTab? = nil) {
         if settingsWindow == nil {
             let view = SettingsView(
                 language: language, settings: settings, apiKey: apiKey, modeStatus: coordinator.modeStatus, continuousListening: continuous,
-                voice: ownerVoice,
+                voice: ownerVoice, initialTab: tab ?? .general, openTab: settingsTab,
                 learnVoice: { [weak self] in self?.showLearning() },
                 forgetVoice: { [weak self] in
                     // Outside the button's own view update: the question is modal.
                     DispatchQueue.main.async {
                         if ForgetVoiceQuestion.confirm() { self?.ownerVoice.forget() }
+                    }
+                },
+                eraseLog: {
+                    DispatchQueue.main.async {
+                        if EraseLogQuestion.confirm(), !LiveComposition.eraseJournal() { EraseLogQuestion.sayItFailed() }
                     }
                 }
             ) { [weak self] mode in
@@ -474,6 +548,8 @@ final class AppComposition {
                 self?.hideIfNoWindowIsOpen(closing: window)
             }
             settingsWindow = window
+        } else if let tab {
+            settingsTab.send(tab)
         }
         apiKey.refresh()
         ownerVoice.refresh()

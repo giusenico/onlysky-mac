@@ -1,7 +1,7 @@
 // OnlySkyKit — what the session hands to what takes over a turn (`SessionEscalationHandling`: the vision
 // planner and background tasks). Every action still runs through the turn's own pipeline (limits → target → gate → confirmation → actor); the handler also gets the result's
 // kind (performed, denied, stopped), the turn's events, the limits between screenshots and the session's
-// background slot.
+// background tasks.
 import CoreGraphics
 import Foundation
 import OnlySkyContract
@@ -20,16 +20,6 @@ enum EscalationStep: Equatable, Sendable {
     /// The turn is over: a limit, a cancellation (double Escape, `cancel()`, `stop()`, the user's own
     /// input), a failed action or a screen that cannot be read. Already reported to the user.
     case stopped(String)
-}
-
-/// How launching a background task went.
-enum BackgroundLaunch: Equatable, Sendable {
-    /// Running; the session keeps it and announces how it ends.
-    case started
-    /// It could not start; carries a readable message.
-    case failed(String)
-    /// Another background task is still running: nothing was launched.
-    case busy
 }
 
 /// What the turn says before a screenshot.
@@ -59,6 +49,8 @@ struct EscalationContext: Sendable {
     /// Before every planner request: nil to go on, or why it may not go out (the turn is already ended
     /// with that reason).
     var mayRequest: @Sendable () async -> String? = { nil }
+    /// Claude cannot be reached and the planner's request waits to go out again, or it answers again (`PlannerHost.modelIsAway`).
+    var modelIsAway: @Sendable (Bool) async -> Void = { _ in }
     /// Act mode with secure keyboard input on: ends the turn with the secure-input line and returns true.
     var refuseForSecureInput: @Sendable () async -> Bool = { false }
     /// The session's note on its recent turns (`TurnMemory`), for the planner's `context:`; nil with none.
@@ -74,6 +66,8 @@ struct EscalationContext: Sendable {
     var capturer: any ScreenCapturing
     /// Runs one action through the turn's pipeline; the second is what is planned right after it.
     var perform: @Sendable (Action, UpcomingAction) async -> EscalationStep
+    /// The model is writing an action: the table it is judged on is read meanwhile (`TurnRun.readTableAhead`).
+    var actionComing: @Sendable () async -> Void = {}
     /// Before a screenshot, and before the planner starts on an empty table: checks the time and spend limits (without
     /// counting a step), then reads a fresh element table, so the caller can see which app is in front right now; an
     /// empty one is waited for (`TurnRun.readTableForPlanner`). A limit exceeded or a table that cannot be read stops
@@ -97,9 +91,14 @@ struct EscalationContext: Sendable {
     /// A visible `failed`; the first one is the turn's error in the journal.
     var fail: @Sendable (String) async -> Void
     var skip: @Sendable (String) async -> Void
-    /// Starts a background task with `start` (called only if the session's single slot is free and the turn
-    /// is not cancelled). On `.started` the state is `.background` and `announcement` has been spoken.
-    var launchBackground: @Sendable (_ announcement: String, _ start: @escaping @Sendable () -> AsyncStream<BackgroundTaskUpdate>) async -> BackgroundLaunch
+    /// What a background task needs before it starts: room for it, and the owner's click for the folders of theirs it names, with a task for
+    /// each. None: nothing starts, and they were told why (`TurnRun.prepareBackground`).
+    var prepareBackground: @Sendable (_ task: String) async -> [BackgroundWork]
+    /// Starts `work` with `start` (called only if there is room for it and the turn is not cancelled). On `.started` the state is
+    /// `.background` and `announcement`, if any, has been spoken.
+    var launchBackground: @Sendable (
+        _ work: BackgroundWork, _ announcement: String?, _ start: @escaping @Sendable () -> AsyncStream<BackgroundTaskUpdate>
+    ) async -> BackgroundLaunch
     /// The planner's `request_confirmation`: the approval panel with the model's summary and, given a target
     /// (screen points), the control found there, to which the approval is bound (`TurnRun.confirmForPlanner`).
     var confirm: @Sendable (_ summary: String, _ target: CGPoint?) async -> PlannerConfirmation = { _, _ in .denied }
@@ -151,6 +150,8 @@ struct EscalationContext: Sendable {
     var hasGuided: @Sendable () async -> Bool = { false }
     /// `draw_on_screen` (`Session.draw`).
     var draw: @Sendable (ScreenDrawingChange) async -> ScreenDrawingAnswer = { _ in .unavailable }
+    /// `set_alert` (`TurnRun.setAlert`).
+    var setAlert: @Sendable (PlannerAlert) async -> PlannerAlertAnswer = { _ in .refused(.unavailable) }
 }
 
 /// What takes over a turn: the vision planner and the background tasks, on `EscalationContext`.
@@ -212,6 +213,8 @@ extension ComputerUsePlanner: VisionPlanning {
 /// The background runner as Kit uses it (`ClaudeCodeRunner`).
 protocol BackgroundTaskRunning: Sendable {
     func run(task: String) -> AsyncStream<BackgroundTaskUpdate>
+    /// It only looks at `folder`, and not at the `exceptions` there: its last update has the plan the Mac carries out.
+    func run(task: String, in folder: URL, leaving exceptions: FolderExceptions) -> AsyncStream<BackgroundTaskUpdate>
 }
 
 extension ClaudeCodeRunner: BackgroundTaskRunning {}

@@ -16,6 +16,17 @@ public enum AppNames {
         apps.first { $0.bundleID?.lowercased() == bundleID.lowercased() }?.names ?? []
     }
 
+    /// The app with exactly this name, capitals and accents aside, installed or running.
+    public static func app(called name: String) -> (name: String, bundleID: String)? { app(called: name, among: ApplicationCatalog.shared.candidates()) }
+
+    static func app(called name: String, among apps: [AppCandidate]) -> (name: String, bundleID: String)? {
+        let wanted = AppResolver.normalize(name)
+        for app in apps {
+            if let bundleID = app.bundleID, let own = app.names.first(where: { AppResolver.normalize($0) == wanted }) { return (own, bundleID) }
+        }
+        return nil
+    }
+
     /// From `InfoPlist.loctable` (Apple's apps) or `<language>.lproj/InfoPlist.strings`.
     static func translated(in app: URL) -> [String] {
         let resources = app.appendingPathComponent("Contents/Resources")

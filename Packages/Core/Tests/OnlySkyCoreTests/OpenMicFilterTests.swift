@@ -21,11 +21,11 @@ struct OpenMicCommandTests {
         // A listed verb after a polite ask, «per favore»/«please», or «mi».
         "Per favore, apri la mail di Marco", "Puoi aprire il file del preventivo?", "Potresti cercare voli per Londra?",
         "Riesci a leggere questa mail?", "Mi apri le impostazioni?", "Mi cerchi il numero di Marco?", "Can you open Spotify?",
-        "Please close this window", "Could you translate this page?", "Per favore rispondi a Giulia che arrivo",
+        "Could you translate this page?", "Per favore rispondi a Giulia che arrivo",
         "Puoi scrivere a Marco che sono in ritardo?", "Potresti riassumere questa pagina?",
         "Riusciresti a trovare il PDF della fattura?", "Mi mandi il file a Luca?", "Mi leggi l'ultima mail?",
         "Please search for flights to Rome", "Could you send this to Anna?", "Would you open the downloads folder?",
-        "Can you scroll to the comments?", "Per piacere, chiudi tutte le finestre", "Ok, per favore salva il documento",
+        "Can you scroll to the comments?", "Ok, per favore salva il documento",
         "Dai, puoi riprovare?", "Mi puoi aprire Spotify?",
         // A verb with an attached first-person pronoun ("me" in English).
         "Mostrami le offerte", "Leggimi l'ultima mail", "Spiegami questo grafico", "Fammi vedere le foto", "Dimmi cosa c'è scritto",
@@ -40,6 +40,7 @@ struct OpenMicCommandTests {
 
     /// Probably for OnlySky, but someone else could be meant: the session checks the addressee first.
     static let likelyCommands: [String] = [
+        "Please close this window", "Per piacere, chiudi tutte le finestre",
         "Scrivi a Marco che arrivo tra dieci minuti", "Rispondi a questa mail dicendo che va bene", "Manda un messaggio a Giulia",
         "Riassumi questa pagina", "Traduci il testo in inglese", "Aggiungi un evento al calendario per domani alle tre",
         "Ok, cerca la ricetta della carbonara", "Allora, chiudi tutte le finestre", "Dai, riprova", "Senti, salva il documento",
@@ -53,7 +54,7 @@ struct OpenMicCommandTests {
         "Cerca un libro di cucina su Amazon", "Apri la porta, Marco", "Vai a casa", "Verifica di matematica domani",
         "Cerca sempre di fregarmi", "Alzati",
         // Questions that only have a screen word.
-        "Cosa ne pensi di questa foto?", "Dove sono i miei file?", "C'è una notifica nuova?", "Quale pagina è aperta?",
+        "Cosa ne pensi della foto?", "Dove sono i miei file?", "C'è una notifica nuova?", "Quale pagina è aperta?",
         "What's on the page?",
         // Questions to an assistant (conversation ruling; these were unsure before it).
         "Che ore sono?", "Quanto costa?", "Perché non funziona?", "Che tempo fa domani?", "Cosa dice Marco?",
@@ -69,22 +70,24 @@ struct OpenMicCommandTests {
         #expect(filter.judge(transcript, awaitingAnswer: false) == .likelyCommand, "\(transcript)")
     }
 
-    @Test("every listed request verb starts a likely command plain, a certain one after a polite ask")
+    @Test("every listed request verb starts a likely command plain, a certain one after a polite ask, unless what it does would be missed")
     func everyVerb() {
         let grammar = InstantGrammar()
         func plain(_ transcript: String) -> Bool {
             let verdict = filter.judge(transcript, awaitingAnswer: false)
             return verdict == .likelyCommand || (verdict == .command && grammar.match(transcript) != nil)
         }
+        let missed = OpenMicTables.deletionStems + ["chiud", "close", "tagli", "cut", "ricaric", "reload", "refresh"]
+        func asked(_ verb: String) -> OpenMicVerdict { missed.contains(where: verb.hasPrefix) ? .likelyCommand : .command }
         for (imperative, infinitive) in OpenMicTables.italianVerbs {
             #expect(plain("\(imperative.capitalized) il documento"), "\(imperative)")
-            #expect(filter.judge("Per favore \(imperative) il documento.", awaitingAnswer: false) == .command, "\(imperative)")
-            #expect(filter.judge("Puoi \(infinitive) il documento?", awaitingAnswer: false) == .command, "\(infinitive)")
-            #expect(filter.judge("\(imperative.capitalized)mi il documento", awaitingAnswer: false) == .command, "\(imperative)mi")
+            #expect(filter.judge("Per favore \(imperative) il documento.", awaitingAnswer: false) == asked(imperative), "\(imperative)")
+            #expect(filter.judge("Puoi \(infinitive) il documento?", awaitingAnswer: false) == asked(infinitive), "\(infinitive)")
+            #expect(filter.judge("\(imperative.capitalized)mi il documento", awaitingAnswer: false) == asked(imperative), "\(imperative)mi")
         }
         for verb in OpenMicTables.englishVerbs {
             #expect(plain("\(verb.capitalized) the document"), "\(verb)")
-            #expect(filter.judge("Can you \(verb) the document?", awaitingAnswer: false) == .command, "\(verb)")
+            #expect(filter.judge("Can you \(verb) the document?", awaitingAnswer: false) == asked(verb), "\(verb)")
         }
     }
 

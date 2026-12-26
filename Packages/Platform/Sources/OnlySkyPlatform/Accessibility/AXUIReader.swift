@@ -13,9 +13,12 @@ import OnlySkyContract
 /// Electron apps (VS Code, Claude, Slack, Discord, …) show only their window's buttons until an assistive app
 /// asks for the rest: a reader that finds a window like that asks, once per process (`AXManualAccessibility`,
 /// at most 100 ms), and returns what there is. The elements appear a moment later: read again.
-public struct AXUIReader: UIReading, WindowTextReading {
+public struct AXUIReader: UIReading, WindowTextReading, EveryControlReading {
     private let builder: SnapshotBuilder<SystemSnapshotEnvironment>
+    private let everyControl: SnapshotBuilder<SystemSnapshotEnvironment>
     private let textReader: WindowTextReader<SystemSnapshotEnvironment>
+    /// Normalized, as `CaptureExclusion` compares them.
+    let excludedBundleIDs: Set<String>
 
     /// `excludedBundleIDs`: apps never asked for their elements (matching as `SystemActor`: case-insensitive,
     /// helpers included). They are still read like any other app: refusing their table is the session's policy.
@@ -26,8 +29,12 @@ public struct AXUIReader: UIReading, WindowTextReading {
     /// `budget`: seconds allowed for one snapshot (the request for the elements comes on top, once per app).
     public init(budget: TimeInterval, excludedBundleIDs: Set<String> = []) {
         SystemAccessibility.configure()
+        self.excludedBundleIDs = CaptureExclusion.normalize(excludedBundleIDs)
         let treeRequests = ElementTreeRequests(excludedBundleIDs: excludedBundleIDs)
         builder = SnapshotBuilder(environment: SystemSnapshotEnvironment(), budget: budget, treeRequests: treeRequests)
+        everyControl = SnapshotBuilder(
+            environment: SystemSnapshotEnvironment(), budget: budget * 2, collector: ElementCollector(keepsUnnamed: true), treeRequests: treeRequests
+        )
         textReader = WindowTextReader(environment: SystemSnapshotEnvironment(allRows: true), treeRequests: treeRequests)
     }
 
@@ -35,9 +42,19 @@ public struct AXUIReader: UIReading, WindowTextReading {
         try builder.snapshot(maxElements: maxElements)
     }
 
+    public func everyControl(maxElements: Int) async throws -> UISnapshot {
+        try everyControl.snapshot(maxElements: maxElements)
+    }
+
     public func windowText(of bundleID: String, maxCharacters: Int) async throws -> WindowText? {
         try await textReader.read(of: bundleID, maxCharacters: maxCharacters)
     }
+}
+
+/// The table as `UIReading` gives it, with the controls that have no name besides (their label is empty): nobody can ask for those by voice
+/// but by a number on them. No model reads it, so it may be longer, and it is given twice the time.
+public protocol EveryControlReading: Sendable {
+    func everyControl(maxElements: Int) async throws -> UISnapshot
 }
 
 /// The AX nodes behind recent snapshots, shared by `AXUIReader` and `SystemActor` (both have

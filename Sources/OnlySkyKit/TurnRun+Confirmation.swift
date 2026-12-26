@@ -18,6 +18,7 @@ import Foundation
 import OnlySkyContract
 import OnlySkyCore
 import OnlySkyModels
+import OnlySkyPlatform
 
 extension TurnRun {
     enum ConfirmationResult {
@@ -29,7 +30,7 @@ extension TurnRun {
 
     enum ConfirmationAnswer: Equatable, Sendable {
         case answered(Bool)
-        /// Unanswered for `confirmationTimeoutMs`: counts as denied.
+        /// Nobody answered (the panel closed by itself, or `confirmationTimeoutMs` passed): not done, like a no.
         case timedOut
         /// The owner corrected by voice what the panel asked for (`Correction`): counts as denied, and the turn goes on with their words.
         case corrected
@@ -92,7 +93,7 @@ extension TurnRun {
         let start = timing.now()
         // The panel's wait is the user's time, not the run's: the time limit is paused while it is up. Kit
         // bounds it on its own (`confirmationTimeoutMs`, 120 s), whatever the confirmer does: the app's panel
-        // has its own 30 s, the command-line prompt none. The refocus wait after it counts again.
+        // closes a little earlier by itself, the command-line prompt never does. The refocus wait after it counts again.
         watchdog.pause()
         // While the panel is up nothing spoken or queued reaches the turn: instructions wait for the answer. Words never approve; a
         // correction withdraws the panel, even one accepted just before the click.
@@ -100,7 +101,11 @@ extension TurnRun {
         var answer = await awaitUnlessCancelled(fallback: ConfirmationAnswer.answered(false), racing: { [session, control] in
             await Self.endWithoutPanel(since: start, timing, session, control)
         }) {
-            .answered(await confirmer.confirm(request))
+            switch await confirmer.confirm(request) {
+            case .approved: .answered(true)
+            case .denied: .answered(false)
+            case .unanswered: .timedOut
+            }
         }
         if answer == .answered(true), session.hasCorrection(for: control) { answer = .corrected }
         session.setConfirmationPending(false, for: control)
@@ -112,15 +117,24 @@ extension TurnRun {
         return (answer, elapsedMs(since: start))
     }
 
-    func confirm(_ action: Action, target: UIElement?, reason: String, code: String) async -> ConfirmationResult {
+    /// `sent`: what the field holds now, when it is not what the owner approved sending; of any other send it is read here. Changed behind this panel,
+    /// it is asked once more, and changed again behind that one (`isLast`) no more.
+    func confirm(_ action: Action, target: UIElement?, reason: String, code: String, sent: FieldText? = nil, isLast: Bool = false) async -> ConfirmationResult {
         // What the deterministic layers said about what the user is approving (allow, when the
         // confirmation came from the decider). The re-check after the refocus compares against this.
         let approvedVerdict = await evaluateDeterministically(action, target: target)
         // The table the ring showed: an approved `#N` runs against it.
         let shown = snapshot
+        // What is typed is on the panel already, and is not in the field yet.
+        let isTyped = if case .type = action { true } else { false }
+        let sends = sent != nil || !isTyped && (PlannerApproval.isSend(code) || target.map(ApprovedSend.isSendButton) == true)
+        let field = sends && sent == nil ? await textInField() : sent
+        let toSend = sends ? textToSend(field, unsaidIn: "") : nil
+        guard !isCancelled else { return .refused }
         let request = ConfirmationRequest(
             action: action, targetLabel: target?.label, appName: snapshot.appName, reason: reason,
-            targetFrame: Self.confirmationFrame(for: action, target: target), targetRole: target?.role
+            targetFrame: Self.confirmationFrame(for: action, target: target), targetRole: target?.role,
+            sentText: toSend?.text, sentRead: toSend?.read
         )
         let (answer, waitMs) = await askConfirmer(request)
         let approved = answer == .answered(true)
@@ -171,12 +185,22 @@ extension TurnRun {
             _ = stopForSecureInput()
             return .refused
         }
+        let action = TargetResolver.action(action, on: refreshed)
+        if sends, let now = await textInField(), !FieldText.areSame(field, now) {
+            guard !isCancelled else { return .refused }
+            guard isLast else { return await confirm(action, target: refreshed, reason: reason, code: code, sent: now, isLast: true) }
+            noteApprovalVoided(at: "text")
+            _ = denyChangedAfterApproval(action, target: refreshed, note: Messages.textKeepsChanging)
+            return .refused
+        }
         let result = await regate(action, refreshed: refreshed, approved: approvedVerdict)
         if case .approved = result {
             actionApproved = true
             approvedCode = code
             typedRunAfterApproval()
-            if shown.bundleID == snapshot.bundleID, Self.runsOnApprovedTable(action, target: target) { approvedTable = shown }
+            // Found in another place, it is of the fresh table, and pressed there.
+            let isInPlace = TargetResolver.elementID(of: action) == nil || refreshed.flatMap { new in target.map { $0.id == new.id && TargetResolver.closeFrames($0.frame, new.frame) } } ?? true
+            if shown.bundleID == snapshot.bundleID, isInPlace, Self.runsOnApprovedTable(action, target: target) { approvedTable = shown }
         }
         return result
     }
@@ -228,12 +252,16 @@ extension TurnRun {
             guard !isCancelled else { return .cancelled }
             // A stand-in snapshot (no Accessibility) can never be verified: never perform blindly.
             let readAt = timing.now()
-            let fresh = bundleID.isEmpty ? nil : try? await deps.ui.snapshot(maxElements: timing.maxElements)
+            let fresh = bundleID.isEmpty ? nil : try? await readTable()
             reads += 1
             guard !isCancelled else { return .cancelled }
             if let fresh, fresh.bundleID == bundleID {
+                guard isStillNumbered(action, on: fresh) else {
+                    session.numbersAreDue()
+                    return .targetChanged
+                }
                 let revalidated: UIElement??
-                if case .drag = action {
+                if Self.dropPoint(of: action) != nil {
                     revalidated = await revalidateDrag(action, approved: approved, approvedIn: snapshot, in: fresh)
                 } else if Self.isPointAction(action), let point = Self.point(of: action) {
                     revalidated = await revalidatePoint(action, at: point, approved: approved, approvedIn: snapshot, in: fresh)
@@ -260,7 +288,7 @@ extension TurnRun {
     /// An approved `click x y`, on the fresh table: the same window, and at the point the same control as
     /// approved (from the table, or, where the table identifies nothing, the live hit-test, which also
     /// becomes what the click must find), or nothing identifiable before and after. Nil: changed.
-    private func revalidatePoint(_ action: Action, at point: CGPoint, approved: UIElement?, approvedIn: UISnapshot, in fresh: UISnapshot) async -> UIElement?? {
+    func revalidatePoint(_ action: Action, at point: CGPoint, approved: UIElement?, approvedIn: UISnapshot, in fresh: UISnapshot) async -> UIElement?? {
         guard fresh.windowTitle == approvedIn.windowTitle else { return nil }
         var current = TargetResolver.hitTest(at: point, in: fresh)
         if pointCheck != nil, !ClickTarget.identifies(current), let tester = deps.actor as? any PointHitTesting {
@@ -270,7 +298,7 @@ extension TurnRun {
             pointCheck = PointCheck(expected: live)
             if let live { current = live }
         }
-        return TargetResolver.samePointTarget(approved: approved, current: current) ? .some(current) : nil
+        return TargetResolver.samePointTarget(approved: approved, current: current, of: approvedIn, in: fresh) ? .some(current) : nil
     }
 
     /// An approved `#N`, and a `click x y` on a point the table identifies: Platform finds the approved row
@@ -283,10 +311,11 @@ extension TurnRun {
         return false
     }
 
-    /// Input actions go to the frontmost app; `open` and the actions Kit handles itself do not.
+    /// Input actions go to the frontmost app; `open`, the Mac's sound and the actions Kit handles itself do not.
     static func needsFrontmostApp(_ action: Action) -> Bool {
+        if SoundKey(action) != nil { return false }
         switch action {
-        case .press, .clickElement, .clickPoint, .pointerClick, .drag, .movePointer, .type, .key, .scroll: return true
+        case .press, .clickElement, .clickPoint, .pointerClick, .drag, .stroke, .movePointer, .type, .key, .holdKey, .scroll: return true
         case .open, .wait, .say, .ask, .escalate, .done: return false
         }
     }
@@ -328,14 +357,23 @@ extension TurnRun {
         // A new request replaces an approval no action used.
         plannerApproval = nil
         var approvedControl: UIElement?
+        var spot: DropSpot?
         if let point {
             switch await plannerTargetControl(at: point) {
             case .control(let element): approvedControl = element
+            case .otherApp(let place): (approvedControl, spot) = (identified(place.element), place)
             case .stopped: return .stopped
             }
         }
-        let gate = await gateJudgement(ofClickAt: point, on: approvedControl)
-        let sends = SendingWords.saySending(text)
+        let gate: (reason: String, code: String, isSaid: Bool)?
+        if let point, let spot {
+            gate = await gateJudgement(ofDropOn: spot, at: point)
+        } else {
+            gate = await gateJudgement(ofClickAt: point, on: approvedControl)
+        }
+        let saysSending = SendingWords.saySending(text)
+        // «Confermo», over a button that sends: what it sends is shown, and compared, all the same.
+        let sends = saysSending || gate.map { PlannerApproval.isSend($0.code) } == true || approvedControl.map(ApprovedSend.isSendButton) == true
         // What the fields hold now, not a moment before the last text landed. With a point the screen was just read.
         if sends, point == nil {
             await makeUpSettle()
@@ -346,10 +384,14 @@ extension TurnRun {
         }
         guard !isCancelled else { return .stopped }
         let shown = snapshot
-        let field = sends ? textInField : nil
+        // With no table that can be trusted no send is covered, and it is asked again. A drop in another app sends the file, not what a field holds.
+        let coversSend = sends && snapshotIsLive && spot == nil
+        let field = coversSend ? await textInField() : nil
+        let sent = coversSend ? textToSend(field, unsaidIn: text) : gate?.code == GateReasonCode.dropUpload.rawValue ? (nil, .whole) : nil
+        guard !isCancelled else { return .stopped }
         let request = PlannerConfirmationText.request(
-            summary: text, appName: shown.appName, control: approvedControl, sentText: sends ? textToSend(field, unsaidIn: text) : nil,
-            gateReason: gate.flatMap { $0.isSaid || sends && PlannerApproval.isSend($0.code) ? nil : $0.reason }
+            summary: text, appName: spot?.appName ?? shown.appName, control: approvedControl, sentText: sent?.text, sentRead: sent?.read,
+            gateReason: gate.flatMap { $0.isSaid || saysSending && PlannerApproval.isSend($0.code) ? nil : $0.reason }
         )
         let (answer, waitMs) = await askConfirmer(request)
         session.setState(.acting, for: control)
@@ -365,8 +407,9 @@ extension TurnRun {
             // The panel took the focus: the next step is judged on the app the owner approved it for.
             guard await waitForAppAfterPanel(shown) else { return .stopped }
             plannerApproval = PlannerApproval(
-                control: approvedControl, send: snapshotIsLive ? ApprovedSend(summary: text, shown: field, point: point, in: snapshot) : nil,
-                bundleID: shown.bundleID, windowTitle: shown.windowTitle, summary: text, gateReason: gate?.reason
+                control: approvedControl, send: coversSend && snapshotIsLive ? ApprovedSend(text: field, isSaid: saysSending, point: point, in: snapshot) : nil,
+                bundleID: shown.bundleID, windowTitle: shown.windowTitle, summary: text, gateReason: gate?.reason,
+                drop: spot.flatMap { spot in point.map { ApprovedDrop(point: $0, spot: spot) } }, table: shown
             )
             return .approved
         case .answered(false), .timedOut, .corrected:
@@ -396,61 +439,20 @@ extension TurnRun {
         return (reason, judged.code, await evaluateDeterministically(.clickPoint(x: x, y: y), target: bare) == judged)
     }
 
-    /// What is written in the focused field; nil when it has no text, or none that can be read.
-    private var textInField: String? {
-        guard snapshotIsLive, !isExcludedApp(snapshot), let field = TargetResolver.focusedElement(in: snapshot), !field.secure,
-              ["AXTextArea", "AXTextField", "AXComboBox"].contains(field.role), let text = field.value,
-              !text.allSatisfy(\.isWhitespace) else { return nil }
-        return text
-    }
-
-    /// What the send would send and `summary` does not say: each field this turn wrote in on this page (a recipient, a subject), as it is now, and
-    /// the text in the `field` with the focus. Nil: it says it all.
-    private func textToSend(_ field: String?, unsaidIn summary: String) -> String? {
-        var fields: [(anchor: TypedRunAnchor?, texts: [String])] = []
-        for draft in draftsHere {
-            guard let text = draft.text else { continue }
-            if let anchor = draft.field, let index = fields.firstIndex(where: { $0.anchor?.matches(anchor) == true }) {
-                fields[index].texts.append(text)
-            } else {
-                fields.append((draft.field, [text]))
-            }
-        }
-        var texts = fields.flatMap { currentTexts(in: $0.anchor, written: $0.texts) }
-        let focused = TargetResolver.focusedElement(in: snapshot).map { TypedRunAnchor(table: snapshot, element: $0) }
-        let isWritten = focused.map { focused in fields.contains { $0.anchor?.matches(focused) == true } } ?? false
-        if let field, !isWritten, texts.isEmpty || field.count <= Self.fieldTextLimit { texts = texts.filter { !field.contains($0) } + [field] }
-        var seen = Set<String>()
-        texts = texts.filter { seen.insert($0).inserted }
-        texts = texts.filter { !$0.allSatisfy(\.isWhitespace) && !SaidWords.contains(summary, $0) }
-        return texts.isEmpty ? nil : texts.joined(separator: "\n")
-    }
-
-    /// What a field holds now, `written` piece by piece by this turn: all of it where it can be read, corrected, added to or emptied as it may be.
-    /// Of a long one the table shows only the beginning: what was written, after what stands before it.
-    private func currentTexts(in anchor: TypedRunAnchor?, written: [String]) -> [String] {
-        guard let anchor, let value = snapshot.elements.first(where: { anchor.matches(TypedRunAnchor(table: snapshot, element: $0)) })?.value else { return written }
-        let (now, own) = (TextNormalizer.normalize(value), TextNormalizer.normalize(written.joined(separator: " ")))
-        guard !value.hasSuffix("…"), value.count <= Self.fieldTextLimit else { return now.hasPrefix(own) || own.hasPrefix(now) ? written : [value] + written }
-        // The table joins the lines: as they were written, if nothing else changed.
-        if now == own { return written }
-        return value.allSatisfy(\.isWhitespace) ? [] : [value]
-    }
-
-    private static let fieldTextLimit = 2_000
     private static let fileRowRoles: Set<String> = ["AXCell", "AXRow", "AXStaticText", "AXTextField", "AXImage"]
 
     enum PlannerTarget {
         /// The control the owner will approve; nil: nothing identifiable there (the approval binds nothing).
         case control(UIElement?)
+        /// Another app's window: a drop there is what they will approve.
+        case otherApp(DropSpot)
         /// Refused before any panel (excluded app, secure input, unreadable screen) or cancelled; already said.
         case stopped
     }
 
     /// The control under the planner's target, found the way a click's point is judged. An excluded app in
     /// front or secure input on refuses the request (the turn ends, as it would for the click). OnlySky's own
-    /// windows and other processes read as nothing identifiable (the live hit-test reports neither), so such a
-    /// request binds nothing.
+    /// windows, and what is nothing to drop on, read as nothing identifiable, so such a request binds nothing.
     private func plannerTargetControl(at point: CGPoint) async -> PlannerTarget {
         await makeUpSettle()
         guard await refreshSnapshot(failure: Messages.screenBeforeClickFailed) else {
@@ -468,6 +470,8 @@ extension TurnRun {
             _ = stopForSecureInput()
             return .stopped
         }
+        if let spot = await otherApp(at: point) { return isCancelled ? .stopped : .otherApp(spot) }
+        guard !isCancelled else { return .stopped }
         var element = TargetResolver.hitTest(at: point, in: snapshot)
         // In the Open panel the row of a file is what is approved, by its name.
         if snapshot.choosesFile, let row = element, Self.fileRowRoles.contains(row.role), !row.label.allSatisfy(\.isWhitespace) { return .control(row) }
@@ -485,12 +489,17 @@ extension TurnRun {
     /// drag: its drop end) is the control the owner approved: the same app and window, and the same identity
     /// and place (`TargetResolver.samePointTarget`, as when an approved click is re-checked). Or when it is the
     /// send they approved, or hands over the file they approved, whichever way (`code` and `reason`: why the gate asks). Never when the gate asks
-    /// for something the panel did not say.
-    func covers(_ approval: PlannerApproval, _ action: Action, target: UIElement?, code: String, reason: String) -> Bool {
-        guard snapshotIsLive, snapshot.bundleID == approval.bundleID, snapshot.windowTitle == approval.windowTitle else {
-            return false
-        }
-        if approval.send?.covers(action, code: code, target: target, in: snapshot) == true { return true }
+    /// for something the panel did not say, nor when the text it would send is not the one the panel saw.
+    func coverage(of action: Action, by approval: PlannerApproval, target: UIElement?, code: String, reason: String) async -> PlannerApproval.Coverage {
+        guard snapshotIsLive, snapshot.bundleID == approval.bundleID, DictationField.isSameDocument(snapshot.windowTitle, approval.windowTitle) else { return .none }
+        guard approval.send?.covers(action, code: code, target: target, in: snapshot) == true
+            || coversControl(approval, action, target: target, code: code, reason: reason) else { return .none }
+        // A named button sends what the field holds too. Nothing to be read now is no other text: the focus may have left the field.
+        guard dropCheck == nil, let send = approval.send, let now = await textInField(), !FieldText.areSame(send.text, now) else { return .full }
+        return .otherText(now)
+    }
+
+    private func coversControl(_ approval: PlannerApproval, _ action: Action, target: UIElement?, code: String, reason: String) -> Bool {
         if code == GateReasonCode.fileUpload.rawValue, reason == approval.gateReason { return true }
         let current: UIElement?
         switch action {
@@ -498,13 +507,17 @@ extension TurnRun {
             guard approval.isSameClick(action) else { return false }
             current = target
         // The panel showed where it ends: what is dragged must have been in the words.
-        case .drag:
-            guard approval.names(target) else { return false }
-            current = dropCheck?.target.element
+        case .drag, .stroke:
+            guard let end = Self.dropPoint(of: action), let dropCheck, approval.names(target), approval.isSameDrop(end, on: dropCheck.spot) else { return false }
+            current = dropCheck.target.element
+            // Of a page they approved the page: it may name nothing there.
+            if dropCheck.spot != nil, code == GateReasonCode.dropUpload.rawValue {
+                return TargetResolver.samePointTarget(approved: approval.control, current: current, of: nil, in: nil)
+            }
         default: return false
         }
         guard approval.tells(code, reason), let approved = approval.control, let current, ClickTarget.identifies(current) else { return false }
-        return TargetResolver.samePointTarget(approved: approved, current: current)
+        return TargetResolver.samePointTarget(approved: approved, current: current, of: approval.table, in: dropCheck?.spot == nil ? snapshot : nil)
     }
 
     /// The planner's request in the record: no `Action` of its own, and never its model-written text (the

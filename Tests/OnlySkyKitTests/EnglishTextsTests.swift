@@ -34,12 +34,12 @@ struct EnglishKitTextsTests {
             Messages.inputWithoutScreen(.key(KeyChord(modifiers: [], key: "a")), Self.error), Messages.inputWithoutScreen(.type(element: nil, text: "x"), nil),
             Messages.snapshotRefreshFailed(Self.error), Messages.missingElement(3), Messages.changedElement(3), Messages.dryRunConfirmation("x"),
             Messages.notConfirmed("x"), Messages.confirmationTimedOut, Messages.confirmationCorrected, Messages.plannerConfirmationCorrected,
-            Messages.denied("x"), Messages.notFrontmost("Foo"), Messages.notBackAfterPanel("Foo"), Messages.changedAfterApproval,
+            Messages.denied("x"), Messages.notFrontmost("Foo"), Messages.notBackAfterPanel("Foo"), Messages.changedAfterApproval, Messages.sendsOtherText, Messages.textKeepsChanging,
             Messages.focusChangedBeforeAction, Messages.changedAfterConfirmation("x"), Messages.clickPointReserved, Messages.dropOnTrash(on: nil),
             Messages.dropOnTrash(on: "“x”"), Messages.dropUpload(on: nil), Messages.dropUpload(on: "“x”"), Messages.dragUnidentifiedEnd,
             Messages.dropTargetMissing, Messages.alternateClick, Messages.invalidClickCount, Messages.actionFailed("x"), Messages.staleNoReplan,
             Messages.staleTwice, Messages.targetGone, Messages.limit(.time, limits, performed: 0), Messages.limit(.spend, limits, performed: 1),
-            Messages.limit(.time, limits, performed: 4), Messages.turnOver, Messages.excludedApp, Messages.monthlyWarning(spentUSD: 8, capUSD: 10),
+            Messages.limit(.time, limits, performed: 4), Messages.limit(.time, limits, performed: 4, modelAway: true), Messages.turnOver, Messages.excludedApp, Messages.monthlyWarning(spentUSD: 8, capUSD: 10),
             Messages.monthlyCapReached(spentUSD: 10, capUSD: 10), Messages.monthlyLedgerUnreadable("/x"), Messages.journalNotWritten,
             Messages.monthlyLedgerUnwritable("/x", Self.error), Messages.cancelled, Messages.stoppedByVoice, Messages.suspendedByUser,
             Messages.pausedForHands, Messages.goesOnAfterHands, Messages.staysPaused, Messages.handsNote, Messages.replacedByCommand,
@@ -68,7 +68,7 @@ struct EnglishKitTextsTests {
         ]
         let voices: [String] = [
             Messages.refusedOtherVoice, Messages.refusedUnsureVoice, Messages.refusedVoiceLoading, Messages.speakerModeNotSure, Messages.speakerModeByHand,
-            Messages.learnVoiceFirst, Messages.voiceModelFirst, Messages.onlyOwnerOn, Messages.onlyOwnerOff, Messages.onlyOwnerGone,
+            Messages.microphoneSilent, Messages.learnVoiceFirst, Messages.voiceModelFirst, Messages.onlyOwnerOn, Messages.onlyOwnerOff, Messages.onlyOwnerGone,
             Messages.onlyOwnerForgotten, Messages.speakerUnavailable, Messages.enrolmentUnclear, Messages.enrolmentStopped, Messages.enrolmentMicrophoneOff,
             Messages.enrolmentReplaced, Messages.enrolmentFailed(Self.error),
             Messages.rememberedLater, Messages.memoryUnchanged, MemoryQuestion.remember, MemoryQuestion.forget,
@@ -78,11 +78,16 @@ struct EnglishKitTextsTests {
             Messages.guidanceRunCap(seconds: 600), Messages.teachingEndedByEscape, Messages.teachingCap(seconds: 600), Messages.secureInputMidRun(guided: true),
             Messages.secureInputMidRun(guided: false), Messages.unknownElementAtPoint, Messages.plannerDone(nil), Messages.screenCaptureFailed(Self.error),
             Messages.screenBeforeClickFailed(Self.error), Messages.screenBeforeCaptureFailed(Self.error), Messages.captureExcludedApp("Foo"),
-            Messages.behindOwnWindow, Messages.ownWindowStillInFront, Messages.windowOffMainDisplay, Messages.waitingForApp(""), Messages.waitingForApp("Foo"),
-            Messages.emptyTableForPlanner, Messages.plannerStarting, Messages.screenChangedSinceScreenshot, Messages.screenChangedTwice,
+            Messages.behindOwnWindow, Messages.ownWindowStillInFront, Messages.windowOffScreen, Messages.displaysChanged, Messages.waitingForApp(""), Messages.waitingForApp("Foo"),
+            Messages.modelAway, Messages.emptyTableForPlanner, Messages.plannerStarting, Messages.screenChangedSinceScreenshot, Messages.screenChangedTwice,
             Messages.openedAppNotFrontmost("Foo"), Messages.memoryRefused, Messages.unidentifiedPoint(in: nil), Messages.unidentifiedPoint(in: button),
-            Messages.keyUnreadable, Messages.backgroundDryRun("x"), Messages.backgroundStarted("x"), Messages.backgroundBusy, Messages.backgroundFinished("x"),
-            Messages.backgroundFailed("x"), Messages.backgroundCancelled, Messages.backgroundContinues, Messages.backgroundEndedEarly,
+            Messages.keyUnreadable, Messages.backgroundDryRun("x"), Messages.backgroundStarted("x"), Messages.backgroundBusy, Messages.backgroundFinished("x", "y"), Messages.backgroundFinished("x", "y", files: ["a.md"]), Messages.backgroundFinished("x", "", files: ["a.md", "b.md"]), Messages.taskFileOpened("x"), Messages.taskFolderShown(nil), Messages.taskFolderShown("x"), Messages.taskFilesGone,
+            Messages.backgroundsCancelled(2), Messages.backgroundsContinue, Messages.backgroundTasks([]), Messages.backgroundTasks(["x"]), Messages.backgroundTasks(["x", "y"], minutes: [1, 3]), Messages.backgroundStopped("x"), Messages.backgroundWhich(["x", "y"]),
+            Messages.folderMissing(""), Messages.folderMissing("x"), Messages.folderAmbiguous("x", ["y", "z"]), Messages.folderSeveral, Messages.folderTooMany(room: 3), Messages.folderTooMany(room: 2), Messages.folderTooMany(room: 1), Messages.folderForbidden,
+            Messages.folderAtWork("x"), Messages.folderUndone(FolderUndo(restored: 2, left: 0)), Messages.folderUndone(FolderUndo(restored: 1, left: 1)),
+            Messages.folderUndone(FolderUndo(restored: 0, left: 2)), Messages.folderUndoStopped(FolderUndo(restored: 1, left: 0)), Messages.folderUndoStopped(FolderUndo(restored: 2, left: 0)), SafetyGate.folderWorkTitle("x", several: false), SafetyGate.folderWorkTitle("x", several: true), SafetyGate.folderWorkTitle("x", leaving: SafetyGate.leftAlone(["a", "b", "c", "d", "e"]), several: true), SafetyGate.folderWorkTerms(several: false, once: false), SafetyGate.folderWorkTerms(several: true, once: false), SafetyGate.folderWorkTerms(several: false, once: true),
+            Messages.folderExceptionMissing("x"), Messages.backgroundStarted("x", leaving: ["y"]),
+            Messages.backgroundFailed("x", "y"), Messages.backgroundCancelled, Messages.backgroundContinues, Messages.backgroundEndedEarly,
             Messages.plannerEndedWithoutReply(performed: 0), Messages.plannerEndedWithoutReply(performed: 1), Messages.plannerEndedWithoutReply(performed: 2),
             Messages.plannerEndedEarly("x", performed: 0, resumable: true), Messages.plannerEndedEarly("", performed: 1, resumable: false),
             Messages.plannerEndedEarly("", performed: 2, resumable: true), Messages.memoryNoReply, Messages.dryRunPlannerConfirmation("x"),
@@ -90,7 +95,29 @@ struct EnglishKitTextsTests {
             Session.settingsChangedLine,
         ]
         return models.map(Messages.model) + lines.map(Messages.invalidLine) + refusals.map(Messages.enrolmentRefused) + boards.map(Messages.board)
-            + ignored.map(Messages.ignored) + run + toPlanner + talk + listening + voices + planner
+            + ignored.map(Messages.ignored) + run + toPlanner + talk + listening + voices + planner + alerts()
+    }
+
+    private static func alerts() -> [String] {
+        let foo = AlertApp(name: "Foo", bundleID: "a.b")
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        let checks: [AlertCheck] = [
+            .textAppears("x", app: foo), .textDisappears("x", app: foo), .appOpens(foo), .appQuits(foo), .downloadFinishes(named: nil), .downloadFinishes(named: "x"),
+            .time(now), .time(now + 86_400), .time(now + 5 * 86_400), .screen("x", app: nil),
+        ] + AwaitedSound.allCases.map(AlertCheck.sound)
+        return checks.flatMap { check in
+            [
+                Messages.alertSet(check, purpose: .tell, timesLeft: nil, now: now), Messages.alertSet(check, purpose: .act, timesLeft: 1, now: now),
+                Messages.alertSet(check, purpose: .reminder("x"), timesLeft: 20, now: now),
+                Messages.alertHappened(check, purpose: .tell, words: "x", now: now), Messages.alertAlreadySo(check, acts: true),
+            ].filter { !$0.isEmpty }
+        } + [AlertPurpose.timer(seconds: 3_661, label: nil), .timer(seconds: 61, label: nil), .reminder("x"), .wake, .tell].flatMap { purpose in
+            [Messages.alertSet(.time(now), purpose: purpose, timesLeft: nil, now: now), Messages.alertHappened(.time(now), purpose: purpose, words: "x", now: now), Messages.alertRemoved(purpose, line: "x"), Messages.alertHappened(.time(now), purpose: purpose, words: "x", now: now + 3_600)]
+        } + [
+            Messages.alertNote, Messages.alertNotDone("x"), Messages.alertNotDone("x", at: now), Messages.alertOver("x"), Messages.soundsNeedListening, Messages.soundAlertNeedsListening, Messages.noAlerts, Messages.alertList(["x"]),
+            Messages.alertList(["x", "y"]), Messages.whichAlert(["x", "y"]), Messages.timeLeft([(.timer(seconds: 60, label: nil), 61)]), Messages.tooManyAlerts(5), Messages.alertNextTime, Messages.alertNeedsOpen, Messages.alertNotDoneLocked(.clap, words: "x"), Messages.alertElsewhere("x"), Messages.alertNeedsPlace, Messages.soundAlertAsks, Messages.alertNeedsSound, Messages.alertNeedsOwnSounds, Messages.alertNoDownload, Messages.askingForDownloads, Messages.alertUsedUp("x"), Messages.alertsRemoved(1), Messages.alertsRemoved(2),
+            Messages.alertsRemovedByEscape(1), Messages.alertsRemovedByEscape(2), Messages.alertsGoneWithSettings(1), Messages.alertsGoneWithSettings(2), Messages.alertsLostToSettings(["x"]), Messages.alertsLostToSettings(["x", "y"]),
+        ]
     }
 
     private static func reports() -> [String] {
@@ -111,6 +138,8 @@ struct EnglishKitTextsTests {
         .press(1), .clickElement(1), .clickPoint(x: 1, y: 1), .pointerClick(x: 1, y: 1, button: .left, count: 2, modifiers: [.cmd]),
         .pointerClick(x: 1, y: 1, button: .right, count: 1, modifiers: []), .pointerClick(x: 1, y: 1, button: .middle, count: 3, modifiers: []),
         .drag(fromX: 1, fromY: 1, toX: 2, toY: 2, modifiers: [.alt]), .movePointer(x: 1, y: 1), .type(element: 1, text: "x"),
+        .stroke(points: [StrokePoint(x: 1, y: 1)], holdMs: 500, smooth: false, modifiers: [.alt]), .holdKey(KeyChord(modifiers: [], key: "pagedown"), ms: 500),
+        .stroke(points: [StrokePoint(x: 1, y: 1), StrokePoint(x: 2, y: 2)], holdMs: 0, smooth: true, modifiers: []), .scroll(.up, amount: 3, modifiers: [.cmd]),
         .key(KeyChord(modifiers: [.cmd], key: "return")), .key(KeyChord(modifiers: [], key: "pagedown")), .scroll(.up, amount: 3), .scroll(.down, amount: 3),
         .scroll(.left, amount: 3), .scroll(.right, amount: 3), .open(app: "Foo"), .wait(ms: 5), .say("x"), .ask("x"), .escalate, .done,
     ]
@@ -179,6 +208,9 @@ struct EnglishKitTextsTests {
             TerminalText.confirmationPrompt(request(.press(1), label: nil, role: nil)),
             TerminalText.confirmationPrompt(PlannerConfirmationText.request(summary: "x", appName: "Foo")),
             TerminalText.confirmationPrompt(PlannerConfirmationText.request(summary: "x", appName: "Foo", control: control)),
+            TerminalText.confirmationPrompt(PlannerConfirmationText.request(summary: "x", appName: "Foo", sentRead: .whole)),
+            TerminalText.confirmationPrompt(PlannerConfirmationText.request(summary: "x", appName: "Foo", sentText: "y", sentRead: .beginning)),
+            TerminalText.confirmationPrompt(PlannerConfirmationText.request(summary: "x", appName: "Foo", sentRead: .nothing)),
             TerminalText.clean("sk-ant-abc"),
         ]
     }
@@ -237,7 +269,7 @@ struct EnglishKitTextsTests {
         let codes: [(String, () -> String)] = [
             ("notSure", { Messages.ignoredNotSure }), ("busy", { Messages.ignoredWhileRunning }), ("overtaken", { Messages.ignoredTurnOver }),
             ("overtaken", { Messages.ignoredOvertaken }), ("rateLimited", { Messages.ignoredRateLimited }), ("queueFull", { Messages.ignoredQueueFull }),
-            ("confirmation", { Messages.ignoredDuringConfirmation }), ("locked", { Messages.ignoredLocked }),
+            ("confirmation", { Messages.ignoredDuringConfirmation }), ("locked", { Messages.ignoredLocked }), ("dictation", { Messages.ignoredAfterDictation }),
             ("tooShort", { Messages.ignored(.tooShort) }), ("approvalLike", { Messages.ignored(.approvalLike) }),
         ]
         for (code, reason) in codes {

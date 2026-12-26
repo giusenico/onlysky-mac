@@ -29,7 +29,7 @@ struct BarQueuedInstructionTests {
         #expect(bar.display?.content == before)
     }
 
-    @Test("Agisci while acting: shown when the bar comes back within 2.5 s, dropped after")
+    @Test("Agisci while acting: a small line of its own, under the task's lines when they come back within 2.5 s, dropped after")
     func whileActing() {
         let scheduler = ManualScheduler()
         let bar = BarModel(scheduler: scheduler)
@@ -37,7 +37,7 @@ struct BarQueuedInstructionTests {
         bar.apply(.heard("cerca i PDF"))
         bar.apply(.state(.acting))
         bar.apply(.instructionQueued("anche quelli di ieri"))
-        #expect(bar.display == nil)
+        #expect(bar.display?.content == BarContent(mark: .acting, text: "Aggiunto: «anche quelli di ieri»", emphasis: .quiet))
         scheduler.advance(by: 1)
         bar.apply(.state(.thinking))
         #expect(bar.display?.content.note == "Aggiunto: «anche quelli di ieri»")

@@ -219,7 +219,7 @@ struct ListeningLanguagesTests {
         transcriber.listen(for: [.english])
         try await transcriber.prepare()
         let partial = try await transcriber.transcribePartial(samples: audio())
-        #expect(partial == PartialTranscript(checked: checked("Open a."), matchesFinal: true))
+        #expect(partial == PartialTranscript(checked: checked("Open a.")))
         #expect(engine.calls.isEmpty)
 
         engine.setInstalled(true)
@@ -295,7 +295,7 @@ struct ListeningLanguagesTests {
         sleeper.gate.open()
         let partial = try await first.value
         #expect(partial.checked.transcript.text == "Scorri su")
-        #expect(!partial.matchesFinal)  // a final may hear the third
+        #expect(partial.doubt == "late or failed: apple en")  // a final may hear the third
         for _ in 0..<3 { #expect(try await transcriber.transcribe(samples: audio()).text == "Scorri su") }
         #expect(italian.finals == 3)
         english.release()
@@ -338,7 +338,7 @@ struct ListeningLanguagesTests {
         english.hear("Ah.", sure: 0.05)
         let kept = try await partial(0.9)
         #expect(kept.checked.transcript.language == "en")
-        #expect(!kept.matchesFinal)
+        #expect(kept.doubt == "language kept")
         #expect(try await transcriber.transcribe(samples: audio(0.9)).language == "it")
 
         // The same in another sentence, which owes nothing to this one.

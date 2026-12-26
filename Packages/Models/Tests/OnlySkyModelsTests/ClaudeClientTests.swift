@@ -23,6 +23,17 @@ struct ClaudeClientTests {
         #expect(recorder.usages == [usage])
     }
 
+    @Test("how much was written to the cache for an hour is told apart, also when the last count does not say it again")
+    func hourWrites() async throws {
+        let counts = #"{"input_tokens":30,"cache_creation_input_tokens":800,"cache_read_input_tokens":0,"output_tokens":5}"#
+        let body = SSE.messageStart(model: "claude-sonnet-5-6", input: 30, cacheWrite: 800, cacheWriteHour: 600) + SSE.textBlockStart() + SSE.textDelta("ecco") + SSE.blockStop()
+            + SSE.event("message_delta", #"{"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":\#(counts)}"#) + SSE.messageStop
+        let events = try await collect(makeClient(FakeHTTP(.sse(body))).stream(MessageRequest(model: "claude-sonnet-5-6", maxTokens: 1, messages: [.user("x")])))
+        #expect(events.contains(.usage(Usage(
+            model: "claude-sonnet-5-6", inputTokens: 30, cacheReadTokens: 0, cacheWriteTokens: 800, cacheWriteHourTokens: 600, outputTokens: 5
+        ))))
+    }
+
     @Test("an SSE event split across three chunks yields exactly one textDelta")
     func splitEventYieldsOneDelta() async throws {
         let stream = SSE.messageStart() + SSE.textBlockStart()

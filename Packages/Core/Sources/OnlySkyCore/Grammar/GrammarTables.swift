@@ -46,7 +46,8 @@ enum GrammarTables {
         add(["incolla", "incolla qui"], key([.cmd], "v"))
         add(["taglia"], key([.cmd], "x"))
         add(["annulla", "annulla l ultima azione"], key([.cmd], "z"))
-        add(["ripeti", "rifai"], key([.cmd, .shift], "z"))
+        // Not «ripeti»: after an answer it asks to hear it again (`RepeatPhrases` after a step).
+        add(["rifai"], key([.cmd, .shift], "z"))
         add(["salva", "salva il file"], key([.cmd], "s"))
         add(["salva con nome"], key([.cmd, .shift], "s"))
         add(["seleziona tutto"], key([.cmd], "a"))
@@ -63,6 +64,8 @@ enum GrammarTables {
         add(["premi esc", "premi escape", "esc"], key([], "escape"))
         add(["premi spazio"], key([], "space"))
         for (phrase, actions) in EnglishTables.certain { add([phrase], actions) }
+        // "Mission control" is the same in both languages.
+        for (phrase, actions) in MacPhrases.italian.certain.merging(MacPhrases.english.certain, uniquingKeysWith: { italian, _ in italian }) { add([phrase], actions) }
         return table
     }()
 
@@ -121,8 +124,7 @@ enum GrammarTables {
     /// After "scrivi"/"digita", a remainder starting like this is a request to compose, not text to type.
     static let typeRefusedFirstWords: Set<String> = ["a", "ad", "al", "allo", "alla", "ai", "agli", "alle"]
     static let typeRefusedPrefixes: [String] = [
-        "una mail", "un email", "una email", "un e mail", "una e mail", "un messaggio", "un sms", "una risposta",
-        "una lettera", "un post", "un commento", "un tweet", "una nota", "un promemoria",
+        "un e mail", "una e mail",
     ]
     /// A remainder where one of these is followed by an imperative verb (or by "poi"/"then") chains a second
     /// instruction ("scrivi ciao e vai a capo", "type hello and hit enter"): refused. "pane e vino" is kept.
@@ -148,7 +150,7 @@ enum GrammarTables {
         "of", "from", "in", "con", "with", "per", "for", "su", "sul", "sulla", "on", "file", "cartella", "documento",
         "documenti", "pagina", "sito", "link", "messaggio", "email", "scheda", "tab", "finestra", "window", "nuovo",
         "nuova", "new", "document", "folder", "page", "website", "site", "url", "cosa", "quello", "quella", "quelli", "quelle", "questo", "questa", "questi", "queste", "this",
-        "that", "it",
+        "that", "it", "a", "tutto", "tutti", "tutte",
     ]
     static let maxAppNameWords = 4
 

@@ -44,6 +44,8 @@ extension Session {
         shared.withLock { state in
             guard !state.stopped else { return }
             state.conversationUntil = until
+            // "More" is now about the reply.
+            state.repeatable = nil
         }
     }
 
@@ -60,7 +62,7 @@ extension Session {
 
     /// Listening off, the kill switch, `stop()`.
     func endConversation() {
-        shared.withLock { ($0.conversationUntil, $0.actedUntil) = (nil, nil) }
+        shared.withLock { ($0.conversationUntil, $0.actedUntil, $0.repeatable) = (nil, nil, nil) }
     }
 
     /// `context` as it is for the owner right after something was done for them (`noteActed`); nil when that does not count now: a
@@ -102,6 +104,8 @@ extension Session {
         shared.withLock { state in
             if pending {
                 state.confirmationPending = control
+                // What is to be read now is the panel.
+                numbersGiveWay(&state)
             } else if state.confirmationPending === control {
                 state.confirmationPending = nil
                 // What was said while the panel was up can be taken now.
@@ -165,6 +169,7 @@ extension Session {
             return (.accepted, claimNextInstruction(&state), waiter)
         }
         waiter?.noteInstruction()
+        if admission == .accepted { closeHelp() }
         if let next { runInstruction(next) }
         return admission
     }
@@ -323,6 +328,7 @@ extension Session {
             return claimNextInstruction(&state)
         }
         if let next { runInstruction(next) }
+        writeDictated()
     }
 
     /// Runs `item` as a turn (`claimNextInstruction` counted it as dispatched), unless the owner stopped everything or

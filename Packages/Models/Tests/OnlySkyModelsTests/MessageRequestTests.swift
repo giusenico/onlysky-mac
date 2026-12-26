@@ -39,6 +39,15 @@ struct MessageRequestTests {
         #expect(body["tools"] == nil)
     }
 
+    @Test("a system block that lasts an hour says so; one that lasts 5 minutes says nothing of it")
+    func cacheLifetime() throws {
+        let blocks: [MessageRequest.SystemBlock] = [.init("a", cacheBreakpoint: true, lastsAnHour: true), .init("b", cacheBreakpoint: true), .init("c", lastsAnHour: true)]
+        let system = try #require(try json(MessageRequest(model: "m", maxTokens: 1, system: blocks, messages: [.user("x")]))["system"] as? [[String: Any]])
+        #expect(system[0]["cache_control"] as? [String: String] == ["type": "ephemeral", "ttl": "1h"])
+        #expect(system[1]["cache_control"] as? [String: String] == ["type": "ephemeral"])
+        #expect(system[2]["cache_control"] == nil)
+    }
+
     @Test("optional fields are omitted when unset")
     func omittedFields() throws {
         let body = try json(MessageRequest(model: "m", maxTokens: 1, messages: [.user("x")]))

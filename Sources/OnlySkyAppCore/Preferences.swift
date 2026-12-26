@@ -48,7 +48,12 @@ public enum PreferenceKey {
     public static let quickReaction = SharedSettings.Key.quickReaction
     /// «Conferme»: Core's `SafetyProfile` raw value (default `relaxed`).
     public static let safetyProfile = SharedSettings.Key.safetyProfile
+    /// Bool: a soft sound when the approval panel appears (default on).
+    public static let approvalSound = "approval.sound"
+    /// Bool: the alerts are spoken too (default on).
+    public static let alertVoice = "alert.voice"
     public static let talkKeyCode = "talkKeyCode"
+    public static let typeShortcut = "typeShortcut"
     /// Where the owner wants the bar (`BarSlot`; absent: by itself) and how big its text (`BarTextSize`).
     public static let barPlace = "bar.place"
     public static let barTextSize = "bar.textSize"

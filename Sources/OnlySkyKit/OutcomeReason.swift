@@ -36,6 +36,8 @@ enum OutcomeReason: String, CaseIterable, Sendable {
     case ownerSpoke = "owner-spoke"
     /// Another text than the one the owner dictated (`TurnRun+Dictation`).
     case notTheirWords = "not-their-words"
+    /// An order for later, with another app, page or window in front than where it was given (`AlertPlace`).
+    case elsewhere = "elsewhere"
 
     /// The longest message kept in an entry.
     static let maxMessageLength = 200

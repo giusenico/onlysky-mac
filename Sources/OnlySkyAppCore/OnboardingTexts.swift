@@ -36,8 +36,8 @@ public enum OnboardingTexts {
     }
     static var voiceReady: String {
         tr(
-            "Voce pronta: tieni premuto il tasto per parlare, o attiva l'ascolto continuo dal menu.",
-            "Voice is ready: hold down the talk key and speak, or turn on continuous listening in the menu."
+            "Voce pronta: tieni premuto il tasto per parlare e di' «cosa posso dire?», o attiva l'ascolto continuo dal menu.",
+            "Voice is ready: hold down the talk key and say “what can I say?”, or turn on continuous listening in the menu."
         )
     }
     static var retry: String { tr("Riprova", "Try Again") }

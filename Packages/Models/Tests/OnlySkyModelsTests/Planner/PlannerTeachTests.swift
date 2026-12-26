@@ -110,7 +110,7 @@ struct PlannerTeachTests {
     func prompt() throws {
         let system = PlannerPrompt.system
         for line in [
-            "Showing, teaching and marking", "«insegnami a …»", "«Fallo tu»", "do not wait again", "Click nothing", "Otherwise act.",
+            "Showing, teaching and marking", "«insegnami a …»", "«Fallo tu»", "Click nothing", "Otherwise act.",
             "app's own formatting or drawing",
         ] {
             #expect(system.contains(line), "\(line)")

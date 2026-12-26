@@ -1,9 +1,10 @@
-// OnlySkyKit — the words of a sentence heard by the open microphone, when the recogniser may fail or never answer.
+// OnlySkyKit — the words of a sentence, when the recogniser may fail or never answer.
 //
 // Sentences are read one at a time, so one that never came back would hold every sentence after it, «fermati» among them. Each is
 // waited for as long as its audio lasts plus `recognitionSlackMs`; then it is given up and the recogniser restarted
 // (`SpeechRestarting`), and the next sentence is read by the new one. It is restarted too when `unreadLimit` sentences in a row had no
 // answer. The owner is told once, until it has worked again. A cancelled decode is not a failure; one cut by a restart is read again, once.
+// What was said with the talk key has the same limit (`endListening`).
 // Only counts and error types are logged, never what was said.
 import Foundation
 import OnlySkyContract
@@ -14,24 +15,32 @@ extension Session {
     static let unreadLimit = 2
     private static let recogniserLog = Logger(subsystem: "OnlySky", category: "Recogniser")
 
-    private enum Reading: Sendable {
-        case words(String)
+    enum Reading<Words: Sendable>: Sendable {
+        case words(Words)
         case failed(any Error)
+        /// The recogniser never answered: it needs a restart.
         case tooLong
+    }
+
+    /// What `recognise` makes of `seconds` of audio, waited for that long plus `recognitionSlackMs`, after a restart still going on.
+    func reading<Words>(of seconds: TimeInterval, _ recognise: @escaping @Sendable () async throws -> Words) async -> Reading<Words> {
+        await recogniserRestart.current?.wait()
+        let limit = seconds + Double(timing.recognitionSlackMs) / 1_000
+        let clock = SessionWait(timing: timing)
+        let reading = await awaitUnlessCancelled(fallback: Reading<Words>.failed(CancellationError()), racing: {
+            await clock.passed(limit) ? .tooLong : nil
+        }) {
+            do { return .words(try await recognise()) } catch { return .failed(error) }
+        }
+        if case .tooLong = reading {
+            Self.recogniserLog.error("The recogniser never answered: given up after \(limit, format: .fixed(precision: 1), privacy: .public) s")
+        }
+        return reading
     }
 
     /// What `segment` says, trimmed; nil when it could not be read.
     func read(_ segment: SpeechSegment, generation: Int, isSecondTime: Bool = false) async -> String? {
-        await recogniserRestart.current?.wait()
-        let transcriber = deps.transcriber
-        let limit = segment.duration + Double(timing.recognitionSlackMs) / 1_000
-        let clock = SessionWait(timing: timing)
-        let reading = await awaitUnlessCancelled(fallback: Reading.failed(CancellationError()), racing: {
-            await clock.passed(limit) ? .tooLong : nil
-        }) {
-            do { return .words(try await transcriber.transcribe(samples: segment.samples).text) } catch { return .failed(error) }
-        }
-        switch reading {
+        switch await reading(of: segment.duration, { [transcriber = deps.transcriber] in try await transcriber.transcribe(samples: segment.samples).text }) {
         case .words(let text):
             recogniserWorks(generation: generation)
             return text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -44,7 +53,6 @@ extension Session {
             recogniserFailed(isStuck: false, generation: generation)
             return nil
         case .tooLong:
-            Self.recogniserLog.error("The recogniser never answered: given up after \(limit, format: .fixed(precision: 1), privacy: .public) s")
             recogniserFailed(isStuck: true, generation: generation)
             return nil
         }
@@ -71,7 +79,11 @@ extension Session {
             }
             return isStuck || isFailing
         }
-        guard restarts, let transcriber = deps.transcriber as? any SpeechRestarting else { return }
+        if restarts { restartRecogniser() }
+    }
+
+    func restartRecogniser() {
+        guard let transcriber = deps.transcriber as? any SpeechRestarting else { return }
         recogniserRestart.begin(limit: Double(timing.recogniserRestartMs) / 1_000, clock: SessionWait(timing: timing)) {
             do { try await transcriber.restart() } catch {
                 Self.recogniserLog.error("The recogniser could not be restarted (\(String(reflecting: type(of: error)), privacy: .public))")

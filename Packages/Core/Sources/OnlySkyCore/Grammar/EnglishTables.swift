@@ -158,9 +158,10 @@ enum EnglishTables {
     /// go back", "just copy", "now press enter" are said to people.
     static let screenWords: Set<String> = [
         "tab", "window", "page", "screen", "fullscreen", "zoom", "reload", "refresh", "undo", "redo", "website", "webpage", "site", "browser", "scroll", "clipboard",
+        "windows", "desktop", "brightness", "screenshot", "downloads", "apps",
     ]
     /// Alone they are commands after "can you" as well.
-    static let clearSingleWords: Set<String> = ["undo", "redo", "reload", "refresh", "fullscreen", "zoom"]
+    static let clearSingleWords: Set<String> = ["undo", "redo", "reload", "refresh", "fullscreen", "zoom", "minimize", "minimise", "maximize", "maximise", "screenshot"]
     static let keyVerbs = Set(press)
 
     // MARK: Scrolling

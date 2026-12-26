@@ -14,6 +14,12 @@ struct PlannerToolCall: Equatable, Sendable {
     let input: JSONValue?
 
     var isComputerAction: Bool { toolset == PlannerPrompt.toolsetName }
+    /// One the host can get ready for while its input is written: it acts on the screen, and its input is short (a long one is
+    /// written for longer than what is read of the screen meanwhile is good for).
+    static func isShortAction(_ name: String, toolset: String?) -> Bool { toolset == PlannerPrompt.toolsetName && shortActions.contains(name) }
+    private static let shortActions: Set<String> = [
+        "left_click", "right_click", "middle_click", "double_click", "triple_click", "left_click_drag", "mouse_move", "key", "hold_key", "scroll",
+    ]
     /// It only looks or lets time pass.
     var isWaitOrScreenshot: Bool { isComputerAction && (name == "wait" || name == "screenshot") }
     var isAskUser: Bool { toolset == nil && name == PlannerPrompt.askToolName }
@@ -21,8 +27,11 @@ struct PlannerToolCall: Equatable, Sendable {
     var isConfirmation: Bool { toolset == nil && name == PlannerPrompt.confirmToolName }
     var isTellUser: Bool { toolset == nil && name == PlannerPrompt.tellToolName }
     var isReadText: Bool { toolset == nil && name == PlannerPrompt.readTextToolName }
+    var isLookAtDisplay: Bool { toolset == nil && name == PlannerPrompt.lookAtDisplayToolName }
     var isPointAt: Bool { toolset == nil && name == PlannerPrompt.pointToolName }
     var isWaitForUser: Bool { toolset == nil && name == PlannerPrompt.waitForUserToolName }
+    var isPath: Bool { toolset == nil && name == PlannerPrompt.pathToolName }
+    var isSetAlert: Bool { toolset == nil && name == PlannerPrompt.alertToolName }
     var isDraw: Bool { toolset == nil && name == PlannerPrompt.drawToolName }
 }
 
@@ -36,7 +45,7 @@ struct PlannerResponse: Sendable {
     /// Reads the whole stream. A tool call is identified by its tool_use block's own fields. Each text
     /// delta also goes to `onText` as it arrives: control and format characters replaced by spaces, at
     /// most `maxForwarded` characters in all. Each tool call goes to `onCall` once it is complete, its input parsed
-    /// (never from a response that was dropped).
+    /// (never from a response that was dropped); `onStart` hears that one that acts on the screen is being written (`isShortAction`).
     ///
     /// `use` is asked when the first tool call or text block is complete, and when the stream ends: false means
     /// the response was dropped meanwhile. Then, and when the task is cancelled before the response has ended, it
@@ -46,6 +55,7 @@ struct PlannerResponse: Sendable {
         maxForwarded: Int = PlannerMessages.defaultMaxReplyLength,
         use: () -> Bool = { true },
         onCall: (PlannerToolCall) -> Void = { _ in },
+        onStart: () async -> Void = {},
         onText: (String) async -> Void = { _ in }
     ) async throws -> PlannerResponse {
         var response = PlannerResponse()
@@ -64,6 +74,8 @@ struct PlannerResponse: Sendable {
                     forwarded += piece.count
                     if !piece.isEmpty { await onText(piece) }
                 }
+            case .callStarted(let name, let toolset):
+                if PlannerToolCall.isShortAction(name, toolset: toolset) { await onStart() }
             case .event(.toolUse(let id, _, let inputJSON)):
                 inputs[id] = inputJSON
             case .event(.usage):

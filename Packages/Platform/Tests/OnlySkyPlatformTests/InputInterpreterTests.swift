@@ -301,6 +301,34 @@ struct InputInterpreterReenableTests {
         #expect(interpreter.interpret(flags(down: false)) == [.talkUp])
     }
 
+    @Test("a look with the tap working: a hold whose release was swallowed ends, a real one goes on, and no press is made up")
+    func swallowedRelease() {
+        var flags: UInt64 = 0x80040
+        var interpreter = InputInterpreter(clock: { 0 }, currentFlags: { flags })
+        #expect(interpreter.releaseIfUp() == [])
+        #expect(interpreter.interpret(self.flags(down: true)) == [.talkDown])
+        #expect(interpreter.releaseIfUp() == [])
+        flags = 0x100
+        #expect(interpreter.releaseIfUp() == [.talkUp])
+        #expect(interpreter.releaseIfUp() == [])
+        // The release that was only late says nothing more.
+        #expect(interpreter.interpret(self.flags(down: false)) == [])
+        #expect(interpreter.interpret(self.flags(down: true)) == [.talkDown])
+    }
+
+    @Test("a hold that was typing still ends in silence, and of a talk key that is no modifier nothing is known")
+    func swallowedReleaseOfTyping() {
+        var typing = InputInterpreter(clock: { 0 }, currentFlags: { 0 })
+        _ = typing.interpret(flags(down: true))
+        #expect(typing.interpret(RawInputEvent(kind: .keyDown, keyCode: 41)).contains(.talkCancelled))
+        #expect(typing.releaseIfUp() == [])
+        #expect(typing.interpret(flags(down: true)) == [.talkDown])
+
+        var functionKey = InputInterpreter(talkKey: TalkKey(keyCode: 105), clock: { 0 }, currentFlags: { 0 })
+        #expect(functionKey.interpret(RawInputEvent(kind: .keyDown, keyCode: 105)) == [.talkDown])
+        #expect(functionKey.releaseIfUp() == [])
+    }
+
     @Test("a pending Escape does not pair with one after the re-enable")
     func escapeReset() {
         var now: Double = 0

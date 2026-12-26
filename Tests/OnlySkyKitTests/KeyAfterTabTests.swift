@@ -418,7 +418,7 @@ struct SearchFocusTests {
     func noPlanner() async {
         let rig = ChatInBrowser(.staysInTheChat, hasPlanner: false)
         #expect(await rig.search() == ChatInBrowser.opened)
-        #expect(rig.harness.events.failures == ["Firefox è aperto, ma non vedo dove scrivere la ricerca: mi fermo."])
+        #expect(rig.harness.events.failures == ["Firefox è aperto, ma non vedo dove scrivere: mi fermo."])
     }
 
     @Test("Stopped while it looks: no word is typed and no model is asked")

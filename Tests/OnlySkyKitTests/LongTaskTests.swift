@@ -20,7 +20,7 @@ struct LongTaskTests {
     func afterALimit() async {
         let harness = harness([.spend(sonnetSpend(usd: 0.6)), .request], limits: halfDollar)
         await harness.run(Sample.modelUtterance)
-        #expect(harness.journal.records.first?.error?.contains("Limite") == true)
+        #expect(harness.journal.records.first?.error?.contains("per un compito") == true)
         #expect(harness.session.inConversation(now: harness.clock.current))
     }
 
@@ -30,7 +30,7 @@ struct LongTaskTests {
         await harness.run(Sample.modelUtterance)
         #expect(harness.actor.performed == [PlannerSample.onSalva])
         #expect(harness.journal.records.first?.error == nil)
-        #expect(!harness.events.spoken.contains { $0.contains("Limite") })
+        #expect(!harness.events.spoken.contains { $0.contains("per un compito") })
     }
 
     @Test("Stopped by the owner: it is not")

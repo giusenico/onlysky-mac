@@ -50,6 +50,8 @@ public struct TurnRecord: Codable, Equatable, Sendable {
 /// Builds a `TurnRecord` while a turn runs, timing marks on a monotonic clock.
 public struct TurnRecorder: Sendable {
     public var record: TurnRecord
+    /// What the turn types is the owner's own text, or made of it: no `type` of it is journaled with its text.
+    public var hidesText = false
     private let speechEnd: ContinuousClock.Instant
 
     /// Create it when the talk key is released (`speechEnd`); set the utterance once transcribed.
@@ -83,7 +85,7 @@ public struct TurnRecorder: Sendable {
     /// For notes that are not an `ActionOutcome` ("denied: …", "dryRun", "declined"). The text of a `type`
     /// is replaced by `<redacted>` when `target` is secure or the note starts with "denied".
     public mutating func append(_ action: Action, outcome: String, target: UIElement? = nil) {
-        let redact = target.map(Self.isSecure) == true || outcome.lowercased().hasPrefix("denied")
+        let redact = hidesText || target.map(Self.isSecure) == true || outcome.lowercased().hasPrefix("denied")
         record.actions.append(Self.render(action, redactingText: redact))
         record.outcomes.append(outcome)
     }

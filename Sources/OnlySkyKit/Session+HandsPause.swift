@@ -47,7 +47,11 @@ extension Session {
         let now = timing.now()
         shared.withLock { state in
             state.handsPause?.lastInput = now
-            if isElsewhere { state.handsPause?.isLeft = true }
+            if isElsewhere {
+                state.handsPause?.isLeft = true
+                // «Annulla» is about what they wrote from here on.
+                state.folderUndo = []
+            }
         }
     }
 
@@ -65,13 +69,15 @@ extension Session {
         shared.withLock { $0.handsPause?.isLeft = true }
     }
 
-    /// The paused task waits for the owner's word; said if they were told otherwise.
-    func leavePaused() {
+    /// The paused task waits for the owner's word; said if they were told otherwise (true).
+    @discardableResult
+    func leavePaused() -> Bool {
         let wasAnnounced = shared.withLock { state -> Bool in
             defer { state.handsPause = nil }
             return state.handsPause?.task != nil
         }
         if wasAnnounced { emit(.voiceNotice(Messages.staysPaused)) }
+        return wasAnnounced
     }
 
     /// `turn`, suspended, is ending: whether its task, which was working in `bundleID`, goes on by itself.

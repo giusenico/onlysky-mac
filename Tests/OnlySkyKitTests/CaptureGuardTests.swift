@@ -29,7 +29,7 @@ struct CaptureGuardTests {
 
     @Test("The frontmost refusal uses that matching (a helper window of an excluded app is refused)")
     func refusalUsesMatching() {
-        let guardrail = CaptureGuard(excludedBundleIDs: Self.excluded, mainDisplayBounds: { PlannerSample.mainDisplay })
+        let guardrail = CaptureGuard(excludedBundleIDs: Self.excluded, displays: { DisplayLayout([PlannerSample.mainDisplay]) })
         let helper = Sample.snapshot(app: "1Password", bundleID: "com.1password.1password.helper", elements: PlannerSample.elements)
         let editor = Sample.snapshot(app: "TextEdit", bundleID: "com.apple.TextEdit", elements: PlannerSample.elements)
 

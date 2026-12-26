@@ -34,6 +34,16 @@ struct WindowTextCollector {
         return WindowText(text: walk.lines.joined(separator: "\n"), isComplete: walk.isComplete)
     }
 
+    /// The same for a window that is only looked at now and then (`AppWindowsReader`): with its title, and the site of its page.
+    func collectWithPage<Node: AXNode>(root: Node, maxCharacters: Int, deadline: TimeInterval, clock: @escaping () -> TimeInterval) -> (text: WindowText, page: String?)? {
+        guard let info = root.readInfo() else { return nil }
+        var walk = Walk(room: maxCharacters, deadline: deadline, clock: clock)
+        walk.wantsPage = true
+        walk.add([ElementText.clean(info.title ?? "")])
+        for child in info.children { walk.visit(child, depth: 0) }
+        return (WindowText(text: walk.lines.joined(separator: "\n"), isComplete: walk.isComplete), walk.page)
+    }
+
     private struct Walk {
         /// Characters still allowed, line breaks included.
         var room: Int
@@ -41,6 +51,9 @@ struct WindowTextCollector {
         let clock: () -> TimeInterval
         var lines: [String] = []
         var isComplete = true
+        /// The site of the first page there is, when it is wanted: it takes a call of its own.
+        var wantsPage = false
+        var page: String?
 
         /// Deeper than any window's tree: a tree that contains itself ends here.
         private static let maxDepth = 200
@@ -56,6 +69,7 @@ struct WindowTextCollector {
                 let text = Self.lines(node.readValue())
                 add(text.isEmpty ? [label] : text)
             case ElementRoles.webArea:
+                if wantsPage, page == nil { page = node.readAttribute(.url).flatMap(ElementCollector.pageHost) }
                 let text = Self.lines(node.readWholeText(maxCharacters: room + 1))
                 if text.isEmpty { visitChildren(info, depth: depth) } else { add(text) }
             case _ where ElementRoles.textInputs.contains(info.role):
@@ -73,7 +87,7 @@ struct WindowTextCollector {
             for child in info.children where isComplete { visit(child, depth: depth + 1) }
         }
 
-        private mutating func add(_ texts: [String]) {
+        mutating func add(_ texts: [String]) {
             for text in texts where !text.isEmpty && isComplete {
                 let available = room - (lines.isEmpty ? 0 : 1)
                 if text.count > available {

@@ -81,14 +81,14 @@ struct EmptyTableTests {
         #expect(harness.actor.performed == (mode == .act ? [PlannerSample.onSalva] : []))
     }
 
-    @Test("By screenshot too: never an excluded app, one nobody can name, or a window off the main display", arguments: [
+    @Test("By screenshot too: never an excluded app, one nobody can name, or a window off the screen", arguments: [
         (Self.window("com.1password.1password", "1Password"), Messages.captureExcludedApp("1Password")),
         (Self.window("com.1password.1password.helper", "1Password"), Messages.captureExcludedApp("1Password")),
         (Self.window("local.onlysky.app", "OnlySky"), Messages.captureExcludedApp("OnlySky")),
         (Self.window("", "Senza nome"), Messages.captureExcludedApp("Senza nome")),
         (Self.window(" ", ""), Messages.captureExcludedApp("")),
-        (Self.window(frame: CGRect(x: 1_300, y: 0, width: 900, height: 700)), Messages.windowOffMainDisplay),
-        (Self.window(frame: .zero), Messages.windowOffMainDisplay),
+        (Self.window(frame: CGRect(x: 1_300, y: 0, width: 900, height: 700)), Messages.windowOffScreen),
+        (Self.window(frame: .zero), Messages.windowOffScreen),
     ])
     func refused(front: FrontWindow, message: String) async {
         let planner = FakePlanner([.capture, .perform(PlannerSample.onSalva)])

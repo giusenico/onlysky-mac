@@ -249,6 +249,24 @@ struct CursorGestureTests {
         }
     }
 
+    @Test("A stroke: along its points, beside them, in about the stroke's time; never over either end")
+    func stroke() throws {
+        let rig = CursorRig()
+        let corner = [StrokePoint(x: 300, y: 300), StrokePoint(x: 900, y: 300), StrokePoint(x: 900, y: 700)]
+        let stroke = Action.stroke(points: corner, holdMs: 0, smooth: false, modifiers: [])
+        rig.perform(stroke, frame: nil)
+        let start = try #require(rig.frame)
+        rig.settle()
+        #expect(rig.model.display?.isGliding == false)
+        let frames = rig.published.compactMap { $0.display?.frame }
+        // It turned where the stroke turns: a straight way from end to end would pass far from there.
+        let turn = CGPoint(x: start.minX + 600, y: start.minY)
+        #expect(frames.contains { hypot($0.minX - turn.x, $0.minY - turn.y) < 2 })
+        #expect(frames.allSatisfy { frame in rig.boxes.allSatisfy { !frame.intersects($0) } })
+        #expect(rig.model.display?.appearance == 1)
+        #expect(rig.scheduler.pendingCount == 0)
+    }
+
     @Test("A drag under Reduce Motion: it appears by the end")
     func dragReduceMotion() throws {
         let rig = CursorRig(reduceMotion: true)
@@ -318,11 +336,16 @@ struct CursorSafetyTests {
                 let x = Int(frame.midX)
                 let y = Int(frame.midY)
                 let action: Action
-                switch Int.random(in: 0..<5, using: &random) {
+                switch Int.random(in: 0..<6, using: &random) {
                 case 0: action = .press(1)
                 case 1: action = .clickPoint(x: x, y: y)
                 case 2: action = .pointerClick(x: x, y: y, button: .right, count: Int.random(in: 1...3, using: &random), modifiers: [])
                 case 3: action = .movePointer(x: x, y: y)
+                case 4:
+                    let more = (0..<Int.random(in: 0...30, using: &random)).map { _ in
+                        StrokePoint(x: Int.random(in: 30...1410, using: &random), y: Int.random(in: 30...870, using: &random))
+                    }
+                    action = .stroke(points: [StrokePoint(x: x, y: y)] + more, holdMs: 0, smooth: false, modifiers: [])
                 default:
                     action = .drag(fromX: x, fromY: y, toX: Int.random(in: 30...1410, using: &random), toY: Int.random(in: 30...870, using: &random), modifiers: [])
                 }

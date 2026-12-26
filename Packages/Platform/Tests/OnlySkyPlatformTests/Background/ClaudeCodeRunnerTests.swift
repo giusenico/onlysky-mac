@@ -191,7 +191,7 @@ struct ClaudeCodeRunnerTests {
         runner.cancel()
         var rest: [BackgroundTaskUpdate] = []
         while let update = await iterator.next() { rest.append(update) }
-        #expect(rest == [.init(kind: .failed, text: "Attività annullata.")])
+        #expect(rest == [.init(kind: .failed, text: "Compito annullato.")])
         let process = try #require(launcher.processes.first)
         #expect(process.terminateCount == 1)
     }

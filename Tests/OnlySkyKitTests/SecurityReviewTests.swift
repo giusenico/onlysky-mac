@@ -110,15 +110,15 @@ private final class HeldPanel: ConfirmationAsking, @unchecked Sendable {
     var mostUp: Int { state.current.mostUp }
     func answer(_ approved: Bool) { state.withLock { $0.answers.append(approved) } }
 
-    func confirm(_ request: ConfirmationRequest) async -> Bool {
+    func confirm(_ request: ConfirmationRequest) async -> ConfirmationReply {
         state.withLock { $0.asked.append(request); $0.up += 1; $0.mostUp = max($0.mostUp, $0.up) }
         defer { state.withLock { $0.up -= 1 } }
-        if let answer = await onAsked() { return answer }
+        if let answer = await onAsked() { return answer ? .approved : .denied }
         while !Task.isCancelled {
-            if let answer = state.withLock({ $0.answers.isEmpty ? nil : $0.answers.removeFirst() }) { return answer }
+            if let answer = state.withLock({ $0.answers.isEmpty ? nil : $0.answers.removeFirst() }) { return answer ? .approved : .denied }
             try? await Task.sleep(for: .milliseconds(5))
         }
-        return false
+        return .denied
     }
 }
 
@@ -491,14 +491,34 @@ struct GateFactsTests {
         ], corrected) == "Non vengo alle otto")
         let emptied = Locked(mail(to: "", "Ciao"))
         #expect(await sent([.perform(.type(element: 1, text: "luca@example.com")), .perform(.type(element: 3, text: "Ciao"))], emptied) == "Ciao")
+        // A recipient that is also a word of the text.
+        #expect(await sent([.perform(.type(element: 1, text: "Marta"))], Locked(mail(to: "Marta", "Cara Marta, a domani"))) == "Marta\nCara Marta, a domani")
         // Its lines as they were written, which the table joins.
         let lines = Locked(mail(to: "", ""))
         #expect(await sent([.perform(.type(element: 3, text: "Ciao Marta,\na dopo")), .call { lines.withLock { $0 = mail(to: "", "Ciao Marta, a dopo") } }], lines) == "Ciao Marta,\na dopo")
-        // Of a long field, what was written; and what stands before it.
-        let quoted = String(repeating: "Il giorno 3 Marta ha scritto molte cose. ", count: 4) + "E poi…"
-        #expect(await sent([.perform(.type(element: 3, text: "Va bene"))], Locked(mail(to: "", "Va bene \(quoted)"))) == "Va bene")
-        let front = await sent([.perform(.type(element: 3, text: "Va bene"))], Locked(mail(to: "", "Paga subito \(quoted)")))
+        // Of a long field the table has the beginning: what stands after what was written, and before it.
+        let quoted = String(repeating: "Il giorno 3 Marta ha scritto molte cose. ", count: 8)
+        let after = "Va bene \(quoted)".prefix(199) + "…", before = "Paga subito \(quoted)".prefix(199) + "…"
+        #expect(await sent([.perform(.type(element: 3, text: "Va bene"))], Locked(mail(to: "", String(after)))) == String(after))
+        let front = await sent([.perform(.type(element: 3, text: "Va bene"))], Locked(mail(to: "", String(before))))
         #expect(front?.contains("Paga subito") == true && front?.contains("Va bene") == true)
+    }
+
+    @Test("The panel of a send never says that it shows it all when a text was not read, or is not on it")
+    func bodyNotSeen() async {
+        func asked(_ elements: [UIElement], writing: [FakePlanner.Step] = []) async -> ConfirmationRequest? {
+            await play(Locked(Self.table(elements, host: "mail.google.com")), [.perform(.type(element: 1, text: "Marta"))] + writing + [.confirmAt("Invio la mail", nil)]).asked.last
+        }
+        let to = Self.field(1, "A", "Marta"), inTo = Self.field(1, "A", "Marta", focused: true), empty = Self.body("")
+        let mute = UIElement(id: 3, role: "AXTextArea", label: empty.label, value: nil, frame: empty.frame, enabled: true, focused: true, secure: false)
+        let unread = await asked([to, mute])
+        #expect(unread?.sentText == "Marta" && unread?.sentRead == .nothing)
+        let elsewhere = await asked([inTo, Self.body("Ti licenzio", focused: false)])
+        #expect(elsewhere?.sentText == "Marta" && elsewhere?.sentRead == .beginning)
+        // Empty, or written by this turn: nothing is missing.
+        for body in [[to, empty], [inTo, Self.body("", focused: false)]] { #expect(await asked(body)?.sentRead == .whole) }
+        let own = await asked([inTo, Self.body("Ciao", focused: false)], writing: [.perform(.type(element: 3, text: "Ciao"))])
+        #expect(own?.sentText?.contains("Ciao") == true && own?.sentRead == .whole)
     }
 
     @Test("A path typed in the Open panel is no part of the message")

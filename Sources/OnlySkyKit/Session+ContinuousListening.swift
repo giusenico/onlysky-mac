@@ -89,16 +89,19 @@ extension Session {
             shared.withLock {
                 $0.enrolment?.startedListening = false
                 $0.board?.startedListening = false
+                $0.dictation?.startedListening = false
             }
             try await startContinuousListening(byOwner: true)
         } else {
+            // Nothing is heard any more: a dictation says that it is over.
+            shared.withLock { _ = endDictation(.said, in: &$0) }
             await turnOffContinuousListening(reason: nil)?.value
         }
     }
 
     // MARK: - On and off
 
-    /// `byOwner`: with no microphone there it is waited for. Else (a voice to learn, the board) it just did not start.
+    /// `byOwner`: with no microphone there it is waited for. Else (a voice to learn, the board, a dictation) it just did not start.
     func startContinuousListening(byOwner: Bool = false) async throws {
         guard let listener = deps.continuousListener else {
             throw failToStart(Messages.listeningUnavailable)
@@ -121,6 +124,7 @@ extension Session {
         let segments = listener.segments
         let readsPartials = configurePartials(listener)
         let partials = listener.partials
+        (listener as? SilenceTelling)?.tellSilence { [weak self] in self?.microphoneIsSilent(generation: generation) }
         do {
             try await listener.start()
         } catch {
@@ -128,6 +132,8 @@ extension Session {
             let message = Messages.listeningNotStarted(error)
             let run = shared.withLock { state -> VoiceEnrolment? in
                 guard state.openMic.generation == generation else { return nil }
+                // A speech that began meanwhile muted it.
+                if state.openMic.speaking > 0 { listenerCalls.enqueue { await listener.setMuted(false) } }
                 _ = state.openMic.reset(to: .failed(message))
                 emit(.continuousListening(.failed(message)))
                 endDrawing(why: message, in: &state)
@@ -184,6 +190,7 @@ extension Session {
                 clearPartialOnBar(&state)
                 releaseSpeechHold(segment: nil, in: &state)
                 endDrawing(why: nil, in: &state)
+                endDictation(.stopped, in: &state)
                 let receiver = state.openMic.reset(to: .off)
                 // Listening off ends the conversation window too.
                 state.conversationUntil = nil
@@ -195,9 +202,15 @@ extension Session {
         }
         guard let (receiver, muted) = taken else { return nil }
         receiver?.cancel()
-        return listenerCalls.enqueue {
+        tellOfUnheardSounds()
+        return giveBackMicrophone(listener, muted: muted)
+    }
+
+    /// The microphone is given back. `muted`: a speech in progress muted it, and the next listening session starts unmuted.
+    @discardableResult
+    private func giveBackMicrophone(_ listener: any ContinuousListening, muted: Bool) -> Task<Void, Never> {
+        listenerCalls.enqueue {
             await listener.stop()
-            // A speech in progress muted it: the next listening session starts unmuted.
             if muted { await listener.setMuted(false) }
         }
     }
@@ -207,6 +220,15 @@ extension Session {
             for await partial in partials {
                 self?.heardPartial(partial, generation: generation)
             }
+        }
+    }
+
+    /// Said once in a listening session: the owner may have muted it on purpose. It is not lost, and listening goes on.
+    private func microphoneIsSilent(generation: Int) {
+        shared.withLock { state in
+            guard state.openMic.generation == generation, state.openMic.status == .on, !state.openMic.saidItIsSilent else { return }
+            state.openMic.saidItIsSilent = true
+            emit(.voiceNotice(Messages.microphoneSilent))
         }
     }
 
@@ -336,43 +358,50 @@ extension Session {
         let wanted = shared.withLock { state -> Bool? in
             guard state.openMic.generation == generation, state.openMic.status == .on, !state.stopped else { return nil }
             guard !state.openMic.isLost else { return true }
-            return state.enrolment?.startedListening != true && state.board?.startedListening != true
+            return state.enrolment?.startedListening != true && state.board?.startedListening != true && state.dictation?.startedListening != true
         }
         guard let wanted else { return false }
         guard wanted else {
             endListening(because: Messages.listeningEnded, generation: generation)
             return false
         }
-        let run = shared.withLock { state -> VoiceEnrolment? in
-            guard state.openMic.generation == generation, state.openMic.status == .on, !state.openMic.isLost else { return nil }
+        let (run, wasDictating) = shared.withLock { state -> (VoiceEnrolment?, Bool) in
+            guard state.openMic.generation == generation, state.openMic.status == .on, !state.openMic.isLost else { return (nil, false) }
+            let wasDictating = state.dictation != nil
             state.openMic.isLost = true
             clearPartialOnBar(&state)
             releaseSpeechHold(segment: nil, in: &state)
             endDrawing(why: Messages.listeningLost, in: &state)
+            endDictation(.noMicrophone, in: &state)
             state.openMic.watch?.stop()
             state.openMic.watch = nil
             saysItIsComingBack(&state)
-            emit(.voiceNotice(Messages.listeningLost))
-            return takeEnrolment(&state)
+            if !wasDictating { emit(.voiceNotice(Messages.listeningLost)) }
+            return (takeEnrolment(&state), wasDictating)
         }
+        if wasDictating { sayDictationEnded(.noMicrophone) }
         run?.finish(.failed(Messages.enrolmentMicrophoneOff))
         return true
     }
 
     /// Off for good, with the reason.
     private func endListening(because reason: String, generation: Int) {
-        let ended = shared.withLock { state -> Bool in
-            guard state.openMic.generation == generation, state.openMic.status == .on else { return false }
+        let ended = shared.withLock { state -> (muted: Bool, wasDictating: Bool)? in
+            guard state.openMic.generation == generation, state.openMic.status == .on else { return nil }
+            let ended = (state.openMic.speaking > 0, state.dictation != nil)
             clearPartialOnBar(&state)
             releaseSpeechHold(segment: nil, in: &state)
             endDrawing(why: reason, in: &state)
+            endDictation(.noMicrophone, in: &state)
             _ = state.openMic.reset(to: .failed(reason))
             emit(.continuousListening(.failed(reason)))
-            return true
+            return ended
         }
-        guard ended else { return }
+        guard let (muted, wasDictating) = ended else { return }
+        if wasDictating { sayDictationEnded(.noMicrophone) }
+        tellOfUnheardSounds()
         shared.withLock { takeEnrolment(&$0) }?.finish(.failed(Messages.enrolmentMicrophoneOff))
-        if let listener = deps.continuousListener { listenerCalls.enqueue { await listener.stop() } }
+        if let listener = deps.continuousListener { giveBackMicrophone(listener, muted: muted) }
     }
 
     /// A capture that lasted this long was a good one. Longer than one with no sound in it is given (`VADContinuousListener`).
@@ -443,44 +472,73 @@ extension Session {
     /// Speaks `text` without waiting (callers emit `.spoke` themselves) when `deps.spokenReplies`; otherwise
     /// does nothing at all: the reply is only written. While listening the microphone is muted first and
     /// unmuted `listeningUnmuteDelayMs` after the last speech ends; what was said counts as OnlySky's own voice
-    /// for `selfEchoWindowMs` after it ends, listening or not.
-    func say(_ text: String) {
-        guard deps.spokenReplies else { return }
+    /// for `selfEchoWindowMs` after it ends, listening or not. `evenIfWritten`: the owner has asked to be told of it (`Session+Alerts`).
+    func say(_ text: String, evenIfWritten: Bool = false) {
+        guard deps.spokenReplies || evenIfWritten else { return }
+        voice(text)
+    }
+
+    /// The same whatever the setting. `isWanted` is asked right before it is said (`Session+ReadAloud`).
+    @discardableResult
+    func voice(_ text: String, isWanted: @escaping @Sendable () -> Bool = { true }) -> Task<Void, Never> {
         let speaker = deps.speaker
-        let listener = deps.continuousListener
         let timing = self.timing
         let window = Double(timing.selfEchoWindowMs) / 1_000
         let now = timing.now()
-        let calls = listenerCalls
-        let mute = shared.withLock { state -> (generation: Int, done: Task<Void, Never>)? in
+        let mute = shared.withLock { state -> OwnSoundMute? in
             state.openMic.noteSpoken(text, now: now, window: window)
-            guard let listener, state.openMic.isActive else { return nil }
-            // Muting discards the sentence being heard.
-            dropOpenPartial(&state)
-            state.openMic.speaking += 1
-            return (state.openMic.generation, calls.enqueue { await listener.setMuted(true) })
+            state.alerts.voices += 1
+            return muteForOwnSound(&state)
         }
-        Task { [weak self] in
+        return Task { [weak self] in
             await mute?.done.value
-            await speaker.speak(text)
+            if isWanted() { await speaker.speak(text) }
             guard let self else { return }
-            self.shared.withLock { $0.openMic.extendSpoken(text, now: timing.now(), window: window) }
-            guard let listener, let mute else { return }
-            await timing.sleep(timing.listeningUnmuteDelayMs)
             self.shared.withLock { state in
-                // Switched off meanwhile: turning off already unmuted it.
-                guard state.openMic.generation == mute.generation else { return }
-                state.openMic.speaking = max(0, state.openMic.speaking - 1)
-                guard state.openMic.speaking == 0 else { return }
-                calls.enqueue { await listener.setMuted(false) }
+                state.openMic.extendSpoken(text, now: timing.now(), window: window)
+                state.alerts.voices -= 1
             }
+            await endMute(mute)
         }
     }
 
-    /// Interrupts OnlySky's voice (barge-in, stop, cancel). With written replies nothing is ever spoken, so
-    /// the speaker is not called.
+    /// Under the lock: words are being said to the Mac, or a dictation goes on and the next ones may come at any moment. What OnlySky would say of its
+    /// own accord is only written: muted for it, the microphone would lose them.
+    func isListenedTo(_ state: Shared, isHearing: Bool) -> Bool {
+        state.dictation != nil || isHearing || state.openMic.partial != nil || state.capture != nil
+    }
+
+    /// Under the lock: from here to `endMute` the open microphone hears neither words nor sounds, for OnlySky is about to be heard. The sentence
+    /// being heard is discarded. Nil: it is off.
+    func muteForOwnSound(_ state: inout Shared) -> OwnSoundMute? {
+        guard let listener = deps.continuousListener, state.openMic.isActive else { return nil }
+        dropOpenPartial(&state)
+        state.openMic.speaking += 1
+        return OwnSoundMute(generation: state.openMic.generation, done: listenerCalls.enqueue { await listener.setMuted(true) })
+    }
+
+    /// The sound is over, its echo in a moment.
+    func endMute(_ mute: OwnSoundMute?) async {
+        guard let mute, let listener = deps.continuousListener else { return }
+        await timing.sleep(timing.listeningUnmuteDelayMs)
+        shared.withLock { state in
+            // Switched off meanwhile: turning off already unmuted it.
+            guard state.openMic.generation == mute.generation else { return }
+            state.openMic.speaking = max(0, state.openMic.speaking - 1)
+            guard state.openMic.speaking == 0 else { return }
+            listenerCalls.enqueue { await listener.setMuted(false) }
+        }
+    }
+
+    /// Interrupts OnlySky's voice (barge-in, stop, cancel). With written replies nothing is spoken but an alert and a text the owner asked to
+    /// hear, so without one the speaker is not called.
     func stopSpeech() {
-        guard deps.spokenReplies else { return }
+        let (reading, isHeard) = shared.withLock { state in
+            defer { state.reading = nil }
+            return (state.reading?.task, state.alerts.voices > 0)
+        }
+        reading?.cancel()
+        guard deps.spokenReplies || reading != nil || isHeard else { return }
         deps.speaker.stop()
     }
 
@@ -494,7 +552,8 @@ extension Session {
 
     private func heard(_ segment: SpeechSegment, generation: Int) {
         var item = HeardSegment(segment: segment, speechEnd: .now, heardAt: timing.now())
-        let limit = timing.openMicBacklog
+        // Of a text that is being dictated no sentence is dropped.
+        let limit = isDictating ? timing.dictationBacklog : timing.openMicBacklog
         // The listener delivered this sentence: its partials are the ones whose segment is no longer open.
         let open = deps.continuousListener?.openSegmentID
         let startProcessor = shared.withLock { state -> Bool in
@@ -593,7 +652,12 @@ extension Session {
         speaker?.textRead(at: heardAt)
         guard !text.isEmpty, isListening(generation), !shared.withLock({ $0.openMic.isOwnVoice(text, now: heardAt) }) else { return }
         if let speaker { noteWords(of: speaker) }
-        if isWaitForPausedTask(text) { return }
+        noteWordOverNumbers()
+        // In a dictation «aspetta» is text: it keeps the paused task waiting all the same.
+        if isWaitForPausedTask(text), !isDictating { return }
+        // To something that rings, by whoever says it, on a locked Mac too (`Session+Ring`).
+        if await quietsRing(text, by: speaker, afterItsStop: item.partial?.stoppedAt != nil) { return }
+        if await snoozesRing(text, by: speaker, generation: generation) { return }
         let filter = OpenMicFilter()
         var note = Self.listeningNote(item.partial, final: text, speaker: speaker) ?? ListeningNote()
         note.peopleTalking = peopleTalking(now: heardAt)
@@ -601,7 +665,10 @@ extension Session {
         var recorder = TurnRecorder(utterance: text, startedAt: item.heardAt, speechEnd: item.speechEnd)
         recorder.mark(.speechEnd, at: item.speechEnd)
         recorder.mark(.transcript)
-        let stopsListening = filter.isStopListening(text)
+        // In a call «disattiva il microfono» is about the call's, whoever it is said to, and one behind the app in front counts.
+        let isForCall = filter.isStopListening(text) && CallPhrases.isOrder(text) ? await isForCall(text) : false
+        guard isListening(generation) else { return }
+        let stopsListening = filter.isStopListening(text) && !isForCall
         // Its partial already stopped the running turn: only what follows the stop word starts anything.
         if let ownerActs = item.partial?.stoppedAt, !stopsListening {
             // Of a locked Mac only that stop counts, as below.
@@ -613,13 +680,13 @@ extension Session {
             return
         }
         // Stop words are anybody's; everything else may be the owner's alone.
-        let (runsNow, onlyDraws) = shared.withLock { state in
+        let (runsNow, writesOrDraws) = shared.withLock { state in
             let runs = Self.turnRunning(state)
-            return (runs, !runs && state.background == nil && state.board?.isDrawing == true)
+            return (runs, !runs && (state.dictation != nil || state.board?.isDrawing == true))
         }
-        // With no task to stop, a stop word stops the drawing: the board stays (`Session+Board`).
-        if onlyDraws, [text, Self.bareWords(text)].contains(where: { deps.router.grammar.isStop($0, whileRunning: false) }) {
-            stopDrawing()
+        // With no task to stop, a stop word is for the dictation or the drawing, and needs no turn.
+        if writesOrDraws, let stop = [text, Self.bareWords(text)].first(where: { deps.router.grammar.isStop($0, whileRunning: false) }) {
+            if let line = stopWhatGoesOn(stop, turnStopped: false, heard: true) { announce(line) }
             return
         }
         if !runsNow, stopsMemoryQuestion(text) { return }
@@ -642,16 +709,23 @@ extension Session {
                 return
             }
         }
+        // In a dictation it is for nobody else, and it would be written.
+        if isForCall, isDictating {
+            announce(Messages.callIsBehind)
+            return
+        }
         // «Smettila di ascoltare» / «Stop ascolto»: the microphone goes off, even when the sentence's first partial
         // («Smettila.», «Stop.») already stopped the running turn as a stop word.
         if stopsListening {
+            closeHelp()
+            ownerIsHeard()
             turnOffContinuousListening(reason: nil)
             announce(Messages.listeningOffBySpeech)
             return
         }
         // Whoever is near a locked Mac is not known to be its owner. A stop is obeyed all the same (the task may still be running).
         if deps.screenIsLocked?() == true {
-            let runs = shared.withLock { Self.turnRunning($0) || $0.background != nil }
+            let runs = shared.withLock { Self.turnRunning($0) || !$0.background.isEmpty }
             if runs, deps.router.grammar.isStop(text, whileRunning: runsNow) {
                 dispatch(text, recorder: recorder, ownerActs: nil, startedWhileRunning: runsNow, listening: note)
             } else {
@@ -659,21 +733,30 @@ extension Session {
             }
             return
         }
+        // While a dictation goes on, what is said is its text (`Session+DictationMode`), but a stop is for the task that runs: one word may be over
+        // before any partial of it.
+        let stopsTask = runsNow && deps.router.grammar.isStop(text, whileRunning: true)
+        if !stopsTask, await dictationTakes(text) { return ownerIsHeard() }
+        if followsCutDictation(text) { return ignore(text, Messages.ignoredAfterDictation, wasForIt: false) }
         if Conversation.saysName(text) { endPeopleTalking() }
 
         let now = timing.now()
         var context = openMicContext(now: now)
         // A stop or anything else the owner does before the sentence is a turn drops it (`submit`), never a stop word.
-        let (background, ownerActs) = shared.withLock { ($0.background != nil, $0.instructions.ownerActs) }
+        let (background, ownerActs) = shared.withLock { (!$0.background.isEmpty, $0.instructions.ownerActs) }
         let running = context.turnRunning
         // «Ascolta solo me», «ascolta tutti»: never a turn, an instruction for the running one or a label to click.
         if let mode = speakerMode(text) {
             if running || background, let stop = stopWord(inFrontOf: text) {
                 dispatch(stop, recorder: recorder.saying(stop), ownerActs: nil, startedWhileRunning: running, listening: note)
             }
+            ownerIsHeard()
             await switchBySpeech(to: mode, text, speaker: speaker, generation: generation)
             return
         }
+        if await takesNumbersBySpeech(
+            text, item: item, recorder: recorder, note: note, running: running, speaker: speaker, generation: generation
+        ) { return ownerIsHeard() }
         if await takesOwnWordsBySpeech(text, context: context, speaker: speaker, generation: generation) { return }
         // «Lascia stare, ricorda che…» in one breath, with no partial that stopped the task first.
         if let own = ownWordsAfterDrop(text) {
@@ -685,10 +768,11 @@ extension Session {
             }
         }
         // While the live board draws, what is said is for the diagram (`Session+Board`).
-        if boardTakes(text, segment: item.partial?.id, running: running) { return }
+        if boardTakes(text, segment: item.partial?.id, running: running) { return ownerIsHeard() }
         // While a turn runs «annulla» stops it too. With only a background task, which works out of sight, the always-stop words stop it,
-        // «annulla» would be Undo and is dropped, and the rest is heard as with nothing running.
-        if running || background, deps.router.grammar.isStop(text, whileRunning: running) {
+        // «annulla» would be Undo and is dropped (unless it is for a folder task that has ended), and the rest is heard as with nothing running.
+        // So does one right after an alert has done something: it is about that (`takeStopped`).
+        if running || background || shared.withLock({ hasJustActed($0, now: now) }), deps.router.grammar.isStop(text, whileRunning: running) {
             dispatch(text, recorder: recorder, ownerActs: nil, startedWhileRunning: running, listening: note)
             return
         }
@@ -696,8 +780,13 @@ extension Session {
             await heardWhileRunning(text, context: context, recorder: recorder, generation: generation, speaker: speaker)
             return
         }
-        if background, deps.router.grammar.isStop(text, whileRunning: true) {
+        if background, !canUndoFolderWork, deps.router.grammar.isStop(text, whileRunning: true) {
             ignore(text, Messages.ignoredWhileRunning)
+            return
+        }
+        // «Aprilo», right after a background task ended: with nobody else talking it can only be about what the task wrote.
+        if let wanted = taskResult(text), wanted.request.task != nil || !peopleTalking(now: now) {
+            dispatch(text, recorder: recorder, ownerActs: ownerActs, listening: note)
             return
         }
         // «Sì» or «no» to OnlySky's offer to look at the screen: only that, and only looking comes of it.
@@ -710,6 +799,11 @@ extension Session {
             return
         case nil:
             break
+        }
+        // «Ancora», right after a step of OnlySky's.
+        if repeats(text, now: now) != nil {
+            dispatch(text, recorder: recorder, ownerActs: ownerActs, listening: note)
+            return
         }
         if ownerMatters(text, context: context), await speaker?.verdict(timing: timing) == .owner {
             guard admissible(text, generation: generation) else { return }
@@ -725,6 +819,7 @@ extension Session {
             if afterActing(openMicContext(now: timing.now()), now: timing.now()) != nil { verdict = .command }
         }
         if verdict != .command, isNextOrder(text, now: now) { verdict = .command }
+        if isForCall { verdict = .likelyCommand }
         // «Sì» to «Vuoi che aggiunga un titolo?», said by a reply.
         if let answer = replyAnswer(text, verdict: verdict, now: now) {
             let prepared = answer == .request ? await preparedScreen(for: text, early: item.partial?.early) : nil
@@ -771,8 +866,10 @@ extension Session {
     ) async {
         // The turn it is for, and the queue's epoch: a stop, a takeover or a new command while it is judged drops it.
         let ticket = instructionTicket()
+        if changesSteadyScroll(text) { return }
         // Guide mode: «fatto» while OnlySky waits for the owner's step is that step done (`TurnRun+Guidance`).
         if answersGuidedWait(text) { return }
+        if startsDictationLater(text) { return }
         let filter = OpenMicFilter()
         // «Invia pure», with the button to click in front: neither a click nor something more to do, which would ask again.
         if isConfirmationPending, filter.onlyApproves(text) {
@@ -816,6 +913,8 @@ extension Session {
             }
         } else if let order = boardOrder(text) {
             followBeside(order, text)
+        } else if takesSound(text, recorder: recorder) {
+            return
         } else if takesTalkRoute(text, whileRunning: true) {
             talkBeside(text, admission: .request, recorder: recorder, ticket: ticket, speaker: speaker)
         } else {
@@ -902,6 +1001,14 @@ extension Session {
     private func heardAfterItsStop(
         _ text: String, recorder: TurnRecorder, generation: Int, ownerActs: Int, speaker: SentenceSpeaker?
     ) async {
+        // Its first word stopped the turn alone.
+        let bare = Self.bareWords(text)
+        if deps.router.grammar.stopsEverything(bare), let line = stopWhatGoesOn(bare, turnStopped: true, heard: true) {
+            announce(line)
+            return
+        }
+        // «Ferma il compito delle ricette»: those behind go on, but the one it names. ("Stop the task" was all said to the turn.)
+        if !deps.router.grammar.isStop(text, whileRunning: true), isAboutRunningTasks(text), stopsBackgroundTasks(text) { return }
         let filter = OpenMicFilter()
         let (mode, request) = (speakerMode(text), filter.replacement(in: text))
         if mode != nil || request != nil {
@@ -912,9 +1019,17 @@ extension Session {
             await switchBySpeech(to: mode, text, speaker: speaker, generation: generation)
             return
         }
+        // «Annulla… l'avviso»: said with a pause, its first word has stopped the task, and the whole is still about the alert.
+        if isSurelyOfAlerts(text), await takesOwnWords(text, of: speaker, generation: generation) { return }
+        // «Ferma… la musica»: likewise. The task is stopped, for the stop waited for no more words.
+        if request == nil, isAboutSound(text) {
+            if await mayCommand(speaker, generation: generation) { _ = takesSound(text, recorder: recorder) }
+            return
+        }
         guard let request else { return }
         if isAboutItself(request), await takesOwnWords(request, of: speaker, generation: generation) { return }
-        let instant = if case .instant = deps.router.route(request, snapshot: nil) { true } else { false }
+        // What is to be dictated goes to no judge.
+        let instant = if case .instant = deps.router.route(request, snapshot: nil) { true } else { DictationPhrases.opening(request) != nil }
         if !instant {
             switch filter.judge(text, context: OpenMicContext(turnRunning: true)) {
             case .command: break
@@ -946,8 +1061,8 @@ extension Session {
         _ = await speaker?.verdict(timing: timing)
         let now = timing.now()
         let limit = timing.addresseeJudgeCallsPerMinute
-        let share = byConversation ? timing.conversationJudgeCallsPerMinute : nil
-        guard shared.withLock({ $0.openMic.takeJudgeCall(now: now, limit: limit, conversationLimit: share) }) else {
+        let share = byConversation ? timing.doubtfulJudgeCallsPerMinute : nil
+        guard shared.withLock({ $0.openMic.takeJudgeCall(now: now, limit: limit, doubtfulLimit: share) }) else {
             return WhileRunningVerdict(verdict: .unknown, unasked: Messages.ignoredRateLimited)
         }
         guard monthlyRefusal() == nil else { return WhileRunningVerdict(verdict: .unknown) }
@@ -1018,8 +1133,8 @@ extension Session {
             listening.judgedEarly = true
             if likely { prepared = await early?.prepared(for: text) }
         } else {
-            let limit = timing.addresseeJudgeCallsPerMinute
-            guard shared.withLock({ $0.openMic.takeJudgeCall(now: now, limit: limit) }) else {
+            let (limit, share) = (timing.addresseeJudgeCallsPerMinute, likely ? nil : timing.doubtfulJudgeCallsPerMinute)
+            guard shared.withLock({ $0.openMic.takeJudgeCall(now: now, limit: limit, doubtfulLimit: share) }) else {
                 ignore(text, Messages.ignoredRateLimited)
                 return
             }
@@ -1064,10 +1179,13 @@ extension Session {
 
     /// Whether the instant grammar or a label on the frontmost app's screen takes `text` with no model.
     /// An excluded app's labels are never matched. With no conversation open an instant command must be plain
-    /// (`InstantGrammar.isPlainCommand`): «adesso apri WhatsApp» may be said to somebody else. A web search never skips the
-    /// judge: «cerca lavoro online». `looksAgain`: the latest look (`ScreenWatch`) will not do. Without `matches` it only looks.
+    /// (`InstantGrammar.isPlainCommand`): «adesso apri WhatsApp» may be said to somebody else. Neither a web search nor
+    /// «cancella tutto» ever skips the judge: «cerca lavoro online». `looksAgain`: the latest look (`ScreenWatch`) will not do. Without
+    /// `matches` it only looks.
     func localPath(_ text: String, inConversation: Bool, looksAgain: Bool = false, matches: Bool = true) async -> LocalPath {
-        if matches, case .instant = deps.router.route(text, snapshot: nil), inConversation || deps.router.grammar.isPlainCommand(text) {
+        let isAskedOfPeople = OpenMicFilter().isAskedOfPeople(text)
+        if matches, case .instant(let actions) = deps.router.route(text, snapshot: nil),
+           inConversation && !InstantGrammar.deletesAll(actions) && !isAskedOfPeople || deps.router.grammar.isPlainCommand(text) {
             return .local(prefetched: nil)
         }
         var look = looksAgain ? nil : await readyLook()
@@ -1076,8 +1194,16 @@ extension Session {
             look = (try? await deps.ui.snapshot(maxElements: timing.maxElements)).map { ScreenLook(table: $0, readAt: readAt) }
         }
         guard let look, !CaptureGuard.isExcluded(look.table.bundleID, by: neverLookedAt) else { return .none(nil) }
-        if matches, case .element = deps.router.route(text, snapshot: look.table) { return .local(prefetched: .success(look.table)) }
+        if matches, !isAskedOfPeople, case .element = deps.router.route(text, snapshot: look.table) { return .local(prefetched: .success(look.table)) }
         return .none(look)
+    }
+
+    /// The app of a call is in front now, and `text` is about its microphone or camera. Or a call goes on behind another app: who says it may
+    /// believe to be muted there, and is told (`route(for:)`).
+    private func isForCall(_ text: String) async -> Bool {
+        if deps.seemsInCall?() == true, deps.screenIsLocked?() != true { return true }
+        guard let table = try? await deps.ui.snapshot(maxElements: timing.maxElements), !CaptureGuard.isExcluded(table.bundleID, by: neverLookedAt) else { return false }
+        return CallPhrases.isForCall(text, on: table)
     }
 
     /// After an await: still listening, and no turn started meanwhile (then the sentence is ignored).
@@ -1127,7 +1253,12 @@ extension Session {
     func ignore(_ text: String, _ reason: String, wasForIt: Bool = true, code: String? = nil) {
         if !wasForIt, !Conversation.saysName(text) { noteNotForIt() }
         let code = Messages.says(reason, Messages.ignoredNotSure) ? code ?? Messages.ignoredCode(reason) : Messages.ignoredCode(reason)
-        shared.withLock { $0.openMic.letGo[code, default: 0] += 1 }
+        let now = timing.now()
+        shared.withLock { state in
+            state.openMic.letGo[code, default: 0] += 1
+            // The owner thinking aloud is alone.
+            if state.openMic.current?.speaker.fact != .owner { state.openMic.letGoAt = now }
+        }
         emit(.ignoredSpeech(Messages.ignoredSpeech(text, reason)))
     }
 }

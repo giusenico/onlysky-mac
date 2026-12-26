@@ -46,7 +46,7 @@ struct GateTargetTests {
         #expect(scorer.received.isEmpty)
         #expect(harness.actor.performed.isEmpty)
         #expect(harness.events.willPerform.isEmpty)
-        #expect(harness.events.skips.contains { $0.contains("riservati al planner") })
+        #expect(harness.events.skips.contains(Messages.clickPointReserved))
     }
 
     // MARK: - Activation keys with nothing focused
@@ -63,7 +63,7 @@ struct GateTargetTests {
         let harness = Harness(mode: .act, reader: FakeReader(unfocused), executor: FakeExecutor(lines: ["key return"]), confirm: false, scorer: FakeScorer(risk: 0.0))
         await harness.run(Sample.modelUtterance)
 
-        #expect(harness.confirmer.asked.map(\.reason) == ["tasto di attivazione senza elemento a fuoco noto"])
+        #expect(harness.confirmer.asked.map(\.reason) == ["Invio o Spazio senza sapere che cosa è attivo"])
         #expect(harness.actor.performed.isEmpty)
         #expect(harness.events.denials.count == 1)
     }
@@ -73,7 +73,7 @@ struct GateTargetTests {
         let harness = Harness(mode: .act, reader: FakeReader(unfocused), executor: FakeExecutor(lines: ["key space"]), confirm: true)
         await harness.run(Sample.modelUtterance)
 
-        #expect(harness.confirmer.asked.map(\.reason) == ["tasto di attivazione senza elemento a fuoco noto"])
+        #expect(harness.confirmer.asked.map(\.reason) == ["Invio o Spazio senza sapere che cosa è attivo"])
         #expect(harness.actor.performed == [.key(KeyChord(modifiers: [], key: "space"))])
     }
 
@@ -94,7 +94,7 @@ struct GateTargetTests {
         await harness.run(Sample.modelUtterance)
 
         #expect(harness.confirmer.asked.isEmpty)
-        #expect(harness.events.skips.contains("Guida: richiederebbe conferma — tasto di attivazione senza elemento a fuoco noto"))
+        #expect(harness.events.skips.contains("Guida: ti chiederei conferma (Invio o Spazio senza sapere che cosa è attivo)."))
     }
 
     @Test("press #3: the target is element 3 of the table")
@@ -109,7 +109,7 @@ struct GateTargetTests {
         #expect(scorer.received.isEmpty)
         #expect(harness.actor.performed.isEmpty)
         #expect(harness.events.willPerform.isEmpty)
-        #expect(harness.events.skips.contains { $0.contains("#999") })
+        #expect(harness.events.skips.contains(Messages.missingElement(999)))
     }
 
     @Test("Resolver: no focused element → nil target; point outside every element → nil")

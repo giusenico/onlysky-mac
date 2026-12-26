@@ -103,6 +103,11 @@ public enum BoardPhrases {
         return english == rest ? rest : withoutCourtesy(english)
     }
 
+    /// `phrases`, and what courtesy leaves of those that begin with "a" ("a bit more").
+    static func withoutArticle(_ phrases: Set<String>) -> Set<String> {
+        phrases.union(phrases.filter { $0.hasPrefix("a ") }.map { String($0.dropFirst(2)) })
+    }
+
     private static func withoutWordsOfCourtesy(_ words: [String]) -> [String] {
         var rest = words[...]
         while let first = rest.first {
@@ -113,6 +118,8 @@ public enum BoardPhrases {
         }
         while let last = rest.last {
             if last == "favore", rest.dropLast().last == "per" { rest = rest.dropLast(2) }
+            // «Fra un'ora», «mezz'ora», «un quarto d'ora»: no courtesy, it is how long.
+            else if last == "ora", ["un", "mezz", "d"].contains(rest.dropLast().last) { break }
             else if closingCourtesy.contains(last), rest.count > 1 { rest = rest.dropLast() }
             else { break }
         }

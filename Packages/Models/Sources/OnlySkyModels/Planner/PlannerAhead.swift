@@ -60,7 +60,7 @@ extension ComputerUsePlanner {
         guard Self.isUsable(observation.frame) else { return nil }
         let context = PlannerBackground(recentTurns: context, preferences: preferences)
         let conversation = Self.opening(goal: goal, context: context, alreadyDone: alreadyDone, observation: observation, mode: mode)
-        let request = request(model: startEscalated ? models.escalation : models.primary, conversation, mode: mode)
+        let request = request(model: startEscalated ? models.escalation : models.primary, conversation, mode: mode, severalDisplays: observation.frame.displays.hasOthers)
         return PlannerAhead(request: request, response: client.streamWithContentBlocks(request))
     }
 }

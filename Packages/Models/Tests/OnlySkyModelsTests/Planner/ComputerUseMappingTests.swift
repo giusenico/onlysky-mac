@@ -336,9 +336,8 @@ struct MemberMappingTests {
         #expect(call == .actions([.movePointer(x: point.x, y: point.y), .scroll(.down, amount: 5)], note: nil))
     }
 
-    @Test("scroll with modifiers or a bad direction/amount is refused", arguments: [
-        JSONValue.object(["scroll_direction": "down", "scroll_amount": 3, "text": "shift"]),
-        .object(["scroll_direction": "sideways", "scroll_amount": 3]),
+    @Test("scroll with a bad direction/amount is refused", arguments: [
+        JSONValue.object(["scroll_direction": "sideways", "scroll_amount": 3]),
         .object(["scroll_direction": "down", "scroll_amount": 0]),
         .object(["scroll_direction": "down"]),
     ])
@@ -365,7 +364,7 @@ struct MemberMappingTests {
     }
 
     @Test("members with no contract equivalent → unsupported, no action", arguments: [
-        "left_mouse_down", "left_mouse_up", "cursor_position", "hold_key", "not_a_member",
+        "left_mouse_down", "left_mouse_up", "cursor_position", "not_a_member",
     ])
     func unsupported(member: String) {
         #expect(throws: ComputerUseMappingError.unsupported(member)) {
@@ -403,7 +402,7 @@ struct MemberMappingTests {
         #expect(Set(ComputerUseMapping.members).count == 17)
         #expect(ComputerUseMapping.enabledMembers == [
             "screenshot", "zoom", "left_click", "right_click", "middle_click", "double_click", "triple_click",
-            "left_click_drag", "mouse_move", "type", "key", "scroll", "wait",
+            "left_click_drag", "mouse_move", "type", "key", "hold_key", "scroll", "wait",
         ])
         #expect(ComputerUseMapping.enabledMembers.isSubset(of: Set(ComputerUseMapping.members)))
     }

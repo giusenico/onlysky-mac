@@ -234,6 +234,11 @@ enum StreamLine {
         return #"{"type":"result","subtype":"success","is_error":false,"result":\#(escaped),"num_turns":3,"session_id":"s1"}"#
     }
 
+    /// The result of a task started with `--json-schema`.
+    static func plan(_ json: String) -> String {
+        #"{"type":"result","subtype":"success","is_error":false,"result":"","structured_output":\#(json),"session_id":"s1"}"#
+    }
+
     static func successWithError(_ result: String) -> String {
         let escaped = String(decoding: try! JSONEncoder().encode(result), as: UTF8.self)
         return #"{"type":"result","subtype":"success","is_error":true,"result":\#(escaped),"session_id":"s1"}"#

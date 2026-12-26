@@ -137,7 +137,7 @@ extension SafetyLexicon {
         isHost(host, among: mailHosts) || host.map { ["mail", "webmail"].contains($0.lowercased().prefix { $0 != "." }) } == true
     }
 
-    private static func isHost(_ host: String?, among hosts: Set<String>) -> Bool {
+    static func isHost(_ host: String?, among hosts: Set<String>) -> Bool {
         guard let host = host?.lowercased() else { return false }
         return hosts.contains { host == $0 || host.hasSuffix("." + $0) }
     }

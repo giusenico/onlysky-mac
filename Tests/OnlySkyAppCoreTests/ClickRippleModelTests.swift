@@ -102,6 +102,17 @@ struct ClickRippleModelTests {
         #expect(rig.model.display?.clicks == 1)
     }
 
+    @Test("Press and hold: one ripple where it was; a stroke: none, what it drew is there to see")
+    func strokes() {
+        let rig = RippleRig()
+        rig.run(.stroke(points: [StrokePoint(x: 300, y: 300)], holdMs: 500, smooth: false, modifiers: []), cleared: [CGPoint(x: 300, y: 300)])
+        #expect(rig.model.display?.point == CGPoint(x: 300, y: 300))
+        let drawing = RippleRig()
+        let stroke = Action.stroke(points: [StrokePoint(x: 300, y: 300), StrokePoint(x: 900, y: 500)], holdMs: 0, smooth: false, modifiers: [])
+        drawing.run(stroke, cleared: [CGPoint(x: 300, y: 300), CGPoint(x: 900, y: 500)])
+        #expect(drawing.model.display == nil)
+    }
+
     @Test("Moves, keys, typing, scrolling, opening, waiting: none")
     func noClick() {
         let rig = RippleRig()

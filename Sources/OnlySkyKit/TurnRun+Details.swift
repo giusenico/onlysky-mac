@@ -12,7 +12,7 @@ import OnlySkyModels
 /// - `stopped` (the owner's stop word or double Escape, a new command, the session stopping it: an
 ///   excluded app, secure input, an unreadable screen, a failed action);
 /// - `stopped:<why>` (the planner stopped before finishing on its own: `no-reply`, `idle-turns`,
-///   `screenshot-loop`, `still-waiting`, `two-denials`, `truncated`, `paused`, `refused`, `context-full`, `unexpected`);
+///   `screenshot-loop`, `still-waiting`, `unreachable`, `two-denials`, `truncated`, `paused`, `refused`, `context-full`, `unexpected`);
 /// - `changed` (any route: the owner dropped the task for another request, which is the next record) and
 ///   `instruction` (executor route: the plan was left at an action boundary for the owner's words, likewise);
 /// - `suspended` (the owner used mouse or keyboard while it acted);
@@ -34,6 +34,7 @@ enum PlannerEnded {
         case .screenshotLoop: return "stopped:screenshot-loop"
         case .stillWaiting: return "stopped:still-waiting"
         case .twoDenials: return "stopped:two-denials"
+        case .unreachable: return "stopped:unreachable"
         case .hostStopped, .cancelled: return "stopped"
         case .failed: return "failed"
         }
@@ -46,6 +47,8 @@ extension TurnRun {
     static let unidentifiedPointCode = "unidentified_point"
     /// The planner's own `request_confirmation`.
     static let plannerRequestedCode = "planner-requested"
+    /// A send the gate would let go, with another text than the one approved.
+    static let otherTextCode = "other-text"
 
     /// Records the confirmation of the action about to be handled (index = the next action's), answered
     /// after `waitMs` with `result`.
@@ -89,9 +92,9 @@ extension TurnRun {
         max(0, Int((timing.now().timeIntervalSince(start) * 1_000).rounded()))
     }
 
-    /// How long before the end of the sentence its app was asked to open.
+    /// How long before the end of the sentence its app was asked to open, or its first step was taken.
     private var openedAheadMs: Int? {
-        guard let head = listening?.headStart, recorder.record.actions.first == ActionParser.render(.open(app: head.app)) else { return nil }
+        guard let head = listening?.headStart, recorder.record.actions.first == ActionParser.render(head.action) else { return nil }
         return max(0, Int((recorder.record.startedAt.timeIntervalSince(head.startedAt) * 1_000).rounded()))
     }
 
@@ -102,7 +105,7 @@ extension TurnRun {
             outcomeReasons: journalOutcomeReasons,
             confirmations: (0..<count).map { confirmations[$0] },
             confirmationWaitMs: confirmationWaitMs,
-            reply: lastReply.map { ReasonedJSONLJournal.clip(Messages.scrub($0), JournalDetails.maxReplyLength) },
+            reply: recorder.hidesText ? nil : lastReply.map { ReasonedJSONLJournal.clip(Messages.scrub($0), JournalDetails.maxReplyLength) },
             ended: journalEnded,
             pureAnswer: pureAnswer,
             instructions: instructions,
@@ -129,7 +132,8 @@ extension TurnRun {
             letGo: listening == nil ? [:] : session.takeLetGo(),
             peopleTalking: listening?.peopleTalking ?? false,
             requests: session.takeRequests(),
-            closingSilenceMs: listening?.closingSilenceMs
+            closingSilenceMs: listening?.closingSilenceMs,
+            task: backgroundTask
         )
     }
 

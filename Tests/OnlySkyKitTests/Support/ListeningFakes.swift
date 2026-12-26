@@ -12,7 +12,7 @@ import Testing
 /// A continuous listener the test feeds: `hear(i)` delivers sentence `i` (a one-sample segment whose value
 /// is `i`). Records every call in order; `prepare()` (the download) is counted, never needed. Start while
 /// speaking: `sayPartial` opens a segment id and yields a partial for it; `hear` closes the open one.
-final class FakeListener: ContinuousListening, MicrophoneSharing, SpeechPreparing, PartialTranscriberSetting, @unchecked Sendable {
+final class FakeListener: ContinuousListening, MicrophoneSharing, SilenceTelling, SpeechTelling, SpeechPreparing, PartialTranscriberSetting, @unchecked Sendable {
     enum Call: Equatable, Sendable {
         case start, stop, mute(Bool), pushToTalk(Bool)
         /// Not a listener call: the speaker's, logged here to order speech against muting.
@@ -26,6 +26,7 @@ final class FakeListener: ContinuousListening, MicrophoneSharing, SpeechPreparin
         case closeEarly(Int)
         /// The same, only `.likely`.
         case closeLikely(Int)
+        case expectMore(Int)
     }
 
     private struct State {
@@ -38,6 +39,10 @@ final class FakeListener: ContinuousListening, MicrophoneSharing, SpeechPreparin
         var partials: AsyncStream<SpeechPartial>
         var partialContinuation: AsyncStream<SpeechPartial>.Continuation
         var openSegment: Int?
+        var sounds: [SoundTarget] = []
+        var heardSound: (@Sendable (String) -> Void)?
+        var tellSilence: (@Sendable () -> Void)?
+        var tellSpeech: (@Sendable () -> Void)?
     }
 
     private let state: Locked<State>
@@ -68,6 +73,10 @@ final class FakeListener: ContinuousListening, MicrophoneSharing, SpeechPreparin
         state.withLock { $0.partialCalls.append(confidence == .certain ? .closeEarly(segmentID) : .closeLikely(segmentID)) }
     }
 
+    func expectMore(in segmentID: Int) async {
+        state.withLock { $0.partialCalls.append(.expectMore(segmentID)) }
+    }
+
     func setPartialTranscriber(_ transcriber: (any SpeechTranscribing)?) {
         state.withLock { $0.partialCalls.append(.transcriber(transcriber != nil)) }
     }
@@ -77,13 +86,16 @@ final class FakeListener: ContinuousListening, MicrophoneSharing, SpeechPreparin
     func sayPartial(
         _ text: String, segment segmentID: Int, stable: Bool = false, covers: Bool = false, audioMs: Int = 800, open: Int? = nil
     ) {
-        state.withLock { state in
-            guard state.started else { return }
+        let opens = state.withLock { state -> (@Sendable () -> Void)? in
+            guard state.started else { return nil }
+            let before = state.openSegment
             state.openSegment = open ?? segmentID
             state.partialContinuation.yield(SpeechPartial(
                 segmentID: segmentID, text: text, audioMs: audioMs, isStable: stable, coversSpeech: covers
             ))
+            return before == state.openSegment ? nil : state.tellSpeech
         }
+        opens?()
     }
 
     /// Segment `segmentID`, which showed a partial, was dropped without a final (too short): Speech's one last
@@ -102,6 +114,31 @@ final class FakeListener: ContinuousListening, MicrophoneSharing, SpeechPreparin
     func closeOpenSegment() {
         state.withLock { $0.openSegment = nil }
     }
+    /// The sounds asked for now, by name.
+    var soundsAskedFor: [String] { state.current.sounds.map(\.name) }
+
+    func listen(for sounds: [SoundTarget], heard: @escaping @Sendable (String) -> Void) async -> Bool {
+        state.withLock { ($0.sounds, $0.heardSound) = (sounds, heard) }
+        return true
+    }
+
+    func tellSilence(_ told: @escaping @Sendable () -> Void) {
+        state.withLock { $0.tellSilence = told }
+    }
+
+    func tellSpeech(_ told: @escaping @Sendable () -> Void) {
+        state.withLock { $0.tellSpeech = told }
+    }
+
+    /// The capture has given nothing but zeros.
+    func isSilent() { state.current.tellSilence?() }
+
+    /// This sound is in the room: reported as Speech does, only if it was asked for and the microphone is on.
+    func sound(_ name: String) {
+        let heard = state.withLock { $0.started && $0.sounds.contains { $0.name == name } ? $0.heardSound : nil }
+        heard?(name)
+    }
+
     var isStarted: Bool { state.current.started }
     var prepareCount: Int { state.current.prepares }
 
@@ -176,6 +213,9 @@ final class FakeListener: ContinuousListening, MicrophoneSharing, SpeechPreparin
 }
 
 /// The system's word that the microphone may be back (wake, unlock, another input device), given by hand.
+/// The same for the screen (`SessionDependencies.screenMayHaveChanged`).
+typealias ScreenHints = MicrophoneHints
+
 final class MicrophoneHints: Sendable {
     private let readers = Locked<(next: Int, all: [Int: AsyncStream<Void>.Continuation])>((0, [:]))
 

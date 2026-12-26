@@ -1,16 +1,16 @@
 // OnlySkyAppCore — what the approval panel shows (the window, its keys and its place are the app's
-// `ApprovalPanelController`; the rules are `ApprovalModel`'s). One button, «Invia» or «Conferma»: only a real click on it approves.
+// `ApprovalPanelController`; the rules are `ApprovalModel`'s). «Invia» or «Conferma»: only a real click on it approves. «Annulla» only says no.
 //
 // • An action's confirmation: the action in words, its element, the gate's reason, where it lands. A `type`
 //   shows its whole text in a scrollable monospaced box (`TypedTextBox`) with its length: when it does not fit,
-//   «Scorri per leggere tutto» shows, and the button is refused until the end has been in view. Trusted scrolls of
-//   the box restart the countdown (at most 110 s in all): the line shows the model's current deadline.
+//   «Scorri per leggere tutto» shows, and the button is refused until the end has been in view.
 // • The planner's own request: the control on screen, large, and under it the model's words, marked
 //   «Descrizione di OnlySky»; with no control, the description and that a risky action is asked again.
+// • A folder for a background task: which one, and what is done there.
 //
 // The look keeps the two sources apart: what the system knows (the control or the action, and where it lands) is in a
 // raised card, right under the app's own row; the model's words are outside it, grey, behind a bar. The button is dimmed
-// until it counts; «Esc» beside it cancels.
+// until it counts; «Annulla», which Esc does too, always does.
 //
 // The rows never scroll, and nothing from the screen or the model is ever read as markup or a link.
 import AppKit
@@ -34,6 +34,8 @@ public struct ApprovalView: View {
     static let cardPadding: CGFloat = 14
     /// The band at the top (under the hidden title bar) where «Clicca qui per usare Esc» shows.
     static let bannerHeight: CGFloat = 36
+    /// Room between «Conferma» and «Annulla»: one is never hit for the other.
+    static let buttonGap: CGFloat = 24
     /// The typed text's box, inside the card.
     static var textBoxWidth: CGFloat { width - 2 * horizontalPadding - 2 * cardPadding }
     /// Lines of a text that comes from the screen or the model (a control's name, the planner's summary).
@@ -92,6 +94,8 @@ public struct ApprovalView: View {
                     if let sent = prompt.typedText { typedSection(prompt, sent) }
                 } else if prompt.kind == .memory, let lines = prompt.typedText {
                     typedSection(prompt, lines).skyCard(padding: Self.cardPadding)
+                } else if let terms = prompt.folderTerms {
+                    folderSection(terms)
                 } else {
                     actionSection(prompt)
                 }
@@ -109,28 +113,13 @@ public struct ApprovalView: View {
         }
     }
 
-    // MARK: - The button and Esc
+    // MARK: - The buttons
 
     private func footer(_ prompt: ApprovalPrompt) -> some View {
         VStack(alignment: .leading, spacing: SkySpace.s) {
-            HStack(spacing: SkySpace.l) {
-                ApproveButton(title: prompt.approveTitle, model: model)
-                key("Esc", tr("annulla", "cancels"))
-                Spacer(minLength: 0)
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    let seconds = Self.remaining(until: model.deadline ?? prompt.deadline, now: context.date)
-                    HStack(spacing: SkySpace.s) {
-                        CountdownRing(fraction: Double(seconds) / ApprovalModel.timeout)
-                            .accessibilityHidden(true)
-                        Text(tr("annullata tra \(seconds) s", "canceled in \(seconds) s"))
-                            .font(SkyType.body)
-                            .monospacedDigit()
-                            .foregroundStyle(SkyColor.secondary)
-                    }
-                }
-            }
+            buttonsRow(prompt)
             // One line either way: the panel never changes its height while it is read.
-            Text(model.heard.map(ApprovalModel.heardText) ?? ApprovalModel.onlyClickText)
+            Text(verbatim: model.footText)
                 .font(SkyType.caption)
                 .foregroundStyle(model.heard == nil ? SkyColor.secondary : SkyColor.text)
                 .lineLimit(1)
@@ -143,16 +132,26 @@ public struct ApprovalView: View {
         .overlay(alignment: .top) { Rectangle().fill(SkyColor.text.opacity(SkyOpacity.hairline)).frame(height: 1) }
     }
 
-    private func key(_ cap: String, _ word: String) -> some View {
-        HStack(spacing: SkySpace.xs) {
-            SkyKeycap(label: cap)
-            Text(verbatim: word)
-                .font(SkyType.heading)
-                .foregroundStyle(SkyColor.text)
-                .padding(.leading, SkySpace.hair)
+    func buttonsRow(_ prompt: ApprovalPrompt) -> some View {
+        // The gap is between the buttons only: around the countdown it would push it onto two lines.
+        HStack(spacing: 0) {
+            ApprovalButtonView(button: .approve, title: prompt.approveTitle, model: model)
+                .padding(.trailing, Self.buttonGap)
+            ApprovalButtonView(button: .cancel, title: ApprovalModel.cancelTitle, model: model)
+            Spacer(minLength: SkySpace.m)
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let seconds = Self.remaining(until: prompt.deadline, now: context.date)
+                HStack(spacing: SkySpace.s) {
+                    CountdownRing(fraction: Double(seconds) / ApprovalModel.timeout)
+                        .accessibilityHidden(true)
+                    Text(tr("si chiude tra \(seconds) s", "closes in \(seconds) s"))
+                        .font(SkyType.body)
+                        .monospacedDigit()
+                        .foregroundStyle(SkyColor.secondary)
+                        .lineLimit(1)
+                }
+            }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: "\(cap) \(word)"))
     }
 
     // MARK: - What is approved
@@ -169,6 +168,7 @@ public struct ApprovalView: View {
             if let typed = prompt.typedText {
                 typedSection(prompt, typed)
             }
+            if let note = prompt.sendNote { self.note(note, warns: prompt.isSentUnseen) }
             if let target = prompt.targetText {
                 Text(verbatim: target)
                     .font(SkyType.body)
@@ -185,6 +185,17 @@ public struct ApprovalView: View {
                 .clipped()
             locationRow(prompt)
         }
+        .skyCard(padding: Self.cardPadding)
+    }
+
+    /// What a background task does in the folder the heading names. No place on the screen: nothing is clicked there.
+    private func folderSection(_ terms: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: SkySpace.s) {
+            Image(systemName: "folder").foregroundStyle(SkyColor.secondary).accessibilityHidden(true)
+            Text(verbatim: terms).foregroundStyle(SkyColor.text).fixedSize(horizontal: false, vertical: true)
+        }
+        .font(SkyType.body)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .skyCard(padding: Self.cardPadding)
     }
 
@@ -225,12 +236,7 @@ public struct ApprovalView: View {
                 .overlay(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 1.5).fill(SkyColor.secondary.opacity(0.5)).frame(width: 3)
                 }
-                if let note = prompt.askedAgainText {
-                    Text(verbatim: note)
-                        .font(SkyType.body)
-                        .foregroundStyle(SkyColor.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                if let note = prompt.askedAgainText ?? prompt.sendNote { self.note(note, warns: prompt.isSentUnseen) }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: prompt.voiceOverText ?? summary))
@@ -238,6 +244,13 @@ public struct ApprovalView: View {
             .accessibilityHidden(prompt.controlText != nil)
         }
         .padding(.leading, prompt.controlText == nil ? SkySpace.hair : 0)
+    }
+
+    private func note(_ text: String, warns: Bool) -> some View {
+        Text(verbatim: text)
+            .font(SkyType.body)
+            .foregroundStyle(warns ? SkyColor.warning : SkyColor.text)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func caption(_ text: String) -> some View {

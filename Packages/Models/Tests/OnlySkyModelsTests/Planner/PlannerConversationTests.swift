@@ -94,18 +94,58 @@ struct PlannerConversationTests {
         return marks
     }
 
-    // Image n (n ≥ 2) is in the tool_result message at index 2(n−1); image 1 is in message 0.
-    @Test("cache points: the end of the conversation, plus the last block of the message holding the newest pruned image of each of the last two prunes", arguments: [
-        (2, [[2, 0]]),
-        (6, [[10, 0]]),
+    /// Screenshots so far, and where the cache points are. Image n (n ≥ 2) is in the tool_result message at index 2(n−1); image 1 is in
+    /// message 0.
+    private static let expectedMarks: [(Int, [[Int]])] = [
+        (1, [[0, 1]]),
+        (2, [[0, 1], [2, 0]]),
+        (6, [[8, 0], [10, 0]]),
         (7, [[6, 0], [12, 0]]),            // first prune: images 1–4, image 4 in message 6
-        (10, [[6, 0], [18, 0]]),
+        (8, [[6, 0], [12, 0], [14, 0]]),
+        (10, [[6, 0], [16, 0], [18, 0]]),
         (11, [[6, 0], [14, 0], [20, 0]]),  // second prune: images 5–8, image 8 in message 14
-        (14, [[6, 0], [14, 0], [26, 0]]),
-        (15, [[14, 0], [22, 0], [28, 0]]), // third prune: images 9–12; the oldest boundary is no longer marked
-    ])
+        (12, [[14, 0], [20, 0], [22, 0]]), // what the first prune cached is not looked for any more
+        (14, [[14, 0], [24, 0], [26, 0]]),
+        (15, [[14, 0], [22, 0], [28, 0]]), // third prune: images 9–12
+    ]
+
+    @Test("cache points: the end of the conversation, plus the end of the previous request and of the last prune, or in the request of a prune the ends of the last two", arguments: expectedMarks)
     func cachePoints(screenshots: Int, marks: [[Int]]) {
         #expect(cacheMarks(conversation(screenshots: screenshots).render()) == marks)
+    }
+
+    /// The end of each position the API looks back through, 20 from a cache point, that one included (prompt-caching docs): a block, or
+    /// a run of tool_use or of tool_result.
+    private func positions(_ messages: [MessageRequest.Message]) -> [[Int]] {
+        var (ends, last): ([[Int]], String?) = ([], nil)
+        for (messageIndex, message) in messages.enumerated() {
+            for (blockIndex, block) in message.content.enumerated() {
+                guard case .raw(let value) = block else { continue }
+                let type = value["type"]?.stringValue
+                if type == last, type == "tool_use" || type == "tool_result" { ends.removeLast() }
+                ends.append([messageIndex, blockIndex])
+                last = type
+            }
+        }
+        return ends
+    }
+
+    @Test("however many calls a response has, each with a thinking block before it, the next request finds what the one before cached", arguments: [1, 9, 10, 12, 40])
+    func foundAfterManyCalls(calls: Int) throws {
+        var conversation = conversation(screenshots: 3)
+        let before = conversation.render()
+        conversation.appendAssistant((1...calls).flatMap { (call: Int) -> [PlannerBlock] in
+            [.raw(["type": "thinking", "thinking": "", "signature": .string("s\(call)")]),
+             .toolUse(id: "c\(call)", name: "key", input: ["text": "Tab"], toolset: "computer")]
+        })
+        conversation.appendUser((1...calls).map { .toolResult(toolUseID: "c\($0)", toolset: "computer", content: [.text("OK")], isError: false) })
+        let after = conversation.render()
+        #expect(unmarked(after[0..<before.count]) == unmarked(before[...]))
+        let ends = positions(after)
+        let marked = try #require(cacheMarks(before).last)
+        let cached = try #require(ends.firstIndex(of: marked))
+        let found = cacheMarks(after).compactMap { ends.firstIndex(of: $0) }.contains { (end: Int) in cached <= end && end - cached < 20 }
+        #expect(found)
     }
 
     @Test("between prunes each request repeats the previous one unchanged (cache markers aside), so the cache is read up to the previous turn")
@@ -124,7 +164,7 @@ struct PlannerConversationTests {
             let after = conversation(screenshots: screenshots + 1).render()
             let marks = cacheMarks(before)
             try #require(marks.count >= 2, "no previous prune's cache point before screenshot \(screenshots + 1)")
-            let boundary = marks[marks.count - 2][0]
+            let boundary = marks[0][0]
             #expect(cacheMarks(after).contains([boundary, 0]), "\(screenshots) → \(screenshots + 1)")
             #expect(unmarked(before[0...boundary]) == unmarked(after[0...boundary]), "\(screenshots) → \(screenshots + 1)")
         }

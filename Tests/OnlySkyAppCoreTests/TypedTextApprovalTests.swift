@@ -1,7 +1,7 @@
 // A `type` action is approved on its WHOLE text: the panel shows every character (sanitised, never
 // clipped silently) with a count, in a scrollable box; when the text does not fit, the button is refused until the
 // end has been shown once, and the 0.7 s arming restarts from that moment.
-import CoreGraphics
+import AppKit
 import Foundation
 import OnlySkyContract
 import OnlySkyPlatform
@@ -45,9 +45,10 @@ struct TypedTextPromptTests {
     @Test("Sanitised: line breaks ⏎, control characters made visible, format characters named, no layout tricks")
     func sanitised() throws {
         let shown = try #require(prompt(typing("ls\ncd /\r\nexit\u{2028}x\ty\u{1B}[2J\u{7F}\u{202E}gnp.exe\u{200B}")).typedText)
-        #expect(shown == "ls⏎cd /⏎exit⏎x␉y␛[2J␡⟨U+202E⟩gnp.exe⟨U+200B⟩")
-        let hasLineBreak = shown.contains(where: \.isNewline)
-        #expect(!hasLineBreak)
+        #expect(shown == "ls⏎\ncd /⏎\nexit⏎\nx␉y␛[2J␡⟨U+202E⟩gnp.exe⟨U+200B⟩")
+        // A new line only where one is typed, each after its ⏎; one at the very end adds no empty line.
+        #expect(prompt(typing("ciao\n")).typedText == "ciao⏎")
+        #expect(prompt(typing("a\n\nb")).typedText == "a⏎\n⏎\nb")
         // Spaces are kept exactly (what is typed), not collapsed.
         #expect(prompt(typing("a    b")).typedText == "a    b")
         let flood = "a" + String(repeating: "\u{0301}", count: 300)
@@ -86,6 +87,29 @@ struct ApprovalLayoutTests {
         #expect(squeezed.overflows)
     }
 
+    @Test("Read as written: no word is cut at the edge of the box; one longer than a line still goes on to the next")
+    @MainActor
+    func wrapping() {
+        func lines(_ text: String) -> (lines: [String], width: CGFloat) {
+            let storage = NSTextStorage(string: text, attributes: TypedTextScrollView.attributes)
+            let layout = NSLayoutManager(), container = NSTextContainer(size: NSSize(width: 300, height: CGFloat.greatestFiniteMagnitude))
+            layout.addTextContainer(container)
+            storage.addLayoutManager(layout)
+            layout.ensureLayout(for: container)
+            var lines: [String] = []
+            layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { _, _, _, glyphs, _ in
+                lines.append((text as NSString).substring(with: layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)))
+            }
+            return (lines, layout.usedRect(for: container).width)
+        }
+        let words = "Ci vediamo domani mattina alle nove davanti alla stazione, porto io i biglietti per tutti."
+        let wrapped = lines(words)
+        #expect(wrapped.lines.count > 1 && wrapped.lines.dropLast().allSatisfy { $0.hasSuffix(" ") } && wrapped.lines.joined() == words)
+        let token = String(repeating: "x", count: 200)
+        let cut = lines(token)
+        #expect(cut.lines.count > 1 && cut.lines.joined() == token && cut.width <= 300)
+    }
+
     @Test("The end counts as shown when the visible part reaches the content's end (2 pt tolerance)")
     func endReached() {
         #expect(!ApprovalLayout.isScrolledToEnd(visibleMaxY: 300, contentHeight: 900))
@@ -106,7 +130,7 @@ struct TypedTextApprovalTests {
         return (model, scheduler, presenter)
     }
 
-    private func begin(_ model: ApprovalModel, _ request: ConfirmationRequest) async -> Task<Bool, Never> {
+    private func begin(_ model: ApprovalModel, _ request: ConfirmationRequest) async -> Task<ConfirmationReply, Never> {
         let task = Task { @MainActor in await model.request(request) }
         _ = await eventually { model.prompt != nil }
         return task
@@ -133,7 +157,7 @@ struct TypedTextApprovalTests {
         #expect(!model.click(at: shownAt + ApprovalModel.armingDelay - 0.05))
         #expect(model.click(at: shownAt + ApprovalModel.armingDelay + 0.001))
         model.denyPending()                                  // no-op once answered; never hangs on failure
-        #expect(await task.value == true)
+        #expect(await task.value == .approved)
     }
 
     @Test("Once the end was shown, a later overflow report (the box laid out again) does not bring the gate back")
@@ -147,7 +171,7 @@ struct TypedTextApprovalTests {
         scheduler.advance(by: ApprovalModel.armingDelay + 0.01)
         #expect(model.click(at: scheduler.uptime))
         model.denyPending()
-        #expect(await task.value == true)
+        #expect(await task.value == .approved)
     }
 
     @Test("Esc denies at once, scrolled or not")
@@ -157,7 +181,7 @@ struct TypedTextApprovalTests {
         model.typedTextOverflows(true)
         #expect(model.handleKey(.escape))
         model.denyPending()
-        #expect(await task.value == false)
+        #expect(await task.value == .denied)
     }
 
     @Test("Text that fits: approval as before (arming from the panel's appearance)")
@@ -169,7 +193,7 @@ struct TypedTextApprovalTests {
         scheduler.advance(by: ApprovalModel.armingDelay)
         #expect(model.click(at: scheduler.uptime))
         model.denyPending()
-        #expect(await task.value == true)
+        #expect(await task.value == .approved)
     }
 
     @Test("Reaching the end later again does not restart the arming; the state does not carry to the next request")
@@ -182,7 +206,7 @@ struct TypedTextApprovalTests {
         model.typedTextScrolledToEnd()                       // scrolled up and down again
         #expect(model.click(at: scheduler.uptime))
         model.denyPending()
-        #expect(await task.value == true)
+        #expect(await task.value == .approved)
 
         task = await begin(model, typing(String(repeating: "b", count: 1500)))
         #expect(!model.needsScrollToEnd)

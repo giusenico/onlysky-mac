@@ -52,7 +52,7 @@ struct WaitBudgetTests {
         let services = LiveComposition.modelServices(secrets: FakeSecrets(value: "test-key"), http: http, costMeter: meter)
         let escalation = PlannerEscalation(
             planner: services.planner, runner: testRunner(TestLauncher(), tasksRoot: makeTasksRoot()),
-            mainDisplayBounds: { PlannerSample.mainDisplay }
+            displays: { DisplayLayout([PlannerSample.mainDisplay]) }
         )
         let harness = Harness(
             mode: .act, reader: FakeReader(PlannerSample.snapshot()), escalation: escalation, costMeter: meter,

@@ -102,6 +102,13 @@ final class FakeHost: PlannerHost, @unchecked Sendable {
     let pixelWidth: Int
     let pixelHeight: Int
     let pointsPerPixel: Double
+    /// Where the captured display lies, and the displays there are.
+    var origin = CGPoint.zero
+    var displays = DisplayLayout()
+    /// What `captureDisplay(named:)` gives for each name.
+    var displayFrames: [String: CapturedFrame] = [:]
+    private var displayLog: [String] = []
+    var displaysLookedAt: [String] { lock.withLock { displayLog } }
     var failCaptureAt: Int?
     /// What the failing capture throws.
     var captureError: any Error = CaptureFailure()
@@ -204,6 +211,18 @@ final class FakeHost: PlannerHost, @unchecked Sendable {
         }
     }
 
+    private var alertLog: [PlannerAlert] = []
+    /// Every alert `setAlert(_:)` received, in order.
+    var alerts: [PlannerAlert] { lock.withLock { alertLog } }
+    var alertAnswer = PlannerAlertAnswer.set(line: "Ti avviso.", isAlreadySo: false)
+    var duringAlert: (@Sendable () -> Void)?
+
+    func setAlert(_ alert: PlannerAlert) async -> PlannerAlertAnswer {
+        lock.withLock { alertLog.append(alert) }
+        duringAlert?()
+        return alertAnswer
+    }
+
     /// `pendingInstructions()` cancels the run's task right after returning its words on this call (1-based).
     var cancelAtPending: Int?
 
@@ -301,6 +320,15 @@ final class FakeHost: PlannerHost, @unchecked Sendable {
         }
     }
 
+    func hasOtherDisplays() async -> Bool { displays.hasOthers }
+
+    func captureDisplay(named name: String) async throws -> CapturedFrame? {
+        lock.withLock {
+            displayLog.append(name)
+            return displayFrames[name]
+        }
+    }
+
     /// What `readText()` gives (nil: this window gives no text), or throws.
     var windowText: PlannerText?
     var readError: (any Error)?
@@ -334,12 +362,28 @@ final class FakeHost: PlannerHost, @unchecked Sendable {
         lock.withLock { dropLog.append(checks) }
     }
 
+    /// How many actions were done at each `actionComing()`.
+    var announced: [Int] { lock.withLock { comingLog } }
+    private var comingLog: [Int] = []
+
+    func actionComing() async {
+        lock.withLock { comingLog.append(actions.count) }
+    }
+
     func replyStarted() async {
         lock.withLock { replyLog.append("start") }
     }
 
     func replyDelta(_ text: String) async {
         lock.withLock { replyLog.append("delta:" + text) }
+    }
+
+    /// What `modelIsAway(_:)` was told, in order.
+    var away: [Bool] { lock.withLock { awayLog } }
+    private var awayLog: [Bool] = []
+
+    func modelIsAway(_ isAway: Bool) async {
+        lock.withLock { awayLog.append(isAway) }
     }
 
     func mayRequest() async -> String? {
@@ -365,7 +409,9 @@ final class FakeHost: PlannerHost, @unchecked Sendable {
             pixelWidth: pixelWidth,
             pixelHeight: pixelHeight,
             pointsPerPixel: pointsPerPixel,
-            takenAt: Date(timeIntervalSince1970: 0)
+            takenAt: Date(timeIntervalSince1970: 0),
+            origin: origin,
+            displays: displays
         )
     }
 

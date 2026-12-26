@@ -47,11 +47,11 @@ struct EventTapConversionTests {
         #expect(RawInputEvent(type: .tapDisabledByTimeout, event: event) == nil)
     }
 
-    @Test("the tap listens to keyboard, mouse and wheel events")
+    @Test("the tap listens to keyboard, mouse and wheel events; a pointer that only moves never wakes it")
     func mask() {
-        for type in [CGEventType.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .mouseMoved, .scrollWheel, .otherMouseDragged] {
-            #expect(EventTapMonitor.eventMask & (CGEventMask(1) << CGEventMask(type.rawValue)) != 0)
-        }
+        func isHeard(_ type: CGEventType) -> Bool { EventTapMonitor.eventMask & (CGEventMask(1) << CGEventMask(type.rawValue)) != 0 }
+        for type in [CGEventType.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .scrollWheel, .otherMouseDragged] { #expect(isHeard(type)) }
+        #expect(!isHeard(.mouseMoved))
     }
 
     @Test("the tap is only created when a check-only call says it is allowed, so no prompt can appear")

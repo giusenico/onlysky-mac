@@ -17,6 +17,8 @@
 //
 // Whatever is going on, right after OnlySky spoke or did something an order that only a Mac can carry out is for it (`isNextOrder`).
 //
+// To read an alert aloud asks for more (`isOverheard`): there any voice of the last seconds counts.
+//
 // Not a sign of it: a sentence that says OnlySky's name, whatever became of it; an acknowledgement, a noise, a fragment, a
 // doubt, a sentence dropped for a limit, a confirmation or a turn that was over. Privacy: only the date of the last sign is
 // kept, in memory. Nothing of what was said is kept, logged, journaled or sent; the judge gets a yes or no.
@@ -64,6 +66,16 @@ extension Session {
             [state.conversationUntil, state.actedUntil].contains { $0.map { now < $0 } ?? false }
         }
         return isRecent && peopleTalking(now: now) && OpenMicFilter().isOrderForAMac(text)
+    }
+
+    /// Under the lock: somebody else may hear what is said aloud now. People are talking, or a voice that is not surely the owner's has just said
+    /// something, whatever it was and whomever it was for, or is saying it (`isHearing`).
+    func isOverheard(_ state: Shared, isHearing: Bool, now: Date) -> Bool {
+        let isRecent = { (date: Date) in now.timeIntervalSince(date) * 1_000 < Double(self.timing.overheardMs) }
+        let mic = state.openMic
+        return isHearing || mic.partial != nil || mic.processing || !mic.backlog.isEmpty || peopleTalking(state, now: now)
+            || mic.voices.sentences.contains { sentence in if case .other = sentence.voice { isRecent(sentence.at) } else { false } }
+            || mic.letGoAt.map(isRecent) ?? false
     }
 
     func peopleTalking(now: Date) -> Bool {

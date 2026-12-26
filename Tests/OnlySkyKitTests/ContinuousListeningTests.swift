@@ -250,25 +250,31 @@ struct ContinuousListeningTests {
         #expect(await unjudged.hearTurn(0))
     }
 
-    @Test("Rate guard: at most 20 judge calls per rolling minute; then doubtful sentences (likely ones too) are ignored")
+    @Test("Rate guard: 20 judge calls per rolling minute, 12 for sentences that are no likely order; beyond, both are ignored")
     func rateGuard() async throws {
         let judge = FakeJudge([.notForAssistant])
-        let rig = try await ListeningRig.make(Array(repeating: Self.doubtful, count: 23) + [Self.likely], judge: judge)
-        for index in 0..<20 {
+        let rig = try await ListeningRig.make(Array(repeating: Self.doubtful, count: 14) + Array(repeating: Self.likely, count: 9), judge: judge)
+        for index in 0..<12 {
             #expect(await rig.hearIgnored(index))
             rig.harness.advance(seconds: 1)
         }
-        #expect(judge.calls.count == 20)
-        #expect(await rig.hearIgnored(20))
+        #expect(judge.calls.count == 12)
+        #expect(await rig.hearIgnored(12))
         #expect(rig.events.ignoredSpeech.last == Messages.ignoredSpeech(Self.doubtful, Messages.ignoredRateLimited))
-        // A likely command over the guard is ignored too, not run.
-        #expect(await rig.hearIgnored(23))
+        // The room has used up its share: the owner's likely orders are still judged.
+        for index in 14..<22 {
+            #expect(await rig.hearIgnored(index))
+            #expect(rig.events.ignoredSpeech.last == Messages.ignoredSpeech(Self.likely, Messages.ignoredNotSure))
+        }
+        #expect(judge.calls.count == 20)
+        // Over the whole guard a likely one is ignored too, not run.
+        #expect(await rig.hearIgnored(22))
         #expect(rig.events.ignoredSpeech.last == Messages.ignoredSpeech(Self.likely, Messages.ignoredRateLimited))
         #expect(judge.calls.count == 20)
         #expect(rig.events.records.isEmpty)
         // A minute after the first call the guard lets one through again.
-        rig.harness.advance(seconds: 41)
-        #expect(await rig.hearIgnored(21))
+        rig.harness.advance(seconds: 49)
+        #expect(await rig.hearIgnored(13))
         #expect(judge.calls.count == 21)
         #expect(rig.events.ignoredSpeech.last == Messages.ignoredSpeech(Self.doubtful, Messages.ignoredNotSure))
     }
@@ -305,6 +311,21 @@ struct ContinuousListeningTests {
         #expect(rig.harness.journal.records.map(\.utterance) == ["clicca Invia", "stop"])
     }
 
+    /// The panel says so (`ApprovalModel.sayStopText`).
+    @Test("The words the panel gives withdraw it: the turn that asked is over, and a click that comes after them does nothing", arguments: ["ferma", "stop"])
+    func stopUnderPanel(word: String) async throws {
+        let rig = try await ListeningRig.make([word], mode: .act, confirm: true, holdConfirmation: true)
+        let turn = Task { await rig.session.handle(utterance: "clicca Invia") }
+        await rig.harness.confirmer.entered.wait()
+        #expect(await rig.hearTurn(0))
+        // Not answered: the turn does not wait for it.
+        #expect(await finishes(turn))
+        rig.harness.confirmer.release?.signal()
+        #expect(await rig.events.waitForTurns(2))
+        #expect(rig.harness.journal.records.first?.error == Messages.stoppedByVoice)
+        #expect(rig.harness.actor.performed.isEmpty)
+    }
+
     @Test("With only a background task running «annulla» is not Undo and not a stop: ignored; «stop» stops the task as today")
     func backgroundOnly() async throws {
         let launcher = TestLauncher()
@@ -322,7 +343,7 @@ struct ContinuousListeningTests {
         #expect(rig.events.records.count == 1)
 
         #expect(await rig.hearTurn(1))
-        #expect(rig.harness.journal.records.last?.route == "stop")
+        #expect(rig.harness.journal.records.contains { $0.route == "stop" })
         #expect(await rig.events.waitUntil { _ in rig.events.spoken.contains(Messages.backgroundCancelled) })
         #expect(rig.harness.actor.performed.isEmpty)
     }
@@ -521,6 +542,31 @@ struct ContinuousListeningTests {
         #expect(await eventually { rig.harness.audio.startCount == rig.harness.audio.stopCount })
         #expect(await eventually { rig.session.state == .idle })
         #expect(rig.session.shared.withLock { $0.pushToTalkHold == nil && $0.capture == nil })
+    }
+
+    @Test("The key comes up just as the recording starts, after no recording was found to end: the microphone goes off all the same")
+    func releasedAsItStarts() async throws {
+        let rig = try await ListeningRig.make([])
+        rig.session.beginListening()
+        try #require(await eventually { rig.session.shared.withLock { $0.capture != nil } })
+        rig.session.releasePushToTalkHold()
+        rig.session.settleIdle()
+        #expect(rig.session.shared.withLock { $0.pushToTalkHold == nil && $0.capture == nil })
+        #expect(rig.harness.audio.startCount == 1 && rig.harness.audio.stopCount == 1)
+        #expect(rig.session.state == .idle)
+        #expect(await eventually { rig.listener.calls.last == .pushToTalk(false) })
+    }
+
+    @Test("Let go between taking the key and telling the listener: the microphone is not taken for a hold that is over, and it goes on hearing")
+    func letGoAtOnce() async throws {
+        let rig = try await ListeningRig.make(["apri Safari"])
+        let hold = PushToTalkHold()
+        rig.session.shared.withLock { $0.pushToTalkHold = hold }
+        rig.session.releasePushToTalkHold()
+        rig.session.takeMicrophone(for: hold, from: rig.listener, startedWhileRunning: false)
+        await rig.session.listenerCalls.enqueue {}.value
+        #expect(!rig.listener.calls.contains(.pushToTalk(true)))
+        #expect(rig.listener.calls.last == .pushToTalk(false))
     }
 
     // MARK: - Spend

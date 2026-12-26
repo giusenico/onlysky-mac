@@ -55,6 +55,15 @@ struct ActionLineNamingTests {
         }
     }
 
+    @Test("The Mac's sound: what it does, not a key", arguments: [
+        (SoundKey.setVolume(30), "Metto il volume al 30%", "mettere il volume al 30%"), (.changeVolume(-12), "Abbasso il volume", "abbassare il volume"), (.nextTrack, "Passo al prossimo brano", "passare al prossimo brano"),
+        (.pause, "Metto in pausa la riproduzione", "mettere in pausa la riproduzione"),
+    ])
+    func sound(_ key: SoundKey, _ doing: String, _ toDo: String) {
+        #expect(ActionLine.text(for: key.action, target: Self.none) == doing)
+        #expect(ActionLine.phrase(for: key.action, target: Self.none) == toDo)
+    }
+
     @Test("Roles in plain Italian; unknown roles say nothing")
     func roles() {
         #expect(ActionLine.roleName("AXButton") == "un pulsante")
@@ -118,6 +127,23 @@ struct ActionLineNamingTests {
         #expect(ActionLine.phrase(for: move, target: Self.label) == "portare il puntatore su «Bluetooth»")
     }
 
+    @Test("The gestures that last: «Traccio un tratto», «Pressione prolungata su «…»», «Tengo premuto →»; scrolling with its modifiers")
+    func longGestures() {
+        let stroke = Action.stroke(points: [StrokePoint(x: 1234, y: 987), StrokePoint(x: 1300, y: 990)], holdMs: 0, smooth: true, modifiers: [.shift])
+        let press = Action.stroke(points: [StrokePoint(x: 1234, y: 987)], holdMs: 800, smooth: false, modifiers: [])
+        let hold = Action.holdKey(KeyChord(modifiers: [.shift], key: "right"), ms: 800)
+        let zoom = Action.scroll(.up, amount: 3, modifiers: [.cmd])
+        #expect(ActionLine.text(for: stroke, target: Self.label) == "Traccio un tratto tenendo ⇧")
+        #expect(ActionLine.phrase(for: stroke, target: Self.none) == "tracciare un tratto tenendo ⇧")
+        #expect(ActionLine.text(for: press, target: Self.label) == "Pressione prolungata su «Bluetooth»")
+        #expect(ActionLine.text(for: press, target: Self.none) == "Pressione prolungata")
+        #expect(ActionLine.phrase(for: press, target: Self.roleOnly) == "pressione prolungata su un pulsante")
+        #expect(ActionLine.text(for: hold, target: Self.label) == "Tengo premuto ⇧→")
+        #expect(ActionLine.phrase(for: hold, target: Self.none) == "tenere premuto ⇧→")
+        #expect(ActionLine.text(for: zoom, target: Self.none) == "Scorro su tenendo ⌘")
+        #expect(ActionLine.phrase(for: zoom, target: Self.none) == "scorrere su di 3 tenendo premuto ⌘")
+    }
+
     @Test("Kit's actionTarget names the next willPerform (planner steps), then is spent; a denial before willPerform uses it too")
     func kitTarget() {
         let named: [SessionEvent] = [.heard("cerca"), .actionTarget(label: "Cerca", role: "AXSearchField")]
@@ -160,6 +186,8 @@ struct ActionLineNamingTests {
             .pointerClick(x: 1234, y: 987, button: .right, count: 2, modifiers: [.cmd]),
             .pointerClick(x: 1234, y: 987, button: .left, count: 3, modifiers: []),
             .drag(fromX: 1234, fromY: 987, toX: 1111, toY: 999, modifiers: [.alt]), .movePointer(x: 1234, y: 987),
+            .stroke(points: [StrokePoint(x: 1234, y: 987), StrokePoint(x: 1111, y: 999)], holdMs: 0, smooth: false, modifiers: []),
+            .stroke(points: [StrokePoint(x: 1234, y: 987)], holdMs: 500, smooth: false, modifiers: []), .holdKey(KeyChord(modifiers: [], key: "up"), ms: 500),
         ]
         func element(_ id: Int, _ label: String, _ role: String) -> UIElement {
             UIElement(id: id, role: role, label: label, value: nil, frame: Sample.frame, enabled: true, focused: false, secure: false)

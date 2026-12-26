@@ -11,10 +11,8 @@
 //   at all (its last one was just closed, the Finder's desktop) hides nothing: the screen shows the others, and is
 //   captured (after «chiudimi WhatsApp» the next request must not be refused here). An app with no bundle ID
 //   (nothing says it is not an excluded one), or a window server nobody asked: nothing is captured;
-// - the frontmost window is not on the main display. `CapturedFrame` carries no display origin: the
-//   planner's coordinates are pixels of the main display, converted to points with `pointsPerPixel`, and
-//   the main display's origin is the global origin. With the window elsewhere the planner would see, and
-//   click, whatever is on the main display instead.
+// - the frontmost window is on none of the displays: no screenshot can show it. On any of them it may be looked at: the
+//   capturer takes the display it is on, and the frame says where that lies (`CapturedFrame.origin`).
 import CoreGraphics
 import Foundation
 import OnlySkyContract
@@ -34,8 +32,8 @@ struct CaptureGuard: Sendable {
     static let ownBundleID = SafetyPolicy.ownBundleID
 
     let excludedBundleIDs: Set<String>
-    /// The main display's bounds in global points; nil when unknown (the display check is then skipped).
-    let mainDisplayBounds: @Sendable () -> CGRect?
+    /// The displays connected now; empty when unknown (the display check is then skipped).
+    let displays: @Sendable () -> DisplayLayout
 
     /// Why `table`'s frontmost app may not be captured, or nil when it may. `front`: asked for when the table is empty.
     func refusal(for table: UISnapshot, front: WindowInFront = .unknown) -> String? {
@@ -49,9 +47,7 @@ struct CaptureGuard: Sendable {
             case .noWindow, .unknown: return Messages.emptyTableForPlanner
             }
         }
-        if let bounds = mainDisplayBounds(), Self.isOffDisplay(table, bounds) {
-            return Messages.windowOffMainDisplay
-        }
+        if Self.isOffScreen(table, displays()) { return Messages.windowOffScreen }
         return nil
     }
 
@@ -64,9 +60,8 @@ struct CaptureGuard: Sendable {
         if Self.isBlank(front.bundleID) || Self.isExcluded(front.bundleID.trimmingCharacters(in: .whitespacesAndNewlines), by: excludedBundleIDs) {
             return Messages.captureExcludedApp(front.appName)
         }
-        if let bounds = mainDisplayBounds(), front.frame.isEmpty || !front.frame.intersects(bounds) {
-            return Messages.windowOffMainDisplay
-        }
+        let displays = displays().bounds
+        if !displays.isEmpty, front.frame.isEmpty || !displays.contains(where: front.frame.intersects) { return Messages.windowOffScreen }
         return nil
     }
 
@@ -81,18 +76,11 @@ struct CaptureGuard: Sendable {
         SafetyPolicy(excludedBundleIDs: excluded).isExcluded(bundleID: bundleID)
     }
 
-    /// True when the table has elements and none of them overlaps `bounds`: the window is wholly on
-    /// another display. A window across two displays passes (its main-display part is what the planner
-    /// sees, at the right coordinates). An empty table cannot tell, and passes (`refusal` asks the window server).
-    static func isOffDisplay(_ table: UISnapshot, _ bounds: CGRect) -> Bool {
+    /// True when the table has elements and none of them is on a display, even in part. An empty table cannot tell, and passes
+    /// (`refusal` asks the window server); so does any table when the displays are not known.
+    static func isOffScreen(_ table: UISnapshot, _ displays: DisplayLayout) -> Bool {
         let frames = table.elements.map(\.frame).filter { !$0.isEmpty }
-        guard !frames.isEmpty else { return false }
-        return !frames.contains { $0.intersects(bounds) }
-    }
-
-    /// The live main display (CoreGraphics; asks for no permission).
-    static let liveMainDisplayBounds: @Sendable () -> CGRect? = {
-        let bounds = CGDisplayBounds(CGMainDisplayID())
-        return bounds.isEmpty ? nil : bounds
+        guard !frames.isEmpty, !displays.bounds.isEmpty else { return false }
+        return !frames.contains { displays.bounds.contains(where: $0.intersects) }
     }
 }

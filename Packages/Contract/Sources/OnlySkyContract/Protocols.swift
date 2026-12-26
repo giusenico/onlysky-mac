@@ -66,7 +66,12 @@ public protocol InputMonitoring: AnyObject, Sendable {
 
 /// Non-voice confirmation (a click on the panel's button approves, Esc denies). Voice never approves.
 public protocol ConfirmationAsking: Sendable {
-    func confirm(_ request: ConfirmationRequest) async -> Bool
+    func confirm(_ request: ConfirmationRequest) async -> ConfirmationReply
+}
+
+/// Only `approved` lets the action through; `unanswered` is nobody there, which is not the owner's no.
+public enum ConfirmationReply: Equatable, Sendable {
+    case approved, denied, unanswered
 }
 
 /// Keychain-backed secret storage.

@@ -1,324 +1,350 @@
-// OnlySkyApp — the menu-bar item and its short menu:
-//   1. one state line (the mode only when it is dry-run);
-//   2. one problem line, only when something needs the owner (`StatusMenuLines.problem`);
-//   3. the typed-command field;
-//   4. «Ascolto continuo» ✓, with «tocco breve di ⌥ destro» (the configured talk key) under it;
-//      and «Ascolta solo me» ✓ once the owner's voice is learned; and «Lavagna» ✓, the live board;
-//   5. «Ferma tutto», enabled only while something runs or listening is on, with «Esc Esc» under it;
-//   6. «Ultima risposta…», only when there is one;
-//   7. the two modes; 8. «Spesa»; 9. «Impostazioni…», «Altro» (permissions and voice, the journal), quit.
+// OnlySkyApp — OnlySky's icon in the menu bar and the panel that opens under it. What the panel says and offers is decided in
+// `MenuPanelContent.swift` and drawn by `MenuPanelView`; here are its window, when it opens and closes, and who may use it.
 //
-// Opening the menu does not change the frontmost app, so excluding OnlySky does not protect it. Every
-// opening, every action (the ones in «Altro» too) and the command field's Return are checked with
-// `SelfInputGuard` (via `UserInput`): OnlySky's own synthetic input (marker or own pid) is refused, and the
-// guarded actions (`StatusMenuAction.sensitivity`) also refuse when no event can be read. A refused opening
-// closes the menu at once and disables every action until it has closed. A refused Return leaves a hint
-// under the field.
+// Opening it does not change the frontmost app, so excluding OnlySky does not protect it:
+//   - the panel drops every event that OnlySky posted, the mouse's and the keyboard's, before any control sees it;
+//   - every command (`perform`, the only way to act from the panel) and the field's Return are also checked with `SelfInputGuard`
+//     (via `UserInput`): OnlySky's own synthetic input (marker or own pid) is refused, and the guarded ones (`StatusMenuAction.sensitivity`)
+//     also when no event can be read. A refused Return leaves a hint under the field. A press by accessibility
+//     has no event of its own, and the last one is read: OnlySky makes none on itself (Platform refuses its own windows, `LiveHitTest.swift`);
+//   - the press on the icon is refused when OnlySky itself has just pressed there: its event cannot tell (`SelfInputGuard.iconVerdict`);
+//   - a double click is one click, and what has just come under the pointer is not pressed (`MenuPanelModel.isMeant`);
+//   - while it is up a running task keeps its hands still (`OwnMenu`).
+// A confirmation is never answered from here: this panel only says that one is waiting.
 //
-// The mode items show the RUNNING session's mode (`ModeDisplay`); a requested mode that is not running yet
-// is shown as pending («Agisci — attivo al termine del task in background»).
-//
-// «Spesa»: this month's API spend against the monthly cap (`SpendPresentation`), read again when the menu
-// opens and after every turn; hidden when the session keeps no ledger.
-//
-// The icon is OnlySky's cloud (`StatusIcon`), repeated beside the state line; the rows that are views are in
-// `MenuViews.swift`.
+// It closes with Esc, a click elsewhere, a click on the icon, ⌘W, another Space, and by itself when it opens something else or a request
+// starts (`MenuPanelToggle.leaves`). What was being written stays for the next time, unless it was sent or closed by hand.
+// While it is up it is read again every second: tasks end and minutes pass.
 import AppKit
 import OnlySkyAppCore
 import OnlySkyContract
 import OnlySkyKit
+import os
+import SwiftUI
 
-@MainActor
-final class StatusItemController: NSObject, NSMenuDelegate {
-    struct Snapshot: Equatable {
-        var state: SessionState = .idle
-        var mode = ModeDisplay(running: nil, desired: .dryRun, waitingForBackgroundTask: false)
-        /// The talk key's event tap runs (Accessibility granted).
-        var listening = false
-        var voice: VoicePreparationModel.Phase = .notPrepared
-        var startError: String?
-        var keyPresent = true
-        var talkKey: TalkKeyChoice = .default
-        var spend: SpendPresentation?
-        /// The menu's ✓ (on, or on its way).
-        var continuousListening = false
-        /// Really listening: the ear icon and «in ascolto».
-        var continuousListeningActive = false
-        /// «Ascolta solo me»: Kit's state (its ✓, and whether it shows).
-        var ownerVoice = OwnerVoiceState()
-        /// The whole last reply (in memory only): shown whole on demand.
-        var lastReply: String?
-        /// The live board is open.
-        var boardOpen = false
+extension NSWindow.Level {
+    /// Over every window but the confirmation, whichever came first: a click on the confirmation is never on what covers it.
+    static let underConfirmation = NSWindow.Level(NSWindow.Level.modalPanel.rawValue - 1)
+}
+
+private final class MenuPanel: NSPanel {
+    var onLostKey: (() -> Void)?
+    var onEscape: (() -> Void)?
+    /// True: the shortcut was for the panel.
+    var onShortcut: ((NSEvent) -> Bool)?
+
+    init() {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        isFloatingPanel = true
+        level = .underConfirmation
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        hidesOnDeactivate = false
+        canHide = false
+        isReleasedWhenClosed = false
+        isExcludedFromWindowsMenu = true
+        animationBehavior = .none
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary, .transient, .ignoresCycle]
     }
 
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    /// Presses and keys only: AppKit's own notes to a window are events made in here too, with OnlySky's pid.
+    override func sendEvent(_ event: NSEvent) {
+        if Self.input.contains(event.type), ApprovalPanel.isPostedByOnlySky(event) { return }
+        super.sendEvent(event)
+    }
+
+    private static let input: Set<NSEvent.EventType> = [
+        .leftMouseDown, .leftMouseUp, .leftMouseDragged, .rightMouseDown, .rightMouseUp, .rightMouseDragged,
+        .otherMouseDown, .otherMouseUp, .otherMouseDragged, .scrollWheel, .keyDown, .keyUp, .flagsChanged,
+    ]
+
+    /// Before the main menu sees it: OnlySky's own shortcuts are swallowed here.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if ApprovalPanel.isPostedByOnlySky(event) { return true }
+        return onShortcut?(event) == true || super.performKeyEquivalent(with: event)
+    }
+
+    override func cancelOperation(_ sender: Any?) { onEscape?() }
+
+    override func resignKey() {
+        super.resignKey()
+        onLostKey?()
+    }
+}
+
+/// The panel is key only from when it is up: its first click counts too.
+private final class MenuHostingView: NSHostingView<AnyView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+@MainActor
+final class StatusItemController: NSObject {
     var onCommand: ((String) -> Void)?
     var onModeRequest: ((ExecutionMode) -> Void)?
     var onStop: (() -> Void)?
     var onContinuousListening: (() -> Void)?
     var onOnlyOwner: (() -> Void)?
     var onBoard: (() -> Void)?
+    var onHelp: (() -> Void)?
+    var onStopTask: ((UUID) -> Void)?
+    var onRemoveAlert: ((Int) -> Void)?
+    var onRemoveAllAlerts: (() -> Void)?
     var onOnboarding: (() -> Void)?
     var onSettings: (() -> Void)?
+    /// The settings where the API key goes.
+    var onAPIKey: (() -> Void)?
     var onJournal: (() -> Void)?
     var onLastReply: (() -> Void)?
-    var onMenuWillOpen: (() -> Void)?
-    /// Told when the menu opens and closes.
+    var onWillOpen: (() -> Void)?
+    /// Every second while it is up.
+    var onTick: (() -> Void)?
+    /// It closed by itself, and nothing else has taken the keyboard.
+    var onKeyboardFree: (() -> Void)?
+    /// Told when the panel opens and closes.
     let ownMenu = OwnMenu()
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let menu = NSMenu()
-    private let stateItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let problemItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-    private let dryRunItem = NSMenuItem()
-    private let actItem = NSMenuItem()
-    private let spendSeparator = NSMenuItem.separator()
-    private let spendTitleItem = NSMenuItem()
-    private let spendItem = NSMenuItem()
-    private let spendView = SpendMenuView()
-    private let continuousItem = NSMenuItem()
-    private let onlyOwnerItem = NSMenuItem()
-    private let boardItem = NSMenuItem()
-    private let stopItem = NSMenuItem()
-    private let lastReplyItem = NSMenuItem()
-    private let settingsItem = NSMenuItem()
-    private let moreItem = NSMenuItem()
-    private let permissionsItem = NSMenuItem()
-    private let journalItem = NSMenuItem()
-    private let quitItem = NSMenuItem()
-    private let commandField: CommandFieldView
-    private var snapshot = Snapshot()
-    /// This menu session was opened by OnlySky's own input: nothing in it may act.
-    private var openingRefused = false
+    private let panel = MenuPanel()
+    private let model = MenuPanelModel()
+    private let field: CommandFieldView
+    private let host = MenuHostingView(rootView: AnyView(EmptyView()))
+    private var ticker: Timer?
+    private var clicksElsewhere: [Any] = []
+    private var otherSpace: NSObjectProtocol?
+    private var openedAt: TimeInterval = 0
+    private var closedElsewhereAt: TimeInterval?
+    private static let settling: TimeInterval = 0.3
+    /// When it opened and closed, and where: nothing of what it shows.
+    private static let logger = Logger(subsystem: "local.onlysky.app", category: "menu-panel")
 
     init(scheduler: Scheduling) {
-        commandField = CommandFieldView(model: CommandFieldModel(scheduler: scheduler, ownPID: UserInput.ownPID))
+        field = CommandFieldView(model: CommandFieldModel(scheduler: scheduler, ownPID: UserInput.ownPID), isBare: true)
         super.init()
-        buildMenu()
-        writeTitles()
-        render()
+        host.rootView = AnyView(
+            MenuPanelView(model: model, field: field) { [weak self] _ in self?.place() }.frame(maxHeight: .infinity, alignment: .top)
+        )
+        panel.contentView = host
+        panel.onLostKey = { [weak self] in
+            // The bar is still handling the press that opened it.
+            guard let self, ProcessInfo.processInfo.systemUptime - openedAt > Self.settling else { return }
+            close(.elsewhere)
+        }
+        panel.onEscape = { [weak self] in self?.close() }
+        panel.onShortcut = { [weak self] in self?.shortcut($0) ?? false }
+        field.onEscape = { [weak self] in self?.close() }
+        field.onSubmit = { [weak self] text in
+            guard let self, model.isOpen else { return }
+            close()
+            onCommand?(text)
+        }
+        model.perform = { [weak self] in self?.perform($0) }
+        item.button?.target = self
+        item.button?.action = #selector(iconPressed)
+        // On the press, like a menu.
+        item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
+        renderIcon()
+    }
+
+    /// The keys that open the same field from anywhere, for its hint.
+    func setTypeShortcut(_ shortcut: TypeShortcut) {
+        var next = current
+        next.typeShortcut = shortcut
+        update(next)
     }
 
     func languageChanged() {
-        writeTitles()
-        render()
+        field.languageChanged()
+        model.languageChanged()
+        renderIcon()
     }
 
-    func update(_ newSnapshot: Snapshot) {
-        guard newSnapshot != snapshot else { return }
-        snapshot = newSnapshot
-        render()
+    func update(_ next: MenuSnapshot) {
+        let icon = (current.state, current.continuousListeningActive)
+        model.update(next)
+        if MenuPanelToggle.leaves(from: icon.0, to: next.state, isWriting: !field.isEmpty) { close(.forTask) }
+        if icon != (next.state, next.continuousListeningActive) { renderIcon() }
     }
 
     func update(state: SessionState) {
-        var next = snapshot
+        var next = current
         next.state = state
         update(next)
     }
 
-    var current: Snapshot { snapshot }
+    var current: MenuSnapshot { model.snapshot }
 
-    // MARK: - Menu
-
-    private func buildMenu() {
-        menu.delegate = self
-        menu.autoenablesItems = false
-        stateItem.isEnabled = false
-        problemItem.isEnabled = false
-        problemItem.image = Self.symbol("exclamationmark.triangle.fill")
-        menu.addItem(stateItem)
-        menu.addItem(problemItem)
-
-        let fieldItem = NSMenuItem()
-        fieldItem.view = commandField
-        commandField.onSubmit = { [weak self] text in
-            guard let self, !self.openingRefused else { return }
-            self.menu.cancelTracking()
-            self.onCommand?(text)
-        }
-        menu.addItem(fieldItem)
-        continuousItem.target = self
-        continuousItem.action = #selector(toggleContinuousListening)
-        menu.addItem(continuousItem)
-        continuousItem.image = Self.symbol("waveform")
-        onlyOwnerItem.target = self
-        onlyOwnerItem.action = #selector(toggleOnlyOwner)
-        onlyOwnerItem.image = Self.symbol("person.wave.2")
-        menu.addItem(onlyOwnerItem)
-        boardItem.target = self
-        boardItem.action = #selector(openBoard)
-        boardItem.image = Self.symbol("point.3.connected.trianglepath.dotted")
-        menu.addItem(boardItem)
-        stopItem.image = Self.symbol("stop.circle")
-        lastReplyItem.image = Self.symbol("text.bubble")
-        stopItem.target = self
-        stopItem.action = #selector(stop)
-        menu.addItem(stopItem)
-        lastReplyItem.target = self
-        lastReplyItem.action = #selector(openLastReply)
-        menu.addItem(lastReplyItem)
-
-        menu.addItem(.separator())
-        dryRunItem.target = self
-        dryRunItem.action = #selector(chooseDryRun)
-        actItem.target = self
-        actItem.action = #selector(chooseAct)
-        dryRunItem.image = Self.symbol("hand.point.up.left")
-        actItem.image = Self.symbol("cursorarrow.click")
-        menu.addItem(dryRunItem)
-        menu.addItem(actItem)
-
-        menu.addItem(spendSeparator)
-        spendTitleItem.isEnabled = false
-        spendItem.view = spendView
-        menu.addItem(spendTitleItem)
-        menu.addItem(spendItem)
-
-        menu.addItem(.separator())
-        add(settingsItem, to: menu, action: #selector(openSettings), key: ",", symbol: "gearshape")
-        let more = NSMenu()
-        more.autoenablesItems = false
-        add(permissionsItem, to: more, action: #selector(openOnboarding), symbol: "checkmark.shield")
-        add(journalItem, to: more, action: #selector(openJournal), symbol: "book.closed")
-        moreItem.image = Self.symbol("ellipsis.circle")
-        moreItem.submenu = more
-        menu.addItem(moreItem)
-        add(quitItem, to: menu, action: #selector(quit), key: "q", symbol: "power")
-        self.item.menu = menu
-    }
-
-    private func add(_ item: NSMenuItem, to menu: NSMenu, action: Selector, key: String = "", symbol: String) {
-        item.target = self
-        item.action = action
-        item.keyEquivalent = key
-        item.image = Self.symbol(symbol)
-        menu.addItem(item)
-    }
-
-    /// Every fixed text of the menu, in the interface's language (`render` writes those that follow the state). A menu keeps what it is
-    /// given, so this runs again when the language changes.
-    private func writeTitles() {
-        spendTitleItem.title = SpendPresentation.sectionTitle
-        continuousItem.title = StatusMenuLabels.continuousListening
-        continuousItem.toolTip = StatusMenuLabels.continuousListeningHint
-        onlyOwnerItem.title = OwnerVoiceTexts.onlyOwner
-        onlyOwnerItem.toolTip = OwnerVoiceTexts.onlyOwnerCaption(available: true)
-        boardItem.title = BoardTexts.menuTitle
-        boardItem.toolTip = BoardTexts.menuHint
-        stopItem.title = StatusMenuLabels.stop
-        stopItem.subtitle = StatusMenuLabels.stopHint
-        lastReplyItem.title = StatusMenuLabels.lastReply
-        settingsItem.title = StatusMenuLabels.settings
-        moreItem.title = StatusMenuLabels.more
-        moreItem.submenu?.title = StatusMenuLabels.more
-        permissionsItem.title = StatusMenuLabels.permissionsAndVoice
-        journalItem.title = StatusMenuLabels.journal
-        quitItem.title = StatusMenuLabels.quit
-        commandField.languageChanged()
-    }
-
-    /// Decoration: the title says it all, so no description.
-    private static func symbol(_ name: String) -> NSImage? {
-        NSImage(systemSymbolName: name, accessibilityDescription: nil)
-    }
-
-    private func render() {
-        let presentation = StatusPresentation(state: snapshot.state, continuousListening: snapshot.continuousListeningActive)
-        let icon = StatusIcon.image(state: snapshot.state, continuousListening: snapshot.continuousListeningActive)
-        icon.accessibilityDescription = "OnlySky: \(presentation.label)"
+    private func renderIcon() {
+        let label = StatusPresentation(state: current.state, continuousListening: current.continuousListeningActive).label
+        let icon = StatusIcon.image(state: current.state, continuousListening: current.continuousListeningActive)
+        icon.accessibilityDescription = "OnlySky: \(label)"
         item.button?.image = icon
         item.button?.title = ""
-        stateItem.image = icon
-        item.button?.toolTip = "OnlySky — \(presentation.label)"
-        stateItem.title = StatusMenuLines.state(
-            snapshot.state, mode: snapshot.mode.selected, continuousListening: snapshot.continuousListeningActive
-        )
-        let problem = StatusMenuLines.problem(
-            startError: snapshot.startError, talkKeyActive: snapshot.listening, keyPresent: snapshot.keyPresent, voice: snapshot.voice
-        )
-        problemItem.title = problem ?? ""
-        problemItem.isHidden = problem == nil
-        continuousItem.state = snapshot.continuousListening ? .on : .off
-        continuousItem.subtitle = StatusMenuLabels.continuousListeningShortcut(snapshot.talkKey)
-        onlyOwnerItem.isHidden = !OwnerVoiceTexts.showsInMenu(snapshot.ownerVoice)
-        onlyOwnerItem.state = snapshot.ownerVoice.onlyOwner ? .on : .off
-        boardItem.state = snapshot.boardOpen ? .on : .off
-        stopItem.isEnabled = StatusMenuLines.stopEnabled(state: snapshot.state, continuousListening: snapshot.continuousListening)
-        lastReplyItem.isHidden = snapshot.lastReply == nil
-        lastReplyItem.toolTip = snapshot.lastReply.map(StatusMenuLabels.lastReplyPreview)
-        // ✓ on the running mode; a pending one is marked "mixed" (–) and says when it starts.
-        dryRunItem.state = Self.itemState(.dryRun, snapshot.mode)
-        actItem.state = Self.itemState(.act, snapshot.mode)
-        dryRunItem.title = snapshot.mode.pendingTitle(for: .dryRun) ?? ModeTexts.menuTitle(.dryRun)
-        actItem.title = snapshot.mode.pendingTitle(for: .act) ?? ModeTexts.menuTitle(.act)
-        if let spend = snapshot.spend {
-            spendView.show(spend)
+        item.button?.toolTip = "OnlySky — \(label)"
+    }
+
+    // MARK: - Open and closed
+
+    /// AppKit's coordinates.
+    private var iconFrame: CGRect? {
+        item.button.flatMap { button in button.window?.convertToScreen(button.convert(button.bounds, to: nil)) }
+    }
+
+    /// Any press but the one on the icon, which closes it itself.
+    private func pressedElsewhere() {
+        if iconFrame?.contains(NSEvent.mouseLocation) != true { close(.elsewhere) }
+    }
+
+    @objc private func iconPressed() {
+        let place = iconFrame.flatMap { icon in
+            MainScreen.height.map { CGRect(x: icon.minX, y: $0 - icon.maxY, width: icon.width, height: icon.height) }
         }
-        for item in [spendSeparator, spendTitleItem, spendItem] {
-            item.isHidden = snapshot.spend == nil
+        guard UserInput.allowsIconPress(icon: place) else { return }
+        if MenuPanelToggle.opens(isOpen: model.isOpen, closedElsewhereAt: closedElsewhereAt, now: ProcessInfo.processInfo.systemUptime) {
+            open()
+        } else if model.isOpen {
+            close()
+        } else {
+            // This same click has closed it as any other elsewhere.
+            onKeyboardFree?()
         }
     }
 
-    private static func itemState(_ mode: ExecutionMode, _ display: ModeDisplay) -> NSControl.StateValue {
-        if display.selected == mode { return .on }
-        return display.pending == mode ? .mixed : .off
-    }
-
-    // MARK: - NSMenuDelegate
-
-    func menuWillOpen(_ menu: NSMenu) {
-        commandField.reset()
-        guard UserInput.allows(StatusMenuAction.open.sensitivity, "menu open") else {
-            openingRefused = true
-            menu.cancelTracking()
-            // Also on the tracking loop's next pass, in case the menu was not tracking yet.
-            RunLoop.main.perform(inModes: [.eventTracking, .default]) { [weak self] in
-                MainActor.assumeIsolated { self?.menu.cancelTracking() }
-            }
-            return
-        }
-        openingRefused = false
+    private func open() {
+        AppVisibility.ensureUnhidden()
+        openedAt = ProcessInfo.processInfo.systemUptime
+        onWillOpen?()
+        model.opened()
         ownMenu.opened()
-        onMenuWillOpen?()
-        // The menu's window exists only once it is open: focus the field on the next pass of the
-        // event-tracking run loop, so the user can type at once.
-        let field = commandField
-        RunLoop.main.perform(inModes: [.eventTracking, .default]) {
-            MainActor.assumeIsolated { field.focus() }
+        place()
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        panel.alphaValue = reduceMotion ? 1 : 0
+        panel.setAccessibilityLabel("OnlySky")
+        panel.makeKeyAndOrderFront(nil)
+        field.focus()
+        // After the press that opened it, which takes the highlight off again.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            item.button?.highlight(model.isOpen)
+            Self.logger.notice("""
+            open: \(self.model.isOpen), visible: \(self.panel.isVisible), key: \(self.panel.isKeyWindow), \
+            frame: \(NSStringFromRect(self.panel.frame), privacy: .public), icon: \(NSStringFromRect(self.iconFrame ?? .zero), privacy: .public)
+            """)
+        }
+        ticker = Timer(timeInterval: 1, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.onTick?() } }
+        ticker.map { RunLoop.main.add($0, forMode: .common) }
+        // A click in the app in front may leave the panel its keyboard.
+        let presses: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let inOtherApps = NSEvent.addGlobalMonitorForEvents(matching: presses) { [weak self] _ in
+            MainActor.assumeIsolated { self?.pressedElsewhere() }
+        }
+        // The board and the help never take the keyboard either.
+        let inOwnWindows = NSEvent.addLocalMonitorForEvents(matching: presses) { [weak self] event in
+            let window = event.windowNumber
+            MainActor.assumeIsolated {
+                guard let self, ![self.panel.windowNumber, self.item.button?.window?.windowNumber].contains(window) else { return }
+                self.pressedElsewhere()
+            }
+            return event
+        }
+        clicksElsewhere = [inOtherApps, inOwnWindows].compactMap(\.self)
+        otherSpace = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            // The press on the icon of another display may itself be the change.
+            MainActor.assumeIsolated {
+                guard let self, ProcessInfo.processInfo.systemUptime - self.openedAt > 0.5 else { return }
+                self.close(.elsewhere)
+            }
+        }
+        guard !reduceMotion else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = Self.fade
+            panel.animator().alphaValue = 1
         }
     }
 
-    func menuDidClose(_ menu: NSMenu) {
-        openingRefused = false
+    /// Quicker than the bar's: it answers a click.
+    private static let fade: TimeInterval = 0.1
+
+    private enum Closing {
+        /// Esc, ⌘W, the icon, or the field was sent: what is in it has served.
+        case byHand
+        /// The keyboard goes where the owner clicked, or to what took it (a confirmation, an app).
+        case elsewhere
+        /// A button that opens something else.
+        case byCommand
+        case forTask
+    }
+
+    private func close(_ closing: Closing = .byHand) {
+        guard model.isOpen else { return }
+        model.closed()
+        Self.logger.notice("closed: \(String(describing: closing), privacy: .public)")
+        closedElsewhereAt = closing == .elsewhere ? ProcessInfo.processInfo.systemUptime : nil
+        ticker?.invalidate()
+        ticker = nil
+        clicksElsewhere.forEach(NSEvent.removeMonitor)
+        clicksElsewhere = []
+        otherSpace.map(NSWorkspace.shared.notificationCenter.removeObserver)
+        otherSpace = nil
+        panel.orderOut(nil)
+        item.button?.highlight(false)
         ownMenu.closed()
-        commandField.reset()
+        if closing == .byHand { field.reset() }
+        // Nothing was written that is still on its way to Kit.
+        if closing == .forTask { ownMenu.handedOver() }
+        if closing != .elsewhere { onKeyboardFree?() }
     }
 
-    // MARK: - Actions
-
-    /// The event behind this menu action may drive it (and the menu was not opened by OnlySky itself).
-    private func allows(_ action: StatusMenuAction) -> Bool {
-        allows(action.sensitivity, action.rawValue)
+    /// Under the icon, at the size its content asks for; its top stays where it is.
+    private func place() {
+        guard model.isOpen, let icon = iconFrame, let screen = item.button?.window?.screen ?? MainScreen.screen else { return }
+        host.layoutSubtreeIfNeeded()
+        let frame = MenuPanelGeometry.frame(size: host.fittingSize, under: icon, in: screen.visibleFrame)
+        guard frame != panel.frame else { return }
+        panel.setFrame(frame, display: true)
+        panel.invalidateShadow()
     }
 
-    private func allows(_ sensitivity: InputSensitivity, _ name: String) -> Bool {
-        guard !openingRefused else {
-            UserInput.accept(.synthetic, "menu \(name) (menu opened by OnlySky)")
-            return false
+    // MARK: - Acting
+
+    private func shortcut(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.capsLock) == .command else { return false }
+        switch event.charactersIgnoringModifiers {
+        case ",": perform(.settings, byKeys: true)
+        case "q": perform(.quit, byKeys: true)
+        case "w": close()
+        default: return false
         }
-        return UserInput.allows(sensitivity, "menu \(name)")
+        return true
     }
 
-    @objc private func stop() { if allows(.stop) { onStop?() } }
-    @objc private func toggleContinuousListening() { if allows(.continuousListening) { onContinuousListening?() } }
-    @objc private func toggleOnlyOwner() { if allows(.onlyOwner) { onOnlyOwner?() } }
-    /// Guarded: it listens from then on.
-    @objc private func openBoard() { if allows(.guarded, "board") { onBoard?() } }
-    @objc private func chooseDryRun() { if allows(.chooseDryRun) { onModeRequest?(.dryRun) } }
-    @objc private func chooseAct() { if allows(.chooseAct) { onModeRequest?(.act) } }
-    @objc private func openOnboarding() { if allows(.onboarding) { onOnboarding?() } }
-    @objc private func openSettings() { if allows(.settings) { onSettings?() } }
-    @objc private func openJournal() { if allows(.journal) { onJournal?() } }
-    @objc private func openLastReply() { if allows(.lastReply) { onLastReply?() } }
-    @objc private func quit() { if allows(.quit) { NSApp.terminate(nil) } }
+    /// The only way to act from the panel: the event behind it must be the owner's, and meant for what it lands on (`byKeys`: on nothing).
+    private func perform(_ command: MenuPanelCommand, byKeys: Bool = false) {
+        guard model.isOpen, UserInput.allows(command.action.sensitivity, "menu \(command.action.rawValue)"),
+              byKeys || model.isMeant(command, clickCount: UserInput.clickCount) else { return }
+        if command.closesPanel { close(.byCommand) }
+        switch command {
+        case .stop: onStop?()
+        case .continuousListening: onContinuousListening?()
+        case .onlyOwner: onOnlyOwner?()
+        case .board: onBoard?()
+        case .help: onHelp?()
+        case .lastReply: onLastReply?()
+        case .settings: onSettings?()
+        case .permissions: onOnboarding?()
+        case .journal: onJournal?()
+        case .quit: NSApp.terminate(nil)
+        case .need(let need): need == .apiKey ? onAPIKey?() : onOnboarding?()
+        // Outside the button's own update: the first «Azione» asks a question, and that is modal.
+        case .mode(let mode): DispatchQueue.main.async { [weak self] in self?.onModeRequest?(mode) }
+        case .stopTask(let id): onStopTask?(id)
+        case .removeAlert(let id): onRemoveAlert?(id)
+        case .removeAllAlerts: onRemoveAllAlerts?()
+        }
+    }
 }

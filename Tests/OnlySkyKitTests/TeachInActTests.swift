@@ -188,7 +188,7 @@ struct TeachInActTests {
 
     @Test("Esc while it waits, two steps not done, the cap: a written reply that «continua» takes up, never an error, no «Guida»")
     func waysItEnds() async throws {
-        let noAnswer = "Mi sono fermato: per due volte di fila non hai fatto il passo indicato."
+        let noAnswer = "Mi sono fermato: ho aspettato due volte, e il passo che ti mostravo non è ancora fatto."
         for (way, line) in [
             ("esc", Messages.teachingEndedByEscape), ("twice", Messages.teachingEndedEarly(noAnswer)), ("cap", Messages.teachingCap(seconds: 5)),
         ] {
@@ -205,6 +205,8 @@ struct TeachInActTests {
                 harness.advance(seconds: 46)
             }
             #expect(await turnFinished(turn, harness), "\(way)")
+            // The events are collected on their own time.
+            _ = await harness.events.waitForTurns(1)
             #expect(harness.events.spoken.last == line, "\(way)")
             #expect(!line.contains("Guida") && line.contains("«continua»"))
             #expect(harness.events.failures.isEmpty, "\(way)")

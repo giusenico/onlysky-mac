@@ -29,7 +29,7 @@ struct ClickTargetTests {
         let harness = plannerHarness(planner: planner, reader: FakeReader(PlannerSample.snapshot(elements: CellSample.elements)), scorer: scorer)
         await harness.run(Sample.modelUtterance)
 
-        #expect(harness.confirmer.asked.map(\.reason) == ["clic in un punto dentro \"Fattura marzo\" (cella) — elemento non identificato"])
+        #expect(harness.confirmer.asked.map(\.reason) == ["clic dentro \"Fattura marzo\" (cella), in un punto che non riconosco"])
         #expect(scorer.received.isEmpty)
         #expect(harness.actor.performed.isEmpty)
     }
@@ -99,7 +99,7 @@ struct ClickTargetTests {
         await short.run(Sample.modelUtterance)
         await full.run(Sample.modelUtterance)
 
-        #expect(short.confirmer.asked.map(\.reason) == ["clic in un punto dentro \"Fattura marzo\" (cella) — elemento non identificato"])
+        #expect(short.confirmer.asked.map(\.reason) == ["clic dentro \"Fattura marzo\" (cella), in un punto che non riconosco"])
         #expect(full.confirmer.asked.map(\.reason) == short.confirmer.asked.map(\.reason))
     }
 
@@ -125,7 +125,7 @@ struct ClickTargetTests {
         let harness = Harness(mode: .act, executor: FakeExecutor(lines: ["escalate"]), scorer: scorer, escalation: hook)
         await harness.run(Sample.modelUtterance)
 
-        #expect(harness.confirmer.asked.map(\.reason) == ["clic in un punto dentro \"Contenuto\" (gruppo) — elemento non identificato"])
+        #expect(harness.confirmer.asked.map(\.reason) == ["clic dentro \"Contenuto\" (gruppo), in un punto che non riconosco"])
         #expect(scorer.received.isEmpty)
         #expect(harness.actor.performed.isEmpty)
     }

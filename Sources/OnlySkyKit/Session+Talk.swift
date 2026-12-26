@@ -32,7 +32,7 @@ enum Standing: Sendable {
 }
 
 /// What a sentence was admitted as: what may come of it.
-enum Admission: Sendable {
+enum Admission: Equatable, Sendable {
     /// Typed, push-to-talk, an instruction, or heard and admitted as a request to OnlySky: every route.
     case request
     /// Heard and admitted only as conversation (the judge's `talk`): words, never the planner nor an action.
@@ -45,12 +45,14 @@ enum Admission: Sendable {
     case look
     /// The no to that offer: nothing is looked at.
     case declined
+    /// A number that is over a control now (`Session+Numbers`): that control, and no route.
+    case numbered(NumberedOrder)
 
     /// Not a request: nothing said here may act on the Mac.
     var isOnlyTalk: Bool {
         switch self {
         case .talk, .talkOrLook, .look: true
-        case .request, .declined: false
+        case .request, .declined, .numbered: false
         }
     }
 }
@@ -76,9 +78,10 @@ extension Session {
     static let talkRouteName = "conversation"
 
     /// `utterance`, certainly said to OnlySky, takes the talk route: it only wants words, there is a responder, and
-    /// it is no stop word, instant command or background request.
+    /// it is no stop word, instant command or background request. Or the Mac answers it by itself (`Session+MacAnswers`).
     func takesTalkRoute(_ utterance: String, whileRunning: Bool) -> Bool {
-        guard deps.conversationResponder != nil, Conversation.wantsOnlyWords(utterance) else { return false }
+        if macAnswer(utterance) != nil { return true }
+        guard deps.conversationResponder != nil, Conversation.wantsOnlyWords(utterance), !AlertPhrases.isForLater(utterance) else { return false }
         switch deps.router.route(utterance, snapshot: nil, whileRunning: whileRunning) {
         case .stop, .instant, .webSearch, .background: return false
         case .element, .executor, .planner: return true
@@ -92,10 +95,14 @@ extension Session {
 
     /// One reply; `written` gets the whole text so far. The recent turns' note goes with it, and `runningTask`.
     func talk(_ utterance: String, runningTask: String?, written: (String) -> Void) async -> TalkOutcome {
+        if let answer = macAnswer(utterance) {
+            written(answer)
+            return .reply(answer)
+        }
         guard let responder = deps.conversationResponder else { return .needsMac }
         let now = timing.now()
         let context = ConversationReplyContext(
-            recentTurns: memoryContext(now: now), runningTask: runningTask, now: now, locale: Self.ownerLocale(system: .current), preferences: preferences
+            recentTurns: memoryContext(for: utterance, now: now), runningTask: runningTask, now: now, locale: Self.ownerLocale(system: .current), preferences: preferences
         )
         var text = ""
         do {
@@ -170,7 +177,7 @@ extension Session {
         var shown = false
         var firstWordsMs: Int?
         let outcome: TalkOutcome
-        let refusal = control.isCancelled ? nil : monthlyRefusal()
+        let refusal = control.isCancelled || macAnswer(text) != nil ? nil : monthlyRefusal()
         if refusal == nil {
             outcome = await talk(text, runningTask: goal) { written in
                 guard !control.isCancelled else { return }

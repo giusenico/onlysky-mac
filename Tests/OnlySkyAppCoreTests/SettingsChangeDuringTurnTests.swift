@@ -123,7 +123,7 @@ struct SettingsChangeDuringTurnTests {
         host.sessions[0].emit(.heard("apri Mail"))
         host.sessions[0].emit(.state(.acting))
         #expect(await eventually { bar.state.session == .acting })
-        #expect(bar.display == nil)
+        #expect(bar.display?.content == .working(listening: false))
         host.sessions[0].farewell = Host.farewell
         host.settings.setMaxSeconds(30)
         host.sessions[1].emit(.voice(.ready))
@@ -208,17 +208,19 @@ struct SettingsChangeDuringTurnTests {
         #expect(host.scheduler.pendingCount == 0)
     }
 
-    @Test("A turn and a background task cut together: one notice with both, after the line")
-    func turnAndBackground() async {
+    @Test("A turn and the background tasks cut together: one notice with both, after the line", arguments: [
+        (1, "Interrotto anche il compito in background."), (2, "Interrotti anche i compiti in background."),
+    ])
+    func turnAndBackground(_ tasks: Int, _ also: String) async {
         let host = Host()
         await host.startTurn()
-        host.sessions[0].hasBackgroundTask = true
+        host.sessions[0].backgroundTaskCount = tasks
         host.settings.setMaxSeconds(30)
         #expect(await eventually { !host.notices.isEmpty })
-        #expect(host.notices == ["Impostazioni cambiate: mi fermo. Interrotto anche il compito in background."])
+        #expect(host.notices == ["Impostazioni cambiate: mi fermo. \(also)"])
         #expect(host.seen.suffix(5) == [
             .event(Host.line), .event(.state(.idle)), .event(.finished(Sample.record)),
-            .shown(.dryRun), .notice(SessionCoordinator.turnAndBackgroundInterruptedNotice),
+            .shown(.dryRun), .notice("Impostazioni cambiate: mi fermo. \(also)"),
         ])
     }
 
@@ -262,41 +264,6 @@ struct SettingsChangeDuringTurnTests {
         #expect(events.contains(Host.line))
     }
 
-    @Test("A switch to Azione that waited for a background task never covers the line of a turn it cuts")
-    func activationNoticeNeverCoversTheLine() async {
-        let host = Host()
-        await host.startTurn()
-        host.sessions[0].hasBackgroundTask = true
-        host.settings.confirmActAfterExplanation()
-        host.debounce()
-        host.sessions[0].hasBackgroundTask = false
-        host.sessions[0].emit(.state(.idle))
-        #expect(await eventually { host.seen.last == .shown(.act) })
-        #expect(host.events.contains(Host.line))
-        #expect(host.notices == [SessionCoordinator.rebuildDeferredNotice])
-    }
-
-    @Test("The old session resting idle does not end the new one's wait for its background task")
-    func retiredIdleIsNotTheNewSessions() async throws {
-        let host = Host()
-        await host.startTurn()
-        host.sessions[0].farewell = []
-        host.sessions[0].neverFinishes = true
-        host.settings.setMaxSeconds(30)
-        try #require(host.sessions.count == 2)
-        host.sessions[1].hasBackgroundTask = true
-        host.settings.setMaxSeconds(240)
-        host.debounce()
-        #expect(host.coordinator.isWaitingForBackgroundTask)
-        host.sessions[1].hasBackgroundTask = false
-        host.sessions[0].emit(.state(.idle))
-        #expect(await eventually { host.events.last == .state(.idle) })
-        #expect(host.sessions.count == 2)
-        host.scheduler.advance(by: SessionCoordinator.farewellLimit)
-        host.sessions[1].emit(.state(.idle))
-        #expect(await eventually { host.sessions.count == 3 })
-    }
-
     @Test("A pending approval: the session stops first, then the panel goes and the request is denied")
     func pendingApproval() async {
         let scheduler = ManualScheduler()
@@ -309,7 +276,7 @@ struct SettingsChangeDuringTurnTests {
         host.settings.setMaxSeconds(30)
         #expect(pendingAtStop == true)
         #expect(approval.prompt == nil)
-        #expect(await answer.value == false)
+        #expect(await answer.value == .denied)
     }
 
     @Test("The live board goes over to the new session, if there is one")

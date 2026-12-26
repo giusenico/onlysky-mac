@@ -14,11 +14,12 @@
 // - asks the listener to close the sentence early (`closeSegmentEarly`) once a partial with all its words (stable, or read
 //   after the last of them: `SpeechPartial.coversSpeech`) is a complete command Core's filter is certain about (`.command`
 //   in context) that the instant grammar parses (after the name, for «OnlySky, …»), or a question that looks addressed
-//   (`isFinishedQuestion`): `.certain`, about a quarter of a second of silence. Any other sentence that looks addressed and
+//   (`isFinishedQuestion`): `.certain`, about four tenths of a second of silence. Any other sentence that looks addressed and
 //   sounds finished (`OpenMicFilter.looksFinished`, or `soundsWhole` with no mark at its end) is only `.likely`, half a second:
-//   its full stop may be a pause. The rest
-//   waits for its whole silence. Once per text and degree: new words make a new request possible. What comes after a sentence
-//   cut too soon is an instruction for the task it started.
+//   its full stop may be a pause. The rest waits for its whole silence. Once per text and degree: new words make a new request
+//   possible. What comes after a sentence cut too soon is an instruction for the task it started;
+// - asks it to wait longer than that (`expectMore`) while the words cannot be the end of a request: «apri la…», "search for…"
+//   (`OpenMicFilter.isPlainlyUnfinished`).
 // - opens the app the sentence needs before it is over, and at its first silence makes ready what comes next (`Session+HeadStart`).
 // The final transcript stays the single source of truth for everything else that runs. Every sentence that showed a partial
 // ends on the bar with its turn's `.heard`, or with `.partial("")` (ignored, queued, dropped, listening off, or
@@ -49,8 +50,8 @@ struct PartialSegment: Sendable {
     var closeAsked: EarlyCloseConfidence?
     /// The connection to the API was seen to for this sentence (`openConnectionWhileSpeaking`).
     var connectionSeenTo = false
-    /// The app the last partial needed in front, and the one opened for this sentence (`Session+HeadStart`).
-    var leadingApp: String?
+    /// The step the last partial began with, and the one taken for this sentence (`Session+HeadStart`).
+    var leadingStep: Action?
     var headStart: HeadStart?
     /// What was made ready at a first silence after `text`, and how many times the judge was asked then.
     var early: EarlyReading?
@@ -76,7 +77,7 @@ struct ListeningNote: Sendable, Equatable {
     var judgeMs: Int?
     /// It was asked before the sentence was known to be over (`EarlyReading`).
     var judgedEarly = false
-    /// The app opened while the sentence was still being said.
+    /// The app opened, or the step taken, while the sentence was still being said.
     var headStart: HeadStart?
     /// People seemed to be talking to each other when it was heard.
     var peopleTalking = false
@@ -128,6 +129,7 @@ extension Session {
         var stoppedAt = 0
         var backgroundRuns = false
         var close: (segment: Int, confidence: EarlyCloseConfidence)?
+        var expectsMore = false
         var opensConnection = false
     }
 
@@ -141,6 +143,7 @@ extension Session {
         let text = partial.text.trimmingCharacters(in: .whitespacesAndNewlines)
         // Stale: its sentence has ended (its final is the truth now) or another one is open.
         guard !text.isEmpty, listener.openSegmentID == partial.segmentID else { return }
+        if heardForDictation(partial, text: text, listener: listener, generation: generation) { return }
         // While the live board draws, the words are its own (`Session+Board`).
         if heardForBoard(partial, text: text, listener: listener, generation: generation) { return }
         let now = timing.now()
@@ -151,10 +154,14 @@ extension Session {
         case .command, .likelyCommand: true
         case .ignore, .unsure: false
         }
-        let visible = addressed || filter.isStopListening(text)
-        let stops = deps.router.grammar.isStop(text, whileRunning: true)
+        // One of the numbers that are up (`Session+Numbers`).
+        let isNumber = isForNumbers(text) && (Conversation.saysName(text) || !peopleTalking(now: now))
+        let visible = addressed || isNumber || filter.isStopListening(text)
+        // «Annulla…» may go on with «l'avviso»: with one standing, the word stops the task only once nothing follows it.
+        let mayBeOfAlerts = !partial.coversSpeech && mayOpenAlertCommand(text)
+        let stops = !mayBeOfAlerts && deps.router.grammar.isStop(text, whileRunning: true)
         // Of a locked Mac only a stop counts (`Session+ContinuousListening`).
-        if !stops, deps.screenIsLocked?() == true { return }
+        if !stops, deps.screenIsLocked?() == true || followsCutDictation(text) { return }
         // Right after something was done the next step is likely: it only shortens the wait.
         let mayBeNext = addressed || afterActing(context, now: now).map { next in
             switch filter.judge(text, context: next) {
@@ -162,19 +169,25 @@ extension Session {
             case .ignore, .unsure: false
             }
         } ?? false
-        let complete: EarlyCloseConfidence? = if (partial.isStable || partial.coversSpeech)
-            && (isCertainCommand(text, judged: judged) || (addressed && Self.isFinishedQuestion(text))) {
+        // A text to write is a whole command wherever it stops: «scrivi ci vediamo domani con» is not over all the same.
+        let isUnfinished = !stops && filter.isPlainlyUnfinished(text)
+        let complete: EarlyCloseConfidence? = if isNumber {
+            !(partial.isStable || partial.coversSpeech) ? nil : NumberPhrases.mayGoOn(text) ? .likely : .certain
+        } else if isUnfinished {
+            nil
+        } else if (partial.isStable || partial.coversSpeech)
+            && (isCertainCommand(text, judged: judged) || numbersCommand(text) != nil || isSurelyForHelp(text) || (addressed && Self.isFinishedQuestion(text))) {
             .certain
         } else if partial.coversSpeech, mayBeNext, filter.looksFinished(text) || filter.soundsWhole(text) {
             .likely
         } else {
             nil
         }
-        let holds = addressed && context.turnRunning && Self.isForTask(text) && filter.mayCorrect(text)
-        let lead = leadingApp(in: text, context: context)
+        let holds = context.turnRunning && (mayBeOfAlerts || addressed && Self.isForTask(text) && filter.mayCorrect(text))
+        let lead = isNumber ? nil : leadingStep(in: text, context: context)
         let opensAhead = lead != nil && opensAhead(judged, context: context, now: now)
         let pauses = pausesAfterApp(lead, in: text, covers: partial.coversSpeech)
-        let early = partial.coversSpeech ? earlyPlan(for: text, judged: judged, context: context, now: now) : nil
+        let early = partial.coversSpeech && !isNumber ? earlyPlan(for: text, judged: judged, context: context, now: now) : nil
         let reaction = shared.withLock { state -> PartialReaction? in
             guard state.openMic.generation == generation, state.openMic.status == .on, !state.stopped,
                   state.openMic.speaking == 0, state.pushToTalkHold == nil,
@@ -194,7 +207,7 @@ extension Session {
                 tracked.stoppedAt = state.instructions.ownerActs
                 reaction.stoppedAt = state.instructions.ownerActs
                 reaction.stop = turn
-                reaction.backgroundRuns = state.background != nil
+                reaction.backgroundRuns = !state.background.isEmpty
             }
             // While the owner's voice is learned the words are no command: only a stop word counts.
             let learning = state.enrolment != nil
@@ -214,11 +227,13 @@ extension Session {
                 tracked.closeAsked = wanted
                 reaction.close = (tracked.id, wanted)
             }
+            // At every silence it is still so: speech, even with no new word, made the pause the usual one again.
+            reaction.expectsMore = isUnfinished && partial.coversSpeech && !learning && tracked.closeAsked == nil
             if addressed, !learning, !tracked.connectionSeenTo {
                 tracked.connectionSeenTo = true
                 reaction.opensConnection = true
             }
-            noteLeadingApp(lead, opens: opensAhead, pauses: pauses, tracked: &tracked, now: now, generation: generation, in: &state)
+            noteLeadingStep(lead, opens: opensAhead, pauses: pauses, tracked: &tracked, now: now, generation: generation, in: &state)
             if let early { readEarly(early, tracked: &tracked, now: now, generation: generation, in: &state) }
             state.openMic.partial = tracked
             return reaction
@@ -226,9 +241,10 @@ extension Session {
         guard let reaction else { return }
         if let turn = reaction.stop {
             turn.cancel(reason: Messages.stoppedByVoice)
+            takeNumbersAway()
             cancelTalkBeside(reason: Messages.stoppedByVoice)
             stopSpeech()
-            if reaction.backgroundRuns { announce(Messages.backgroundContinues) }
+            if reaction.backgroundRuns, !deps.router.grammar.stopsEverything(text), let line = backgroundContinuesLine { announce(line) }
             // A stop word ends the task too: the next utterance starts afresh (after the stopped turn is remembered,
             // unless a newer turn already started).
             Task { [weak self] in
@@ -239,6 +255,7 @@ extension Session {
         if let (segment, confidence) = reaction.close {
             listenerCalls.enqueue { await listener.closeSegmentEarly(segment, confidence: confidence) }
         }
+        if reaction.expectsMore { listenerCalls.enqueue { await listener.expectMore(in: partial.segmentID) } }
         if reaction.opensConnection { openConnectionWhileSpeaking() }
     }
 

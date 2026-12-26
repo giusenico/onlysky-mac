@@ -20,6 +20,11 @@ protocol PointHitTesting: Sendable {
     /// `pointerClick` against `expectedAtPoint`; a drag's dragged item against `expectedAtPoint` and its drop
     /// target against `expectedAtDrop` (nil: nothing identifiable there).
     func perform(_ action: Action, snapshot: UISnapshot?, expectedAtPoint: UIElement?, expectedAtDrop: UIElement?) async -> ActionOutcome
+    /// Whose window a drag or a stroke would end on at `point`: the app in front (`liveElement` reads it), another one, or none it may touch.
+    func dropPlace(at point: CGPoint) async -> DropPlace
+    /// A drag or a stroke that ends on `drop`, in another app: its window and what was judged there must still be there when the button
+    /// goes down and when it is released (`anywhereInWindow`: then the window is enough, the owner approved the drop there).
+    func perform(_ action: Action, snapshot: UISnapshot?, expectedAtPoint: UIElement?, drop: DropSpot, anywhereInWindow: Bool) async -> ActionOutcome
     /// The screen points `perform` will hit-test for `action` (both ends of a drag, the centre of element N),
     /// read without performing anything; empty when it hit-tests nothing.
     func hitTestPoints(for action: Action, snapshot: UISnapshot?) async -> [CGPoint]

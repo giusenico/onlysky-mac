@@ -13,18 +13,33 @@ extension InstantGrammar {
         let opening = cursor.takeOpening()
         let command = UtteranceTokens(cursor.rest(without: EverydayTables.fillers))
         let words = command.words.map(\.text)
-        guard let first = words.first, words.joined(separator: " ").count <= Self.maxCommandLength else { return nil }
+        let phrase = words.joined(separator: " ")
+        guard let first = words.first, phrase.count <= Self.maxCommandLength else { return nil }
+        if let actions = opening.modal ? MacPhrases.italian.asked[phrase] ?? EditPhrases.asked[phrase] ?? PagePhrases.asked[phrase]
+            : MacPhrases.italian.everyday[phrase] ?? EditPhrases.everyday[phrase] ?? PagePhrases.everyday[phrase] { return actions }
+        // «Fine riga»: "fine" is not a courtesy there.
+        let whole = Self.stripFillers(cursor.texts)
+        if !opening.modal, let actions = EditPhrases.everyday[whole.joined(separator: " ")] { return actions }
+        if let actions = EditPhrases.deletion(words, asked: opening.modal) { return actions }
+        if let sound = SoundPhrases.key(words, asked: opening.modal) { return [sound.action] }
+        if let scroll = SteadyScroll.start(words) { return [scroll.step] }
+        // «Adesso premi invio» is said to people; a shortcut is not.
+        if let keys = KeyPhrases.pressed(words, asked: opening.modal), opening.modal || opening.clitic || keys.hasModifiers || words == whole { return keys.actions }
 
+        // «Vai su YouTube», and on an app whose name is no word of every day.
+        if let go = (opening.modal ? KnownSites.goAfterModal : KnownSites.goVerbs).first(where: { words.starts(with: $0) }), let name = Self.site(command, from: go.count) {
+            return [.open(app: name)]
+        }
         if let (nameStart, firstPerson) = Self.openVerb(command, words, opening) {
             // Someone who serves the speaker is asked: any app. Otherwise only names that are surely software.
             let asked = (firstPerson || opening.modal || opening.clitic) && !opening.eased
             if let new = Self.newWindow(words, from: nameStart) { return newWindowActions(new, command, asked: asked) }
-            return everydayApp(command, from: nameStart, asked: asked).map { [.open(app: $0)] }
+            return (everydayApp(command, from: nameStart, asked: asked) ?? Self.site(command, from: nameStart)).map { [.open(app: $0)] }
         }
         guard !opening.modal, !opening.clitic else { return nil }
         if let new = Self.newWindow(words, from: 0), new.isNew { return newWindowActions(new, command, asked: false) }
         if words.count > 1, !EverydayTables.keyVerbs.contains(first), !EverydayTables.screenNouns.isDisjoint(with: words),
-           let fixed = GrammarTables.fixedPhrases[words.joined(separator: " ")] { return fixed }
+           let fixed = GrammarTables.fixedPhrases[phrase] { return fixed }
         return EverydayTables.scrollVerbs.contains(first) ? matchScroll(words) : nil
     }
 
@@ -81,6 +96,13 @@ extension InstantGrammar {
     }
 
     // MARK: - Names
+
+    /// The website, or the software, named by everything from word `start` on, in one breath ("vai su, YouTube è acceso").
+    private static func site(_ command: UtteranceTokens, from start: Int) -> String? {
+        guard start > 0, start < command.words.count, command.words[start - 1].endsToken, !command.endsClause(afterWord: start - 1) else { return nil }
+        let name = command.words[start...].map(\.text).joined(separator: " ")
+        return KnownSites.name(name) ?? (GrammarTables.softwareNames.contains(name) ? GrammarTables.appAliases[name] : nil)
+    }
 
     /// The app named by everything from word `start` on. `asked`: any name written as one; otherwise only known software.
     private func everydayApp(_ command: UtteranceTokens, from start: Int, asked: Bool) -> String? {

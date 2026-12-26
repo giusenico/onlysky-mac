@@ -1,6 +1,6 @@
 // OnlySkyAppCore — OnlySky's own drawn cursor, for dry-run and Guida: it shows where OnlySky would act. On
 // `willPerform(_, frame:)` it glides to the action's target and rests just beyond it (`CursorGeometry`); a drag
-// goes to its start and then travels to its drop over about the drag's time. It rests while the turn goes on and
+// goes to its start and then travels to its drop over about the drag's time, a stroke along its points. It rests while the turn goes on and
 // fades out shortly after the turn ends. Reduce Motion: no glide, it appears at the target (a drag's drop).
 //
 // In Azione it does not follow the actions: the real system pointer goes to every target by itself, and a click
@@ -95,7 +95,7 @@ public final class CursorModel: ObservableObject, HitTestClearing {
             scheduleFade()
         case .state, .partial, .heard, .routed, .spoke, .replyPartial, .voice, .continuousListening, .ignoredSpeech,
              .escapePressed, .instructionQueued, .actionTarget, .guidancePoint, .guidanceCleared, .guidanceWaiting, .aside, .voiceState, .voiceNotice,
-             .bar, .pace, .board, .boardHearing, .boardCopyAsked, .drawings, .killSwitch:
+             .taskPaused, .bar, .readOn, .pace, .board, .boardHearing, .boardCopyAsked, .dictation, .drawings, .numbers, .help, .killSwitch:
             break
         }
     }
@@ -175,19 +175,36 @@ public final class CursorModel: ObservableObject, HitTestClearing {
         run(legs[...], from: start, boxes: boxes)
     }
 
-    /// A drag: to its start, then on to its drop at the drag's pace (Reduce Motion: straight to the drop).
+    /// A drag or a stroke: to its start, then on its way to the drop at the platform's pace (Reduce Motion: straight to the drop).
     /// Anything else: to its target.
     private func legs(for action: Action, boxes: [CGRect], from start: CGRect?) -> [Leg]? {
-        if !reduceMotion, let ends = CursorGeometry.dragEnds(of: action), boxes.count >= 2 {
-            guard let first = CursorGeometry.resting(anchor: boxes[boxes.count - 2], keepOut: boxes, screens: screens, from: start),
-                  let drop = CursorGeometry.resting(anchor: boxes[boxes.count - 1], keepOut: boxes, screens: screens, from: first.frame)
+        if !reduceMotion, let way = CursorGeometry.way(of: action), boxes.count >= 2 {
+            guard let first = CursorGeometry.resting(anchor: boxes[boxes.count - 2], keepOut: boxes, screens: screens, from: start) else { return nil }
+            let (between, left) = legs(along: way, from: first, keepOut: boxes)
+            guard let drop = CursorGeometry.resting(anchor: boxes[boxes.count - 1], keepOut: boxes, screens: screens, from: between.last?.to.frame ?? first.frame)
             else { return nil }
-            return [
-                Leg(to: first, duration: nil, eased: true),
-                Leg(to: drop, duration: CursorGeometry.dragDuration(from: ends.from, to: ends.to), eased: false),
-            ]
+            return [Leg(to: first, duration: nil, eased: true)] + between + [Leg(to: drop, duration: left, eased: false)]
         }
         return CursorGeometry.resting(keepOut: boxes, screens: screens, from: start).map { [Leg(to: $0, duration: nil, eased: true)] }
+    }
+
+    /// Beside each point between the two ends, as far from it as `first` is from the start, and the time left for the end. Points a few frames
+    /// apart are passed over, and so are those it could not go to without touching an end.
+    private func legs(
+        along way: (points: [CGPoint], duration: TimeInterval), from first: CursorPlacement, keepOut boxes: [CGRect]
+    ) -> (legs: [Leg], left: TimeInterval) {
+        let lengths = zip(way.points, way.points.dropFirst()).map { Double(hypot($1.x - $0.x, $1.y - $0.y)) }
+        let pace = way.duration / max(1, lengths.reduce(0, +))
+        var legs: [Leg] = []
+        var (last, waited, left) = (first.frame, 0.0, way.duration)
+        for (point, length) in zip(way.points.dropFirst().dropLast(), lengths) {
+            waited += length * pace
+            let frame = first.frame.offsetBy(dx: point.x - way.points[0].x, dy: point.y - way.points[0].y)
+            guard waited >= 3 * Self.stepInterval, CursorGeometry.pathIsClear(from: last, to: frame, keepOut: boxes) else { continue }
+            legs.append(Leg(to: CursorPlacement(frame: frame, corner: first.corner), duration: waited, eased: false))
+            (last, left, waited) = (frame, left - waited, 0)
+        }
+        return (legs, max(0, left))
     }
 
     /// Each leg glides when its straight path is clear (and motion is allowed), else the cursor moves there

@@ -84,6 +84,8 @@ protocol ActorEnvironment: Sendable {
     func elementHit(at point: CGPoint, row: ActionTarget?) -> PointHit?
     /// The element under `point` by live hit-test, with the table's guards (`LiveElementReader`).
     func liveHit(at point: CGPoint) -> LiveHit
+    /// What is under `point` in whatever app is on top there (`DropReader`), `front` left out.
+    func dropHit(at point: CGPoint, besides front: pid_t?) -> DropHit
     func secureInputState() -> SecureInputState
     /// The cheap system-wide probe alone (`SecureInputProbe`): checked before every input action and
     /// between the steps of multi-step ones.
@@ -101,8 +103,10 @@ protocol ActorEnvironment: Sendable {
     func clickMouse(at point: CGPoint) async -> Bool
     func typeText(_ text: String) async -> Bool
     func pressKey(_ code: CGKeyCode, modifiers: Set<Modifier>) async -> Bool
+    /// Posts one key event: false if it could not be created or posted.
+    func postKey(_ event: KeyEvent) async -> Bool
     /// One wheel notch in points; positive `deltaY` scrolls up, positive `deltaX` scrolls left.
-    func scroll(deltaX: Int, deltaY: Int, at point: CGPoint?) async -> Bool
+    func scroll(deltaX: Int, deltaY: Int, at point: CGPoint?, modifiers: Set<Modifier>) async -> Bool
     /// False if cancelled.
     func sleep(milliseconds: Int) async -> Bool
     /// A monotonic clock, in seconds: what a glide is measured against.
@@ -115,6 +119,10 @@ protocol ActorEnvironment: Sendable {
     func postPointer(_ event: PointerEvent) async -> Bool
     /// The system double-click interval in seconds (`NSEvent.doubleClickInterval`).
     func doubleClickInterval() async -> TimeInterval
+    /// Presses the close button of the frontmost app's window in use (`WindowButton`); nil: that window has none.
+    func closeFocusedWindow() -> PressResult?
+    /// The volume and the media keys (`SoundKey`).
+    var sound: any SoundSystem { get }
 }
 
 /// `UIActing` logic: maps each `Action` to system primitives.
@@ -243,6 +251,16 @@ struct ActionPerformer: Sendable {
         return nil
     }
 
+    /// Whose window a drag would end on at `point` (`SystemActor.dropPlace(at:)`).
+    func dropPlace(at point: CGPoint) -> DropPlace {
+        guard let front = environment.frontmostReader.forStaleCheck() else { return .inFront }
+        return switch environment.dropHit(at: point, besides: front.pid) {
+        case .inFront, .unavailable: .inFront
+        case .refused: .refused
+        case .spot(let spot): .otherApp(spot)
+        }
+    }
+
     /// As `perform(_:snapshot:expectedAtPoint:expectedAtDrop:)` with nothing identifiable judged at a
     /// drag's drop point.
     func perform(_ action: Action, snapshot: UISnapshot?, expectedAtPoint: UIElement?) async -> ActionOutcome {
@@ -254,6 +272,11 @@ struct ActionPerformer: Sendable {
     /// the row-vs-hit-test rule: `click x y` and `pointerClick` against `expectedAtPoint`; `drag` with
     /// the dragged item against `expectedAtPoint` and the drop target against `expectedAtDrop`.
     func perform(_ action: Action, snapshot: UISnapshot?, expectedAtPoint: UIElement?, expectedAtDrop: UIElement?) async -> ActionOutcome {
+        await perform(action, snapshot: snapshot, expectedAtPoint: expectedAtPoint, end: .judged(expectedAtDrop))
+    }
+
+    /// The same, with what is expected where a drag or a stroke ends.
+    func perform(_ action: Action, snapshot: UISnapshot?, expectedAtPoint: UIElement?, end: PointExpectation) async -> ActionOutcome {
         refusal.reset()
         switch action {
         case .clickPoint(let x, let y):
@@ -267,8 +290,10 @@ struct ActionPerformer: Sendable {
         case .drag(let fromX, let fromY, let toX, let toY, let modifiers):
             return await drag(
                 fromX: fromX, fromY: fromY, toX: toX, toY: toY, modifiers: modifiers, snapshot: snapshot,
-                start: .judged(expectedAtPoint), end: .judged(expectedAtDrop)
+                start: .judged(expectedAtPoint), end: end
             )
+        case .stroke(let points, let holdMs, let smooth, let modifiers):
+            return await stroke(points: points, holdMs: holdMs, smooth: smooth, modifiers: modifiers, snapshot: snapshot, start: .judged(expectedAtPoint), end: end)
         default:
             return await perform(action, snapshot: snapshot)
         }
@@ -295,11 +320,14 @@ struct ActionPerformer: Sendable {
             points = [CGPoint(x: x, y: y)]
         case .drag(let fromX, let fromY, let toX, let toY, _):
             points = [CGPoint(x: fromX, y: fromY), CGPoint(x: toX, y: toY)]
+        case .stroke(let path, _, _, _):
+            guard let first = path.first, let last = path.last else { return [] }
+            points = (path.count == 1 ? [first] : [first, last]).map { CGPoint(x: $0.x, y: $0.y) }
         case .press(let id), .clickElement(let id), .type(let id?, _):
             guard let snapshot, let element = snapshot.element(id), let resolved = findAgain(element, in: snapshot),
                   let centre = visibleCentre(of: resolved) else { return [] }
             points = [centre]
-        case .type(nil, _), .key, .scroll, .open, .wait, .say, .ask, .escalate, .done:
+        case .type(nil, _), .key, .holdKey, .scroll, .open, .wait, .say, .ask, .escalate, .done:
             return []
         }
         return points.allSatisfy(isOnDisplay) ? points : []
@@ -307,6 +335,8 @@ struct ActionPerformer: Sendable {
 
     func perform(_ action: Action, snapshot: UISnapshot?) async -> ActionOutcome {
         refusal.reset()
+        // For the Mac, not for the app in front: nothing of what follows is about it.
+        if let sound = SoundKey(action) { return sound.perform(on: environment.sound) }
         if Self.postsInput(action), let refusal = secureEventInputBlock() { return refusal }
         if Self.postsInput(action), let snapshot, environment.snapshotRetention(snapshot) == .evicted { return stale(Self.evicted) }
         switch action {
@@ -327,11 +357,15 @@ struct ActionPerformer: Sendable {
             guard !text.isEmpty else { return .ok }
             guard environment.canPostEvents() else { return Self.noPostingPermission }
             return await typeKeystrokes(text, snapshot: snapshot, failure: tr("digitazione non riuscita", "typing failed"))
+        case .key where WindowButton(action) == .close:
+            return closeWindow(snapshot)
         case .key(let chord):
             return await key(chord, snapshot: snapshot)
-        case .scroll(let direction, let amount):
+        case .holdKey(let chord, let ms):
+            return await holdKey(chord, ms: ms, snapshot: snapshot)
+        case .scroll(let direction, let amount, let modifiers):
             guard amount > 0 else { return undone(tr("quantità di scorrimento non valida: \(amount)", "invalid scroll amount: \(amount)")) }
-            return await scroll(direction, amount: amount, snapshot: snapshot)
+            return await scroll(direction, amount: amount, modifiers: modifiers, snapshot: snapshot)
         case .open(let app):
             let name = app.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let candidate = AppResolver.resolve(name, among: environment.applicationCandidates()) else {
@@ -348,6 +382,8 @@ struct ActionPerformer: Sendable {
             return await pointerClick(x: x, y: y, button: button, count: count, modifiers: modifiers, snapshot: snapshot, expectation: .tableRow)
         case .drag(let fromX, let fromY, let toX, let toY, let modifiers):
             return await drag(fromX: fromX, fromY: fromY, toX: toX, toY: toY, modifiers: modifiers, snapshot: snapshot, start: .tableRow, end: .tableRow)
+        case .stroke(let points, let holdMs, let smooth, let modifiers):
+            return await stroke(points: points, holdMs: holdMs, smooth: smooth, modifiers: modifiers, snapshot: snapshot, start: .tableRow, end: .tableRow)
         case .movePointer(let x, let y):
             return await movePointer(x: x, y: y, snapshot: snapshot)
         }
@@ -369,7 +405,7 @@ struct ActionPerformer: Sendable {
     /// Actions that post input or invoke an AX action; `open`, `wait` and the turn verbs do not.
     static func postsInput(_ action: Action) -> Bool {
         switch action {
-        case .press, .clickElement, .clickPoint, .pointerClick, .drag, .movePointer, .type, .key, .scroll: return true
+        case .press, .clickElement, .clickPoint, .pointerClick, .drag, .stroke, .movePointer, .type, .key, .holdKey, .scroll: return true
         case .open, .wait, .say, .ask, .escalate, .done: return false
         }
     }
@@ -379,17 +415,16 @@ struct ActionPerformer: Sendable {
         environment.secureEventInputEnabled() ? Self.secureEventInputRefusal : nil
     }
 
-    /// Before input: secure keyboard input off, and the snapshot's process still frontmost.
-    func inputGate(_ snapshot: UISnapshot?) -> ActionOutcome? {
-        secureEventInputBlock() ?? frontmostMismatch(snapshot)
+    /// Before input: secure keyboard input off, and the snapshot's process still frontmost. `other`: a process that may be in front
+    /// instead, the one a drag ends on.
+    func inputGate(_ snapshot: UISnapshot?, orInFront other: pid_t? = nil) -> ActionOutcome? {
+        if let refusal = secureEventInputBlock() { return refusal }
+        guard let reason = mismatchReason(snapshot) else { return nil }
+        return other != nil && environment.frontmostReader.forStaleCheck()?.pid == other ? nil : stale(reason)
     }
 
-    /// `.staleTarget` when the app the snapshot (and so the gate) was about is no longer in front.
+    /// When the app the snapshot (and so the gate) was about is no longer in front.
     /// Nil when there is no snapshot to compare with, or the same process is still frontmost.
-    private func frontmostMismatch(_ snapshot: UISnapshot?) -> ActionOutcome? {
-        mismatchReason(snapshot).map(stale)
-    }
-
     private func mismatchReason(_ snapshot: UISnapshot?) -> String? {
         guard let snapshot else { return nil }
         // Live read only: a stale NSWorkspace value must never make a mismatch look like a match.
@@ -426,7 +461,7 @@ struct ActionPerformer: Sendable {
     private func resolve(_ id: Int, in snapshot: UISnapshot?) -> Resolution {
         guard let snapshot else { return .outcome(undone(tr("nessuna tabella elementi per #\(id)", "no element table for #\(id)"))) }
         guard let element = snapshot.element(id) else {
-            return .outcome(undone(tr("elemento #\(id) non presente nella tabella", "element #\(id) is not in the table")))
+            return .outcome(undone(tr("elemento \(id) non trovato sullo schermo", "element \(id) not found on the screen")))
         }
         if let blocked = inputGate(snapshot) { return .outcome(blocked) }
         guard let resolved = findAgain(element, in: snapshot) else { return .outcome(stale(Self.elementGone)) }
@@ -458,7 +493,7 @@ struct ActionPerformer: Sendable {
     /// display and to have the element itself on top.
     private func verifiedVisibleCentre(of resolved: Resolved, id: Int) -> VisiblePoint {
         guard let point = visibleCentre(of: resolved) else { return .outcome(stale(Self.elementCovered)) }
-        guard isOnDisplay(point) else { return .outcome(undone(tr("elemento #\(id) fuori dagli schermi", "element #\(id) is off the screens"))) }
+        guard isOnDisplay(point) else { return .outcome(undone(tr("elemento \(id) fuori dagli schermi", "element \(id) is off the screens"))) }
         switch environment.topmostElement(at: point, relativeTo: resolved.target) {
         case .target: return .point(point)
         case .other: return .outcome(stale(Self.elementCovered))
@@ -716,16 +751,7 @@ struct ActionPerformer: Sendable {
 
     private func key(_ chord: KeyChord, snapshot: UISnapshot?) async -> ActionOutcome {
         guard environment.canPostEvents() else { return Self.noPostingPermission }
-        var key: LayoutKey?
-        if chord.key.count == 1, let character = chord.key.lowercased().first {
-            // With cmd held, layouts such as "Dvorak – QWERTY ⌘" switch to a different key layer.
-            let holding: Set<Modifier> = chord.modifiers.contains(.cmd) ? [.cmd] : []
-            key = await environment.layoutKey(for: character, holding: holding)
-        }
-        if key == nil, let code = KeyCodeMap.code(for: chord.key) {
-            key = LayoutKey(code: code, modifiers: [])
-        }
-        guard let key else { return undone(tr("tasto sconosciuto: \(chord.key)", "unknown key: \(chord.key)")) }
+        guard let key = await layoutKey(of: chord) else { return undone(tr("tasto sconosciuto: \(chord.key)", "unknown key: \(chord.key)")) }
         // The lookup may hop to the main thread: check again right before posting.
         if let blocked = inputGate(snapshot) { return blocked }
         let modifiers = chord.modifiers.union(key.modifiers)
@@ -733,7 +759,27 @@ struct ActionPerformer: Sendable {
             "key not sent: \(chord.key)"))
     }
 
-    private func scroll(_ direction: ScrollDirection, amount: Int, snapshot: UISnapshot?) async -> ActionOutcome {
+    /// An app that asks whether to save may not answer until it is told: its window is on the screen all the same.
+    private func closeWindow(_ snapshot: UISnapshot?) -> ActionOutcome {
+        if let blocked = inputGate(snapshot) { return blocked }
+        switch environment.closeFocusedWindow() {
+        case .ok, .uncertain: return .ok
+        case .unsupported, nil: return undone(tr("la finestra davanti non ha un pulsante per chiuderla", "the window in front has no close button"))
+        case .failed(let message): return .failed(message)
+        }
+    }
+
+    /// Which key the chord is on this keyboard; nil: none.
+    func layoutKey(of chord: KeyChord) async -> LayoutKey? {
+        if chord.key.count == 1, let character = chord.key.lowercased().first {
+            // With cmd held, layouts such as "Dvorak – QWERTY ⌘" switch to a different key layer.
+            let holding: Set<Modifier> = chord.modifiers.contains(.cmd) ? [.cmd] : []
+            if let key = await environment.layoutKey(for: character, holding: holding) { return key }
+        }
+        return KeyCodeMap.code(for: chord.key).map { LayoutKey(code: $0, modifiers: []) }
+    }
+
+    private func scroll(_ direction: ScrollDirection, amount: Int, modifiers: Set<Modifier>, snapshot: UISnapshot?) async -> ActionOutcome {
         guard environment.canPostEvents() else { return Self.noPostingPermission }
         let step = scrollPointsPerNotch
         let (dx, dy): (Int, Int)
@@ -759,7 +805,7 @@ struct ActionPerformer: Sendable {
             // Re-checked before every notch: a scroll must not continue into an app that came forward,
             // nor once secure input is on.
             if let blocked = inputGate(snapshot) { return blocked }
-            guard await environment.scroll(deltaX: dx, deltaY: dy, at: point) else {
+            guard await environment.scroll(deltaX: dx, deltaY: dy, at: point, modifiers: modifiers) else {
                 return .failed(tr("scorrimento non riuscito", "scrolling failed"))
             }
         }

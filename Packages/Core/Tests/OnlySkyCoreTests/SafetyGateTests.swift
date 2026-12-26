@@ -252,7 +252,7 @@ struct SafetyGateTests {
         let gate = SafetyGate(policy: policy(timeout: 0.05), scorer: SlowScorer())
         let start = ContinuousClock.now
         // A non-activation key: with a nil target, return would now be confirmed before the decider.
-        #expect(await gate.evaluate(.key(chord([.cmd], "c")), target: nil, context: notes) == .confirm("decider scaduto"))
+        #expect(await gate.evaluate(.key(chord([.cmd], "c")), target: nil, context: notes) == .confirm("il controllo del rischio non ha risposto in tempo"))
         #expect(ContinuousClock.now - start < .seconds(10))
     }
 

@@ -109,15 +109,8 @@ public final class SettingsModel: ObservableObject {
     public static var monthlyCapLabel: String { tr("Tetto mensile ($)", "Monthly limit ($)") }
     public static var monthlyCapHint: String {
         tr(
-            "Da 1 a 1000 $: avviso all'80%, al tetto funzionano solo i comandi locali.",
-            "From $1 to $1,000. You get a warning at 80%; at the limit, only on-device commands work."
-        )
-    }
-    /// The field's tooltip.
-    public static var monthlyCapRaiseNote: String {
-        tr(
-            "Alzarlo durante un compito in background vale al termine del compito.",
-            "If you raise it while a background task is running, the new limit applies when the task ends."
+            "Da 1 a 1000 $. Un avviso all'80%; al tetto restano i comandi che il Mac fa da solo, come «apri Safari».",
+            "From $1 to $1,000. You get a warning at 80%; at the limit, only what the Mac can do by itself still works, like “open Safari”."
         )
     }
     public static var monthlyCapRejectedText: String {
@@ -148,7 +141,12 @@ public final class SettingsModel: ObservableObject {
     @Published public private(set) var spokenReplies: Bool
     @Published public private(set) var quickReaction: Bool
     @Published public private(set) var safetyProfile: SafetyProfile
+    /// Not the session's: a change rebuilds nothing.
+    @Published public private(set) var approvalSound: Bool
+    @Published public private(set) var alertVoice: Bool
+    public let alertChoices: AlertChoices
     @Published public private(set) var talkKey: TalkKeyChoice
+    @Published public private(set) var typeShortcut: TypeShortcut
     /// Where the bar writes and how big. Not the session's: a change rebuilds nothing.
     @Published public private(set) var barLook: BarLook
     /// «Le tue preferenze», as written in the box. Read by each turn as it starts: a change rebuilds nothing.
@@ -196,6 +194,8 @@ public final class SettingsModel: ObservableObject {
         quickReaction = store.object(forKey: PreferenceKey.quickReaction) as? Bool ?? SharedSettings.defaultQuickReaction
         safetyProfile = (store.object(forKey: PreferenceKey.safetyProfile) as? String).flatMap(SafetyProfile.init(rawValue:))
             ?? SharedSettings.defaultSafetyProfile
+        let (sound, voice) = (store.object(forKey: PreferenceKey.approvalSound) as? Bool ?? true, store.object(forKey: PreferenceKey.alertVoice) as? Bool ?? true)
+        (approvalSound, alertVoice, alertChoices) = (sound, voice, AlertChoices(sound: sound, voice: voice))
         barLook = BarLook(
             place: (store.object(forKey: PreferenceKey.barPlace) as? String).flatMap(BarSlot.init(rawValue:)),
             size: (store.object(forKey: PreferenceKey.barTextSize) as? String).flatMap(BarTextSize.init(rawValue:)) ?? .standard
@@ -204,6 +204,7 @@ public final class SettingsModel: ObservableObject {
         pace = storedPace
         paceInUse = PaceInUse(storedPace)
         preferencesText = OwnerPreferences.kept(store.object(forKey: PreferenceKey.ownerPreferences) as? [String] ?? []).joined(separator: "\n")
+        typeShortcut = (store.object(forKey: PreferenceKey.typeShortcut) as? String).flatMap(TypeShortcut.init(rawValue:)) ?? .default
         // An unknown stored key (right ⌘ from an older version, or junk) becomes the default, saved at once.
         let storedTalkKey = store.object(forKey: PreferenceKey.talkKeyCode) as? Int
         talkKey = storedTalkKey.flatMap(TalkKeyChoice.init(rawValue:)) ?? .default
@@ -293,11 +294,32 @@ public final class SettingsModel: ObservableObject {
         changeSubject.send()
     }
 
+    public func setApprovalSound(_ enabled: Bool) {
+        guard enabled != approvalSound else { return }
+        approvalSound = enabled
+        alertChoices.set(sound: enabled)
+        store.set(enabled, forKey: PreferenceKey.approvalSound)
+    }
+
+    public func setAlertVoice(_ enabled: Bool) {
+        guard enabled != alertVoice else { return }
+        alertVoice = enabled
+        alertChoices.set(voice: enabled)
+        store.set(enabled, forKey: PreferenceKey.alertVoice)
+    }
+
     public func setTalkKey(_ key: TalkKeyChoice) {
         guard key != talkKey else { return }
         talkKey = key
         store.set(key.rawValue, forKey: PreferenceKey.talkKeyCode)
         changeSubject.send()
+    }
+
+    /// No session is built from it.
+    public func setTypeShortcut(_ shortcut: TypeShortcut) {
+        guard shortcut != typeShortcut else { return }
+        typeShortcut = shortcut
+        store.set(shortcut.rawValue, forKey: PreferenceKey.typeShortcut)
     }
 
     // MARK: - The bar

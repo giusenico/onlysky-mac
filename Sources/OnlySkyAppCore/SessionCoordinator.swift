@@ -6,15 +6,13 @@
 // and typed commands work. A session exists even without Accessibility, for typed (dry-run) commands.
 //
 // Settings changes: a session cannot change its configuration in place, so it is replaced, and replacing it
-// ends its turn and its background task (Claude Code; Kit's `hasBackgroundTask` says whether one runs, also
-// under a turn, when the state is not `.background`).
+// ends its turn.
 //  • A less permissive change or a key change replaces it at once, whatever is running.
-//  • Any other change replaces it after `rebuildDelay`. It waits only for a background task (until the session
-//    is idle without one: the running session is already at least as strict), with one notice. It does not
-//    wait for a running turn: that turn is cut too.
-// A cut turn ends with Kit's written line (`Session.stopForSettingsChange`: «Impostazioni cambiate: mi
-// fermo.»), and a stopped background task is said in a notice. `modeStatus` shows the running session's
-// mode, with a requested one as pending.
+//  • Any other change replaces it after `rebuildDelay`.
+// Its background tasks (Claude Code) go on in the next one, with the folders approved and what «annulla» would
+// put back (`handOver(to:)`): only a switch to Guida ends them, and a notice says so. A cut turn ends with Kit's
+// written line (`Session.stopForSettingsChange`: «Impostazioni cambiate: mi fermo.»). `modeStatus` shows the
+// running session's mode, with a requested one as pending.
 //
 // Events reach the host one session at a time (`EventFeed`): the old session's until its stream finishes, so
 // the line is seen; then `onSessionShown`, when the host resets its overlays; then the new session's, held
@@ -36,8 +34,11 @@ public protocol SessionDriving: ContinuousListeningDriving, OwnerVoiceDriving, B
     func start(preparingVoice: Bool) throws
     func handle(utterance: String) async
     func cancel()
-    /// Kit's `Session.hasBackgroundTask`: a background task is running, whatever the session state.
-    var hasBackgroundTask: Bool { get }
+    /// Kit's `Session.backgroundTaskCount`: the background tasks running, whatever the session state. After `handOver(to:)`: those about to be stopped.
+    var backgroundTaskCount: Int { get }
+    /// Kit's `Session.backgroundTasks`, oldest first, and the end of one of them from the menu.
+    var backgroundTasks: [BackgroundTaskSummary] { get }
+    func stopBackgroundTask(_ id: UUID)
     /// Kit's `Session.monthlySpend`: this month's API spend against the cap; nil without a ledger. Reads a file.
     var monthlySpend: MonthlySpend? { get }
     /// Ends the session for good (Kit's `Session.stop()`): cancels the running turn, stops the input
@@ -51,19 +52,27 @@ public protocol SessionDriving: ContinuousListeningDriving, OwnerVoiceDriving, B
     var openBoard: BoardStatus? { get }
     /// The board of the session this one takes the place of (Kit's `Session.keepBoard(_:)`): it stays, and does not listen.
     func keepBoard(_ board: BoardStatus)
+    /// What a session of that mode goes on with (Kit's `Session.handOver(to:)`), asked before `stopForSettingsChange()`; and where it goes on.
+    func handOver(to mode: ExecutionMode) -> KeptWork
+    func keep(_ work: KeptWork)
+    /// The standing alerts, oldest first (Kit's `Session.alerts`), and their removal from the menu.
+    var alerts: [AlertSummary] { get }
+    func removeAlert(_ id: Int)
+    func removeAllAlerts()
+    /// «Cosa posso dire…» in the menu (Kit's `Session.showHelp()`).
+    func showHelp()
 }
 
 /// What the bar says when a new session takes over. Which one it is, not its words: they follow the interface's language.
 private enum Notice {
-    case backgroundInterrupted, turnAndBackgroundInterrupted, turnInterrupted, actActivated
+    case backgroundInterrupted(tasks: Int), turnAndBackgroundInterrupted(tasks: Int), turnInterrupted
 
     @MainActor
     var text: String {
         switch self {
-        case .backgroundInterrupted: SessionCoordinator.backgroundInterruptedNotice
-        case .turnAndBackgroundInterrupted: SessionCoordinator.turnAndBackgroundInterruptedNotice
+        case .backgroundInterrupted(let tasks): SessionCoordinator.backgroundInterruptedNotice(tasks: tasks)
+        case .turnAndBackgroundInterrupted(let tasks): SessionCoordinator.turnAndBackgroundInterruptedNotice(tasks: tasks)
         case .turnInterrupted: Session.settingsChangedLine
-        case .actActivated: SessionCoordinator.actActivatedNotice
         }
     }
 }
@@ -107,18 +116,15 @@ public final class SessionCoordinator {
     public static let rebuildDelay: TimeInterval = 0.3
     /// The longest a replaced session may go on showing the end of its turn, and the new one be held back.
     public static let farewellLimit: TimeInterval = 2
-    public static var backgroundInterruptedNotice: String {
-        tr("Compito in background interrotto dal cambio di impostazioni", "Background task stopped by the change of settings")
+    public static func backgroundInterruptedNotice(tasks: Int) -> String {
+        tasks == 1 ? tr("Compito in background interrotto dal cambio di impostazioni", "Background task stopped by the change of settings")
+            : tr("Compiti in background interrotti dal cambio di impostazioni", "Background tasks stopped by the change of settings")
     }
     /// The same change cut a turn too: this notice takes the place of the turn's line, so it repeats it.
-    public static var turnAndBackgroundInterruptedNotice: String {
-        Session.settingsChangedLine + tr(" Interrotto anche il compito in background.", " The background task stopped too.")
+    public static func turnAndBackgroundInterruptedNotice(tasks: Int) -> String {
+        Session.settingsChangedLine + (tasks == 1 ? tr(" Interrotto anche il compito in background.", " The background task stopped too.")
+            : tr(" Interrotti anche i compiti in background.", " The background tasks stopped too."))
     }
-    public static var rebuildDeferredNotice: String {
-        tr("Nuove impostazioni attive al termine del compito in background", "The new settings take effect when the background task ends")
-    }
-    /// A switch to «agisci» that waited for a background task took effect (the user may have asked long ago).
-    public static var actActivatedNotice: String { tr("Modalità Azione attiva", "Act is on") }
 
     public private(set) var session: SessionDriving?
     public private(set) var configuration: SessionConfiguration?
@@ -129,16 +135,6 @@ public final class SessionCoordinator {
     private var startFailure: Error?
     /// How many sessions were built.
     public private(set) var buildCount = 0
-    /// The current session has a background task (Kit's `hasBackgroundTask`).
-    public var isBackgroundTaskRunning: Bool { session?.hasBackgroundTask ?? false }
-    /// A permissive change is waiting for the background task to end.
-    public private(set) var isWaitingForBackgroundTask = false {
-        didSet {
-            guard isWaitingForBackgroundTask != oldValue else { return }
-            updateModeStatus()
-            onStatusChange?()
-        }
-    }
     /// The mode to show: the running session's, with a requested one as pending.
     public let modeStatus = ModeStatus()
     /// This month's API spend for the "Spesa" menu row.
@@ -208,12 +204,11 @@ public final class SessionCoordinator {
     }
 
     /// Rebuilds at once (the API key was saved or removed, or a less permissive change), even if that stops a
-    /// turn (it ends with its line) or a background task — then the bar says so.
+    /// turn (it ends with its line).
     public func rebuild() {
         pendingRebuild?.cancel()
         pendingRebuild = nil
-        isWaitingForBackgroundTask = false
-        build(notice: isBackgroundTaskRunning ? .backgroundInterrupted : nil)
+        build()
     }
 
     /// A typed command: runs like a spoken one, without microphone and transcription.
@@ -236,7 +231,6 @@ public final class SessionCoordinator {
     public func shutdown() {
         pendingRebuild?.cancel()
         pendingRebuild = nil
-        isWaitingForBackgroundTask = false
         feeds.forEach { $0.close() }
         feeds = []
         // The session's confirmation must not survive it (nor wait for its cancellation to propagate).
@@ -250,13 +244,12 @@ public final class SessionCoordinator {
 
     // MARK: - Private
 
-    /// Back to what is running → nothing to rebuild (a waiting or debounced rebuild is dropped); less
+    /// Back to what is running → nothing to rebuild (a debounced rebuild is dropped); less
     /// permissive than the running session → stop its turn and rebuild now; otherwise debounce.
     private func settingsChanged() {
         if let current = configuration, settings.configuration == current {
             pendingRebuild?.cancel()
             pendingRebuild = nil
-            isWaitingForBackgroundTask = false
         } else if let current = configuration, settings.configuration.isLessPermissive(than: current) {
             rebuild()
         } else {
@@ -268,41 +261,26 @@ public final class SessionCoordinator {
     private func scheduleRebuild() {
         pendingRebuild?.cancel()
         pendingRebuild = scheduler.schedule(after: Self.rebuildDelay) { [weak self] in
-            guard let self else { return }
-            pendingRebuild = nil
-            if isBackgroundTaskRunning {
-                if !isWaitingForBackgroundTask { onNotice?(Self.rebuildDeferredNotice) }
-                isWaitingForBackgroundTask = true
-            } else {
-                build()
-            }
+            self?.pendingRebuild = nil
+            self?.build()
         }
     }
 
-    /// A waiting rebuild runs once the session is idle with no background task left (after the event was
-    /// forwarded, so the host sees the old session's last state first). Not mid-turn: the task may end
-    /// while a turn runs, and that turn is not cut short.
-    private func observe(_ event: SessionEvent, from feed: EventFeed) {
-        if case .finished = event { refreshMonthlySpend() }
-        guard !feed.isRetired, isWaitingForBackgroundTask, case .state(.idle) = event, !isBackgroundTaskRunning else { return }
-        isWaitingForBackgroundTask = false
-        let activatesAct = configuration?.mode != .act && settings.configuration.mode == .act
-        build(notice: activatesAct ? .actActivated : nil)
-    }
-
     private func updateModeStatus() {
-        modeStatus.update(ModeDisplay(
-            running: configuration?.mode, desired: settings.mode, waitingForBackgroundTask: isWaitingForBackgroundTask
-        ))
+        modeStatus.update(ModeDisplay(running: configuration?.mode, desired: settings.mode))
     }
 
-    /// `notice`: said once the new session is shown (never over the old one's last words).
-    private func build(notice: Notice? = nil) {
-        let board = session?.openBoard
-        retireSession()
+    private func build() {
         let configuration = settings.configuration
+        let board = session?.openBoard
+        let work = session?.handOver(to: configuration.mode)
+        // Said once the new session is shown, never over the old one's last words.
+        let tasks = session?.backgroundTaskCount ?? 0
+        let notice: Notice? = tasks > 0 ? .backgroundInterrupted(tasks: tasks) : nil
+        retireSession()
         let session = factory(configuration)
         if let board { session.keepBoard(board) }
+        if let work { session.keep(work) }
         self.session = session
         self.configuration = configuration
         buildCount += 1
@@ -364,7 +342,7 @@ public final class SessionCoordinator {
             }
         }
         onEvent?(event)
-        observe(event, from: feed)
+        if case .finished = event { refreshMonthlySpend() }
     }
 
     /// Kit's line, in whichever language it was said: the interface's may have changed since.
@@ -386,8 +364,8 @@ public final class SessionCoordinator {
         guard let next = feeds.first else { return }
         if feed.saidWhy || gaveUp {
             // A turn was cut: a notice replaces what the bar shows, so it must not cost the owner the line.
-            if next.notice == .backgroundInterrupted {
-                next.notice = .turnAndBackgroundInterrupted
+            if case .backgroundInterrupted(let tasks) = next.notice {
+                next.notice = .turnAndBackgroundInterrupted(tasks: tasks)
             } else {
                 next.notice = feed.saidWhy ? nil : .turnInterrupted
             }

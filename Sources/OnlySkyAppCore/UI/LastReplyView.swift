@@ -1,4 +1,4 @@
-// OnlySkyAppCore — the menu's «Ultima risposta…»: the whole reply (the bar shows at most 6 lines), selectable, in the
+// OnlySkyAppCore — the menu's «Ultima risposta»: the whole reply (the bar shows at most 6 lines), selectable, in the
 // same type and with the same orb as on the bar.
 import SwiftUI
 

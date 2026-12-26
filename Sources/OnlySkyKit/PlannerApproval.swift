@@ -3,10 +3,18 @@ import CoreGraphics
 import Foundation
 import OnlySkyContract
 import OnlySkyCore
+import OnlySkyPlatform
 
 /// The planner's approved `request_confirmation`, bound to the app and window it was shown for and to the control shown on its panel,
 /// or to one send there; with neither it covers nothing.
 struct PlannerApproval: Equatable, Sendable {
+    /// Of an action by what the owner approved. `otherText`: it is that send, but this is what the field holds now.
+    enum Coverage: Equatable {
+        case full
+        case otherText(FieldText)
+        case none
+    }
+
     let control: UIElement?
     let send: ApprovedSend?
     let bundleID: String
@@ -15,11 +23,15 @@ struct PlannerApproval: Equatable, Sendable {
     let summary: String
     /// And why the gate would have asked then: the panel said it, or the control's own name did.
     var gateReason: String?
+    /// The control is in another app than the one in front: only a drop goes there.
+    var drop: ApprovedDrop?
+    /// Where the control was.
+    var table: UISnapshot?
 
     /// What the gate finds beyond the control approved: where a file goes, what the window around the button says, an address nobody said.
     private static let toldCodes: Set<String> = Set([
         GateReasonCode.fileUpload, .windowText, .addressUnspoken, .addressConfusable, .addressLongParameters, .messageSend, .mailSend, .openExecutable, .deleteAll,
-        .sensitiveWord, .sensitiveContainerWord, .sensitiveApp, .mixedScripts, .terminal, .launcherCommand, .paste,
+        .sensitiveWord, .sensitiveContainerWord, .sensitiveApp, .mixedScripts, .terminal, .launcherCommand, .paste, .screenShown,
     ].map(\.rawValue))
 
     static func isSend(_ code: String) -> Bool { [GateReasonCode.messageSend.rawValue, GateReasonCode.mailSend.rawValue].contains(code) }
@@ -38,39 +50,54 @@ struct PlannerApproval: Equatable, Sendable {
         }
     }
 
+    /// The drop ends where the owner saw it would: in the app in front, or at that point of the other app's window.
+    func isSameDrop(_ point: CGPoint, on spot: DropSpot?) -> Bool {
+        guard let drop, let spot else { return drop == nil && spot == nil }
+        return drop.covers(point, on: spot)
+    }
+
     /// The owner read what is dragged: its name is in the summary.
     func names(_ dragged: UIElement?) -> Bool {
         dragged.map { SaidWords.contains(summary, $0.label) } ?? false
     }
 }
 
-/// One send the owner approved: what was in the field with the focus right after the panel, and where the planner said it would click.
+/// The place in another app's window where the owner approved a drop.
+struct ApprovedDrop: Equatable, Sendable {
+    let point: CGPoint
+    let spot: DropSpot
+
+    func covers(_ other: CGPoint, on now: DropSpot) -> Bool {
+        now.pid == spot.pid && now.bundleID == spot.bundleID && now.windowTitle == spot.windowTitle
+            && abs(point.x - other.x) <= ApprovedSend.pointTolerance && abs(point.y - other.y) <= ApprovedSend.pointTolerance
+    }
+}
+
+/// One send the owner approved: the field with the focus right after the panel, the text the panel saw in it, and where the planner said it would click.
 /// (Once «Sto per inviare a Nadia…» is approved, the Return that sends it must not ask the same thing again.)
 struct ApprovedSend: Equatable, Sendable {
     let point: CGPoint?
     private let field: TypedRunAnchor
-    private let text: String?
+    /// Nil: the panel said that it sees none.
+    let text: FieldText?
+    /// The summary said that it sends; if not, only the button it named was approved.
+    private let isSaid: Bool
 
-    /// Nil when `summary`, what the owner read, does not say that something is sent, or the field no longer has the text it had on the panel
-    /// (`shown`; nil: it could not be read).
-    init?(summary: String, shown: String?, point: CGPoint?, in table: UISnapshot) {
-        guard SendingWords.saySending(summary) else { return nil }
+    init(text: FieldText?, isSaid: Bool, point: CGPoint?, in table: UISnapshot) {
         self.point = point
-        let focused = TargetResolver.focusedElement(in: table)
-        guard shown == nil || shown == focused?.value else { return nil }
-        field = TypedRunAnchor(table: table, element: focused)
-        text = focused?.value
+        self.text = text
+        self.isSaid = isSaid
+        field = TypedRunAnchor(table: table, element: TargetResolver.focusedElement(in: table))
     }
 
-    /// `action`, which the gate stopped as a send (`code`), is that one: the same field with the same text, by key or by a click on a
-    /// button nothing names, at the point approved.
-    func covers(_ action: Action, code: String, target: UIElement?, in table: UISnapshot) -> Bool {
-        guard [GateReasonCode.messageSend.rawValue, GateReasonCode.mailSend.rawValue].contains(code) else { return false }
-        let focused = TargetResolver.focusedElement(in: table)
-        guard field.matches(TypedRunAnchor(table: table, element: focused)), text == focused?.value else { return false }
+    /// `action`, which the gate stopped as a send (`code`), is that one, whatever the field holds now: from the same field, by key or by a click
+    /// on a button nothing names, at the point approved. `code` nil: the gate asks nothing, and of the keys only Return sends.
+    func covers(_ action: Action, code: String?, target: UIElement?, in table: UISnapshot) -> Bool {
+        guard isSaid, code.map(PlannerApproval.isSend) ?? true else { return false }
+        guard field.matches(TypedRunAnchor(table: table, element: TargetResolver.focusedElement(in: table))) else { return false }
         switch action {
-        case .key:
-            return true
+        case .key(let chord):
+            return code != nil || chord.key == "return" && chord.modifiers.isDisjoint(with: [.shift, .alt])
         case .clickPoint(let x, let y), .pointerClick(let x, let y, .left, 1, []):
             guard let point, target.map(Self.isNameless) ?? true else { return false }
             return abs(point.x - CGFloat(x)) <= Self.pointTolerance && abs(point.y - CGFloat(y)) <= Self.pointTolerance
@@ -79,10 +106,17 @@ struct ApprovedSend: Equatable, Sendable {
         }
     }
 
+    /// Its name says that it sends, and it is no field to click into («Rispondi a Marta»).
+    static func isSendButton(_ element: UIElement) -> Bool {
+        SendingWords.names(element.label) && !fieldRoles.contains(element.role)
+    }
+
     /// A picture of a button: nothing says what it does, and it is no field to click into.
     private static func isNameless(_ element: UIElement) -> Bool {
-        element.label.allSatisfy(\.isWhitespace) && !["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXSecureTextField"].contains(element.role)
+        element.label.allSatisfy(\.isWhitespace) && !fieldRoles.contains(element.role)
     }
+
+    private static let fieldRoles: Set<String> = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXSecureTextField"]
 
     /// The same button, clicked a little beside where it was pointed at.
     static let pointTolerance: CGFloat = 8
@@ -93,5 +127,16 @@ enum SaidWords {
     static func contains(_ summary: String, _ text: String) -> Bool {
         let words = TextNormalizer.normalize(text)
         return !words.isEmpty && " \(TextNormalizer.normalize(summary)) ".contains(" \(words) ")
+    }
+
+    /// Whether the summary has `text`, as it is but for the capitals, and nothing more of the message: in the only quotes, or as all that follows the first
+    /// colon.
+    /// «Non ci vediamo alle otto» has every word of «ci vediamo alle otto».
+    static func tells(_ summary: String, _ text: String) -> Bool {
+        func words(_ text: some StringProtocol) -> [String] { text.lowercased().split(whereSeparator: \.isWhitespace).map(String.init) }
+        let afterColon = summary.firstIndex(of: ":").map { String(summary[summary.index(after: $0)...]) }
+        let quotes = SendingWords.quoted(in: summary)
+        // «Cambio «Vengo» in «Non vengo»»: which of them is sent, nothing says.
+        return ([afterColon].compactMap(\.self) + (quotes.count == 1 ? quotes : [])).contains { words($0) == words(text) }
     }
 }

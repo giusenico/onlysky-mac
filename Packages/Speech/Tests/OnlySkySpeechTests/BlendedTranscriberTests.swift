@@ -357,7 +357,7 @@ struct BlendedTranscriberTests {
         #expect(partial.checked == (try await both.transcribeChecked(samples: audio)))
 
         let alone = blend(ScriptedTranscriber("Avvialo."), ScriptedTranscriber("a", prepared: false))
-        #expect(try await alone.transcribePartial(samples: audio) == PartialTranscript(checked: checked("Avvialo."), matchesFinal: true))
+        #expect(try await alone.transcribePartial(samples: audio) == PartialTranscript(checked: checked("Avvialo.")))
     }
 
     @Test("a partial one engine gave because the other was late, stuck or failed does not: the final may hear both",
@@ -372,7 +372,8 @@ struct BlendedTranscriberTests {
             let transcriber = appleIsMissing ? blend(heard, missing, sleeper: sleeper) : blend(missing, heard, sleeper: sleeper)
             for _ in 0..<2 {  // the second time the stuck engine is not even waited for
                 let partial = try await transcriber.transcribePartial(samples: audio)
-                #expect(partial == PartialTranscript(checked: checked("Avvialo"), matchesFinal: false))
+                #expect(partial == PartialTranscript(
+                    checked: checked("Avvialo"), doubt: "late or failed: " + (appleIsMissing ? "apple it" : "parakeet")))
             }
         }
         stuck.release()

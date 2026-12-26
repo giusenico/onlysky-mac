@@ -50,7 +50,7 @@ public struct JournalReport: Equatable, Sendable {
     public let malformedLines: Int
 
     /// Routes in the order of the pipeline's tiers; any other name after them, alphabetically.
-    static let routeOrder = ["stop", "instant", "element", Session.talkRouteName, Session.boardRouteName, "executor", "planner", "background"]
+    static let routeOrder = ["stop", "instant", "element", Session.talkRouteName, Session.boardRouteName, Session.dictationRouteName, TurnRun.selectionRouteName, "executor", "planner", "background"]
 
     /// The details of a line the report counts (`ReasonedJournalLine`); older lines have none.
     private struct Details: Decodable {
@@ -74,6 +74,8 @@ public struct JournalReport: Equatable, Sendable {
                 continue
             }
             if let cutoff, record.startedAt < cutoff { continue }
+            // The end of a background task is no turn.
+            if record.route == Session.backgroundEndRouteName { continue }
             let details = (try? decoder.decode(Details.self, from: Data(trimmed.utf8))) ?? Details()
             byRoute[record.route.isEmpty ? "?" : record.route, default: []].append((record, details))
         }

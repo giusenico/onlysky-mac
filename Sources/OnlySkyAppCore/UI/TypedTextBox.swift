@@ -1,10 +1,9 @@
 // OnlySkyAppCore — the approval panel's box with the whole text a `type` action would write: monospaced, not
-// selectable, not editable, wrapped by character (a long token never runs off the side), left-to-right
+// selectable, not editable, wrapped by word (a longer token is cut: nothing runs off the side), left-to-right
 // paragraphs, and scrollable when taller than its box. Only this box scrolls; the trusted rows around it stay
 // put. It tells the model when its text overflows and when its end has come into view; keyboard scrolls
 // (trusted ↓ / Page Down / End, decided by `ApprovalModel`) arrive as `ApprovalScrollRequest`s. Wheel and
-// trackpad scrolling work as usual; scroll events OnlySky posts itself never reach it (`ApprovalPanel`), and
-// every wheel event is also handed to the model, which restarts the countdown only for trusted ones.
+// trackpad scrolling work as usual; scroll events OnlySky posts itself never reach it (`ApprovalPanel`).
 import AppKit
 import SwiftUI
 
@@ -15,8 +14,6 @@ final class TypedTextScrollView: NSScrollView {
 
     var onOverflowChange: ((Bool) -> Void)?
     var onEndShown: (() -> Void)?
-    /// Every wheel/trackpad event over the box, before it scrolls.
-    var onWheel: ((NSEvent) -> Void)?
 
     private let textView: NSTextView
     private var reportedOverflow: Bool?
@@ -44,13 +41,26 @@ final class TypedTextScrollView: NSScrollView {
         wantsLayer = true
         layer?.cornerRadius = SkyRadius.field
         layer?.borderWidth = Self.borderWidth
-        layer?.borderColor = NSColor.separatorColor.cgColor
+        colourEdge()
         contentView.postsBoundsChangedNotifications = true
         observer = NotificationCenter.default.addObserver(
             forName: NSView.boundsDidChangeNotification, object: contentView, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.checkPosition() }
         }
+    }
+
+    /// Seen (3:1 on the card and inside): what can be scrolled is a box, not a paragraph of the panel. A layer's colour does not follow the
+    /// look by itself.
+    private func colourEdge() {
+        effectiveAppearance.performAsCurrentDrawingAppearance { layer?.borderColor = Self.edge.cgColor }
+    }
+
+    static let edge = SkyColor.edgeShades.color
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        colourEdge()
     }
 
     @available(*, unavailable)
@@ -85,11 +95,6 @@ final class TypedTextScrollView: NSScrollView {
         checkPosition()
     }
 
-    override func scrollWheel(with event: NSEvent) {
-        onWheel?(event)
-        super.scrollWheel(with: event)
-    }
-
     /// The real overflow (the panel's estimate is corrected if it was wrong) and whether the end is in view.
     private func checkPosition() {
         guard let layoutManager = textView.layoutManager, let container = textView.textContainer else { return }
@@ -109,7 +114,8 @@ final class TypedTextScrollView: NSScrollView {
 
     static var attributes: [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byCharWrapping
+        // A word longer than the line is cut all the same: nothing runs out of the box.
+        paragraph.lineBreakMode = .byWordWrapping
         paragraph.baseWritingDirection = .leftToRight
         return [.font: font, .foregroundColor: NSColor.textColor, .paragraphStyle: paragraph]
     }
@@ -158,11 +164,6 @@ struct TypedTextBox: NSViewRepresentable {
                 guard let model, model.prompt?.id == id else { return }
                 model.typedTextScrolledToEnd()
             }
-        }
-        // While the event is handled (not during a SwiftUI update); no CGEvent → origin unknown → ignored.
-        view.onWheel = { [weak model] event in
-            guard let model, model.prompt?.id == id, let cgEvent = event.cgEvent else { return }
-            model.userScrolledTypedText(ApprovalKeyEvent(cgEvent: cgEvent, timestamp: event.timestamp))
         }
         view.show(text, header: header)
         context.coordinator.handledScrollID = scrollRequest?.id

@@ -95,7 +95,7 @@ struct EscalationSecretsTests {
             return events[background...].contains(.state(.idle))
         })
 
-        #expect(harness.events.failures.contains { $0.contains("401") })
+        #expect(harness.events.failures.contains { $0.contains("non accetta la tua chiave API") })
         #expect(http.sent.count == 1)
         #expect(http.sent.allSatisfy { $0.value(forHTTPHeaderField: "x-api-key") == Self.sentinel })
         #expect(http.sent.allSatisfy { !(String(data: $0.httpBody ?? Data(), encoding: .utf8) ?? "").contains("SENTINEL") })

@@ -81,6 +81,34 @@ struct StreamedCallsTests {
         #expect(http.cancelledBodies == 0 && host.waitersActive == 0)
     }
 
+    @Test("the host is told that an action is coming as soon as its call begins, once for each; not for what only looks, waits or talks, nor for a text")
+    func actionComing() async {
+        func begun(_ name: String, _ toolset: String?, _ index: Int) -> String {
+            let set = toolset.map { #""toolset_name":"\#($0)","# } ?? ""
+            return SSE.event("content_block_start", #"{"type":"content_block_start","index":\#(index),"content_block":{"type":"tool_use","id":"b\#(index)","name":"\#(name)",\#(set)"input":{}}}"#)
+        }
+        let http = FakeHTTP([.open(started + begun("left_click", "computer", 0)), PlannerSSE.done()])
+        let host = FakeHost()
+        let run = start(http, host)
+        #expect(await eventually { host.announced == [0] })
+        #expect(host.performed.isEmpty)
+        http.write(SSE.inputJSONDelta(#"{"coordinate":[640,400]}"#, index: 0) + SSE.blockStop(index: 0))
+        #expect(await eventually { host.performed == [clicked] })
+        http.write(begun("key", "computer", 1))
+        #expect(await eventually { host.announced == [0, 1] })
+        http.finish(SSE.inputJSONDelta(#"{"text":"Return"}"#, index: 1) + SSE.blockStop(index: 1) + ending())
+        _ = await run.value
+        #expect(host.performed == [clicked, entered])
+
+        let quiet = FakeHost()
+        let others = [
+            look, ScriptedCall("w1", "wait", #"{"duration":1}"#), ScriptedCall("z1", "zoom", #"{"region":[0,0,100,100]}"#), typing,
+            ScriptedCall("u1", "tell_user", #"{"text":"Scrivo."}"#, toolset: nil), ScriptedCall("r1", "read_text", toolset: nil),
+        ]
+        _ = await start(FakeHTTP([PlannerSSE.calls(others), PlannerSSE.done()]), quiet).value
+        #expect(quiet.announced.isEmpty)
+    }
+
     @Test("a slow action with the response already ended: the rest follows it, one at a time, in order")
     func slowAction() async throws {
         let http = FakeHTTP([PlannerSSE.calls(click, typing, enter), PlannerSSE.done()])

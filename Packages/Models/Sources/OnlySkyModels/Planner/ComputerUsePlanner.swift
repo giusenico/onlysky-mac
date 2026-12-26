@@ -5,7 +5,12 @@
 // request_confirmation + tell_user) → the model asks for a screenshot, which comes back inside a
 // tool_result (screen content is untrusted, so it never rides in a user message) → each tool call of a
 // turn becomes a contract action and goes through `host.perform` → tool_results (with a
-// fresh screenshot) → next request. No request is ever retried: a request may already have caused actions.
+// fresh screenshot) → next request. A request whose response had anything run is never sent again.
+//
+// Claude out of reach (`outageDelays`): a request that came to nothing (busy server, lost connection, a response broken off
+// before its first complete call) goes out again, the same or with what the owner said meanwhile, after longer and longer
+// waits. The host is told (`modelIsAway`) and asked (`mayRequest`) as before every request; a cancellation ends the wait. The
+// client's own quick retries come first. When it lasts longer the run ends `.unreachable`.
 //
 // While it is written: a response's calls run one at a time, in order, each as soon as it is complete and the one
 // before has ended, while the stream goes on being read beside them (`answer`, `PlannerCallFeed`). The results are
@@ -79,6 +84,11 @@ public final class ComputerUsePlanner: Sendable {
     private let maxReplyLength: Int
     /// The user's lasting preferences, for the first message of each run.
     let preferences: [String]
+    private let outageDelays: [TimeInterval]
+    private let wait: @Sendable (TimeInterval) async throws -> Void
+
+    /// The live app's `outageDelays`: with the client's own, not quite a minute.
+    public static let usualOutageDelays: [TimeInterval] = [2, 5, 10, 20]
 
     /// Usage has exactly one source: the `UsageReporting` given to `client`. The client reports every
     /// response of the run — complete ones with their final counts (cache reads and writes included),
@@ -89,16 +99,24 @@ public final class ComputerUsePlanner: Sendable {
     /// (`replyDelta`), the report's `finalText` and the done summary (default 1000, room for a few
     /// sentences answering a question), and of a `tell_user` text. Never less than 1000: a reply that ends
     /// normally is not cut below that. The `ask_user` question stays at 300.
-    public init(client: ClaudeClient, models: PlannerModels = .init(), maxReplyLength: Int = 1000, preferences: [String] = []) {
+    /// `outageDelays`: the seconds before each new try while Claude cannot be reached; none by default.
+    public init(
+        client: ClaudeClient, models: PlannerModels = .init(), maxReplyLength: Int = 1000, preferences: [String] = [],
+        outageDelays: [TimeInterval] = [], wait: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+    ) {
         self.client = client
         self.models = models
         self.maxReplyLength = max(PlannerMessages.defaultMaxReplyLength, maxReplyLength)
         self.preferences = preferences
+        self.outageDelays = outageDelays
+        self.wait = wait
     }
 
     /// The same planner for a run with these lasting preferences of the user's (one per line; none: as without them).
     public func knowing(preferences: [String]) -> ComputerUsePlanner {
-        ComputerUsePlanner(client: client, models: models, maxReplyLength: maxReplyLength, preferences: preferences)
+        ComputerUsePlanner(
+            client: client, models: models, maxReplyLength: maxReplyLength, preferences: preferences, outageDelays: outageDelays, wait: wait
+        )
     }
 
     /// Screenshot-only turns in a row that end the run.
@@ -220,10 +238,14 @@ public final class ComputerUsePlanner: Sendable {
         let words = OwnerWords(host: host, carried: carriedWords)
         var batch = PlannerBatch(words: words, mode: mode, maxReplyLength: maxReplyLength)
         var ahead = observation?.ahead
+        // Settled here for the whole run: the tools stand before everything that is cached.
+        let severalDisplays: Bool
         if let observation, Self.isUsable(observation.frame) {
+            severalDisplays = observation.frame.displays.hasOthers
             conversation = Self.opening(goal: goal, context: context, alreadyDone: alreadyDone, observation: observation, mode: mode)
             batch.observe(observation.frame)
         } else {
+            severalDisplays = await host.hasOtherDisplays()
             conversation.appendUser([.text(PlannerPrompt.firstTurn(goal: goal, context: context, alreadyDone: alreadyDone, mode: mode))])
         }
         var stepsUsed = 0
@@ -238,6 +260,8 @@ public final class ComputerUsePlanner: Sendable {
         var answered = false
         // Requests in a row dropped for the owner's words.
         var restarts = 0
+        // Requests in a row sent again because Claude could not be reached.
+        var retries = 0
         // The empty-ending nudge was sent in this conversation (escalation starts a new one).
         var nudged = false
         // The reply the model gave before the extra round for late words; nil once that round is answered.
@@ -287,7 +311,7 @@ public final class ComputerUsePlanner: Sendable {
                     conversation.appendUser(first)
                     if let screen {
                         conversation.appendAssistant([PlannerPrompt.observationCall])
-                        conversation.appendUser([PlannerPrompt.observationResult(jpeg: screen.jpeg, screenText: nil)])
+                        conversation.appendUser([PlannerPrompt.observationResult(screen, screenText: nil)])
                     } else {
                         batch.forgetScreen()
                     }
@@ -315,7 +339,7 @@ public final class ComputerUsePlanner: Sendable {
             let deedsBefore = batch.deeds
             let reading: Result<PlannerResponse, Error>
             let ran: PlannerBatch.Result?
-            let request = request(model: model, conversation, mode: mode)
+            let request = request(model: model, conversation, mode: mode, severalDisplays: severalDisplays)
             let sent = ahead?.take(for: request)
             ahead = nil
             switch await answer(to: request, sent: sent, words: words, mayDrop: restarts < Self.maxRestarts, batch: &batch) {
@@ -334,6 +358,10 @@ public final class ComputerUsePlanner: Sendable {
                 answered = true
                 restarts = 0
                 replyInHand = nil
+                if retries > 0 {
+                    retries = 0
+                    await host.modelIsAway(false)
+                }
             }
             if let whole {
                 let text = PlannerMessages.spoken(whole.text, maxLength: maxReplyLength)
@@ -355,6 +383,17 @@ public final class ComputerUsePlanner: Sendable {
                     firstRequestRejected = text
                 }
                 if case .failed(let text) = outcome, let kept = keepReply(text) { return kept }
+                // `ran` is nil: no call of the response was complete, so nothing of it was done.
+                if ran == nil, let longest = outageDelays.last, let asked = ClaudeClient.mayPass(error), asked <= longest {
+                    guard retries < outageDelays.count else {
+                        finalText = nil // of a response long answered
+                        return end(outcome, .unreachable)
+                    }
+                    if retries == 0 { await host.modelIsAway(true) }
+                    retries += 1
+                    try? await wait(max(outageDelays[retries - 1], asked))
+                    continue
+                }
                 return end(outcome, outcome == cancelled ? .cancelled : .failed)
             }
             guard !response.toolCalls.isEmpty else {
@@ -488,7 +527,8 @@ public final class ComputerUsePlanner: Sendable {
     ) async -> Result<PlannerResponse, Error> {
         do {
             let response = try await PlannerResponse.collect(
-                stream, maxForwarded: maxForwarded, use: { gate.use() }, onCall: { feed.append($0) }, onText: { await host.replyDelta($0) }
+                stream, maxForwarded: maxForwarded, use: { gate.use() }, onCall: { feed.append($0) },
+                onStart: { await host.actionComing() }, onText: { await host.replyDelta($0) }
             )
             feed.finish(whole: response.stopReason == "tool_use")
             return .success(response)
@@ -506,7 +546,7 @@ public final class ComputerUsePlanner: Sendable {
         var conversation = PlannerConversation()
         conversation.appendUser([.text(PlannerPrompt.firstTurn(goal: goal, context: context, alreadyDone: alreadyDone, observed: true, mode: mode))])
         conversation.appendAssistant([PlannerPrompt.observationCall])
-        conversation.appendUser([PlannerPrompt.observationResult(jpeg: observation.frame.jpeg, screenText: observation.screenText)])
+        conversation.appendUser([PlannerPrompt.observationResult(observation.frame, screenText: observation.screenText)])
         return conversation
     }
 
@@ -516,14 +556,15 @@ public final class ComputerUsePlanner: Sendable {
             && frame.pointsPerPixel.isFinite && frame.pointsPerPixel > 0
     }
 
-    func request(model: String, _ conversation: PlannerConversation, mode: PlannerMode = .act) -> MessageRequest {
+    func request(model: String, _ conversation: PlannerConversation, mode: PlannerMode = .act, severalDisplays: Bool = false) -> MessageRequest {
         let profile = PlannerProfile.forModel(model)
         return MessageRequest(
             model: model,
             maxTokens: profile.maxTokens,
-            system: [.init(mode == .guide ? PlannerPrompt.guideSystem : PlannerPrompt.system, cacheBreakpoint: true)],
+            // The tools and these rules are the same in every run, and the next one may be many minutes away.
+            system: [.init(mode == .guide ? PlannerPrompt.guideSystem : PlannerPrompt.system, cacheBreakpoint: true, lastsAnHour: true)],
             messages: conversation.render(),
-            tools: mode == .guide ? PlannerPrompt.guideTools : PlannerPrompt.tools,
+            tools: PlannerPrompt.tools(for: mode, severalDisplays: severalDisplays),
             effort: profile.effort,
             thinking: profile.thinking
         )

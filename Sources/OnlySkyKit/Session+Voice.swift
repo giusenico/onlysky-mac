@@ -69,11 +69,17 @@ extension Session {
             dropOpenPartial(&state)
             return true
         }) else { return }
-        // The capture starts inside the ordered call, so a release asked meanwhile (talk key already up)
-        // runs only after it: the listener never takes the microphone back under a starting capture.
+        takeMicrophone(for: hold, from: sharing, startedWhileRunning: wasRunning)
+    }
+
+    /// The capture starts inside the ordered call, so a release asked meanwhile (talk key already up)
+    /// runs only after it: the listener never takes the microphone back under a starting capture.
+    func takeMicrophone(for hold: PushToTalkHold, from sharing: any MicrophoneSharing, startedWhileRunning: Bool) {
         listenerCalls.enqueue { [weak self] in
+            // Let go before this call was even asked for: the release is already behind it, and nobody would give the microphone back.
+            guard let self, shared.withLock({ $0.pushToTalkHold === hold }) else { return }
             await sharing.setPushToTalkActive(true)
-            self?.startCapture(startedWhileRunning: wasRunning, hold: hold)
+            startCapture(startedWhileRunning: startedWhileRunning, hold: hold)
         }
     }
 
@@ -113,11 +119,14 @@ extension Session {
     /// microphone back. Ordered after the hand-over, so it never runs before the capture it releases.
     func releasePushToTalkHold() {
         guard let sharing = deps.continuousListener as? MicrophoneSharing else { return }
-        let held = shared.withLock { state -> Bool in
-            defer { state.pushToTalkHold = nil }
-            return state.pushToTalkHold != nil
+        let (held, late) = shared.withLock { state -> (Bool, VoiceCapture?) in
+            guard state.pushToTalkHold != nil else { return (false, nil) }
+            defer { (state.pushToTalkHold, state.capture) = (nil, nil) }
+            return (true, state.capture)
         }
         guard held else { return }
+        // It started between the caller's look for one and here: the key is up already, and nobody else would switch that microphone off.
+        late?.discard()
         listenerCalls.enqueue { await sharing.setPushToTalkActive(false) }
     }
 
@@ -180,17 +189,22 @@ extension Session {
         let speechEnd = ContinuousClock.now
         let startedAt = timing.now()
         Task { [weak self] in
+            guard let self else { return }
             let transcript: Transcript
-            do {
-                transcript = try await capture.finish()
-            } catch {
-                guard let self else { return }
+            switch await reading(of: capture.seconds, { try await capture.finish() }) {
+            case .words(let heard): transcript = heard
+            case .failed(let error):
                 // A cancelled transcription is not a failure of the model: dropped silently.
                 if dropPending(token), !(error is CancellationError) { emit(.failed(Messages.transcriptionFailed(error))) }
                 settleAfterTalk()
                 return
+            case .tooLong:
+                capture.giveUp()
+                restartRecogniser()
+                if dropPending(token) { emit(.failed(Messages.recogniserFailing)) }
+                settleAfterTalk()
+                return
             }
-            guard let self else { return }
             let text = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else {
                 if dropPending(token) { emit(.skipped(Messages.nothingHeard)) }
@@ -212,6 +226,19 @@ extension Session {
             var recorder = TurnRecorder(utterance: text, startedAt: startedAt, speechEnd: speechEnd)
             recorder.mark(.speechEnd, at: speechEnd)
             recorder.mark(.transcript)
+            switch pickNumbered(text) {
+            case .none: break
+            case .refused:
+                _ = dropPending(token)
+                settleAfterTalk()
+                return
+            case .order(let order):
+                await submit(
+                    utterance: text, recorder: recorder, prefetched: nil, startedWhileRunning: capture.startedWhileRunning, token: token,
+                    admission: .numbered(order)
+                )
+                return
+            }
             let snapshot = await capture.prefetchedSnapshot()
             await submit(
                 utterance: text, recorder: recorder, prefetched: snapshot,

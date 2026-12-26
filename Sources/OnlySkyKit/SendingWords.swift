@@ -53,14 +53,24 @@ enum SendingWords {
 
     private static let quotes: [Character: Character] = ["«": "»", "“": "”", "\"": "\"", "‘": "’", "'": "'"]
 
-    private static func withoutQuotes(_ text: String) -> String {
-        var (kept, closing) = ("", Character?.none)
+    private static func withoutQuotes(_ text: String) -> String { parts(of: text).kept }
+
+    /// What stands in quotes, each by itself.
+    static func quoted(in text: String) -> [String] { parts(of: text).quoted }
+
+    private static func parts(of text: String) -> (kept: String, quoted: [String]) {
+        var (kept, quoted, inside, closing) = ("", [String](), "", Character?.none)
         let characters = Array(text)
         for (index, character) in characters.enumerated() {
             // An apostrophe is written like a single quote: it opens only where a word begins, and closes only where one ends.
             let isInWord = character == "'" && index > 0 && !characters[index - 1].isWhitespace
             if let end = closing {
-                if character == end, !("'’".contains(end) && index + 1 < characters.count && characters[index + 1].isLetter) { closing = nil }
+                if character == end, !("'’".contains(end) && index + 1 < characters.count && characters[index + 1].isLetter) {
+                    quoted.append(inside)
+                    (inside, closing) = ("", nil)
+                } else {
+                    inside.append(character)
+                }
             } else if let end = quotes[character], !isInWord {
                 closing = end
                 kept.append(" ")
@@ -68,7 +78,9 @@ enum SendingWords {
                 kept.append(character)
             }
         }
-        return kept
+        // One that the summary was cut in.
+        if closing != nil { quoted.append(inside) }
+        return (kept, quoted)
     }
 
     private static let clitics = ["lo", "la", "li", "le", "gli", "ne", "mi", "ti", "ci", "vi", "glielo", "gliela", "glieli", "gliele"]

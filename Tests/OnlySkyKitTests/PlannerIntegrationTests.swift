@@ -87,7 +87,7 @@ struct PlannerIntegrationTests {
         #expect(harness.actor.performed == [PlannerSample.onSalva])
         #expect(scorer.calls == 1)
         #expect(http.sent.count == 2)
-        #expect(harness.events.spoken == [plannerStart, "Limite di spesa di $0.50 per esecuzione raggiunto: mi fermo dopo 1 azione eseguita. Di' «continua» per riprendere."])
+        #expect(harness.events.spoken == [plannerStart, "Raggiunta la spesa massima per un compito ($0,50): mi fermo dopo 1 azione eseguita. Di' «continua» per riprendere."])
         #expect(harness.events.failures.isEmpty)
     }
 

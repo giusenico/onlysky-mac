@@ -9,7 +9,7 @@ extension TurnRun {
     func converse() async -> Bool {
         recordTalkRoute()
         control.isTalk = true
-        if let refusal = session.monthlyRefusal() {
+        if session.macAnswer(utterance) == nil, let refusal = session.monthlyRefusal() {
             fail(refusal)
             return true
         }

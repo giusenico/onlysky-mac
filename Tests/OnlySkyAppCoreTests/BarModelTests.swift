@@ -25,7 +25,7 @@ private final class BarRig {
 
 @Suite("Bar: reading time and linger")
 struct BarTimingRuleTests {
-    @Test("Reading time: 2.5 s + 55 ms a character, at least 4 s, at most 20 s")
+    @Test("Reading time: 2.5 s + 55 ms a character, at least 4 s")
     func readingTime() {
         func time(_ count: Int) -> TimeInterval { BarModel.readingTime(for: String(repeating: "a", count: count)) }
         #expect(BarModel.baseReadingTime == 2.5)
@@ -34,9 +34,32 @@ struct BarTimingRuleTests {
         #expect(time(27) == 4)
         #expect(abs(time(28) - 4.04) < 0.000_001)
         #expect(abs(time(100) - 8.0) < 0.000_001)
-        #expect(abs(time(318) - 19.99) < 0.000_001)
-        #expect(time(319) == 20)
-        #expect(time(5000) == 20)
+    }
+
+    @Test("Of a reply that is cut only what is on the bar counts: enough for its six lines, whatever follows and at every size")
+    func readingTimeOfCutReply() {
+        let sentence = "Il diretto parte da Porta Garibaldi e arriva in circa sette ore, passando per Zurigo ci vuole un po' di più. "
+        for size in BarTextSize.allCases {
+            let shown = BarPages.first(of: String(repeating: sentence, count: 10), size: size)
+            #expect((380...540).contains(shown.count), "\(size): \(shown.count)")
+            let time = BarModel.readingTime(for: String(repeating: sentence, count: 10), size: size)
+            #expect(time > 23 && time <= BarModel.maxReadingTime)
+            #expect(time == BarModel.readingTime(for: String(repeating: sentence, count: 30), size: size))
+        }
+        #expect(BarModel.maxReadingTime == 30)
+        // Whole on the bar: all of it counts.
+        #expect(BarPages.first(of: String(sentence.prefix(230)), size: .standard).count == min(230, sentence.count))
+        // Short lines: six of them, not six full ones.
+        let list = (1...20).map { "\($0). Milano" }.joined(separator: "\n")
+        #expect(BarPages.first(of: list, size: .standard).split(separator: "\n").count == BarModel.maxLines)
+        #expect(BarPages.first(of: "", size: .standard).isEmpty)
+    }
+
+    @Test("A warning or an error has the time to be noticed and read: at least 5 s, longer with its text and its small line")
+    func messageTime() {
+        #expect(BarModel.messageTime(for: "Non ho sentito nulla") == 5)
+        #expect(abs(BarModel.messageTime(for: String(repeating: "a", count: 60), detail: String(repeating: "b", count: 39)) - 8) < 0.000_001)
+        #expect(BarModel.messageTime(for: String(repeating: "Non riesco a leggere. ", count: 90)) <= BarModel.maxReadingTime)
     }
 
     @Test("Linger: 2.5 s up to 60 characters, then 60 ms a character, at most 12 s")
@@ -193,13 +216,15 @@ struct BarLingerTests {
         rig.scheduler.advance(by: 60)
         #expect(rig.text == "Non ho sentito nulla")
         rig.model.apply(.state(.idle))
-        rig.scheduler.advance(by: BarModel.lingerSeconds)
+        rig.scheduler.advance(by: BarModel.minMessageTime - 0.01)
+        #expect(rig.text == "Non ho sentito nulla")
+        rig.scheduler.advance(by: 0.01)
         #expect(rig.model.display == nil)
-        let long = String(repeating: "x", count: 400)
+        let long = String(repeating: "Non riesco a leggere lo schermo. ", count: 6)
         rig.model.apply(.failed(long))
-        rig.scheduler.advance(by: BarModel.lingerSeconds)
+        rig.scheduler.advance(by: BarModel.messageTime(for: long) - 0.2)
         #expect(rig.model.display != nil)
-        rig.scheduler.advance(by: BarModel.maxLingerSeconds - BarModel.lingerSeconds)
+        rig.scheduler.advance(by: 0.3)
         #expect(rig.model.display == nil)
     }
 
@@ -208,7 +233,7 @@ struct BarLingerTests {
         let rig = BarRig()
         rig.model.showNotice("Compito in background interrotto dal cambio di impostazioni")
         #expect(rig.model.display?.content == BarContent(mark: .warning, text: "Compito in background interrotto dal cambio di impostazioni", emphasis: .warning))
-        rig.scheduler.advance(by: BarModel.lingerSeconds)
+        rig.scheduler.advance(by: BarModel.messageTime(for: rig.text ?? ""))
         #expect(rig.model.display == nil)
         rig.model.apply(.heard("premi"))
         rig.model.apply(.willPerform(.press(4), frame: Sample.frame))
@@ -217,6 +242,35 @@ struct BarLingerTests {
         #expect(rig.model.state.targetFrame == nil)
         rig.scheduler.advance(by: BarModel.lingerSeconds)
         #expect(rig.model.display == nil)
+    }
+
+    @Test("VoiceOver: a warning, an error and the wait for a click are said once each, with their small line; ignored speech is not")
+    func announced() {
+        let rig = BarRig()
+        rig.model.apply(.heard("apri Note"))
+        rig.model.apply(.state(.thinking))
+        rig.model.apply(.skipped("Non trovo Note"))
+        rig.model.apply(.state(.acting))
+        rig.scheduler.advance(by: 10)
+        #expect(rig.announced == ["Non trovo Note"])
+        rig.model.apply(.state(.awaitingConfirmation))
+        rig.model.apply(.instructionQueued("quella di lavoro"))
+        rig.model.apply(.state(.awaitingConfirmation))
+        #expect(rig.announced == ["Non trovo Note", BarReducer.awaitingText])
+        rig.model.apply(.state(.acting))
+        rig.model.apply(.willPerform(.press(4), frame: nil))
+        rig.model.apply(.performed(.press(4), .failed("non risponde")))
+        rig.model.apply(.state(.idle))
+        rig.scheduler.advance(by: 30)
+        #expect(rig.announced.count == 3)
+        #expect(rig.announced.last == "Non riuscito: clic. non risponde")
+        rig.model.apply(.ignoredSpeech("«domani piove» — nessuno ha chiesto niente"))
+        #expect(rig.announced.count == 3)
+        // The same thing gone wrong again, later, is said again.
+        rig.model.showNotice("Microfono cambiato")
+        rig.scheduler.advance(by: 30)
+        rig.model.showNotice("Microfono cambiato")
+        #expect(rig.announced.suffix(2) == ["Microfono cambiato", "Microfono cambiato"])
     }
 
     @Test("Ignored speech: faint for 2 s, then forgotten")
@@ -255,30 +309,30 @@ struct BarLingerTests {
 @Suite("Bar model: never over a click target")
 @MainActor
 struct BarSafetyTests {
-    @Test("Agisci: off screen from .state(.acting) until the session leaves it, whatever arrives meanwhile")
+    @Test("Agisci: only the pill from .state(.acting) until the session leaves it, whatever arrives meanwhile")
     func offWhileActing() {
         let rig = BarRig(mode: .act)
         rig.model.apply(.heard("premi invia"))
         rig.model.apply(.state(.thinking))
         #expect(rig.model.display != nil)
         rig.model.apply(.state(.acting))
-        #expect(rig.model.display == nil)
+        #expect(rig.model.display?.content == .working(listening: false))
         for event: SessionEvent in [.willPerform(.press(4), frame: Sample.frame), .replyPartial("Premo"), .performed(.press(4), .ok),
                                     .skipped("x"), .spoke("Fatto?"), .failed("y"), .willPerform(.type(element: 2, text: "ciao"), frame: nil)] {
             rig.model.apply(event)
-            #expect(rig.model.display == nil, "\(event)")
+            #expect(rig.model.display?.content == .working(listening: false), "\(event)")
         }
         rig.model.apply(.state(.awaitingConfirmation))
         #expect(rig.model.display != nil)
         rig.model.apply(.state(.acting))
-        #expect(rig.model.display == nil)
+        #expect(rig.model.display?.content == .working(listening: false))
         rig.model.continuousListening = true
-        #expect(rig.model.display?.content == .resting)
+        #expect(rig.model.display?.content == .working(listening: true))
         rig.model.apply(.state(.idle))
         #expect(rig.model.display != nil)
     }
 
-    @Test("Switching to agisci while acting takes the bar off at once; dry-run keeps it (nothing is clicked)")
+    @Test("Switching to agisci while acting closes the bar to its pill at once, off the target; dry-run keeps it (nothing is clicked)")
     func followsMode() {
         let rig = BarRig(mode: .dryRun)
         rig.model.apply(.state(.acting))
@@ -286,7 +340,8 @@ struct BarSafetyTests {
         #expect(rig.model.display?.content.actionLine == "Farei: clic")
         #expect(rig.model.display?.keepOut == [Sample.frame])
         rig.model.mode = .act
-        #expect(rig.model.display == nil)
+        #expect(rig.model.display?.content == .working(listening: false))
+        #expect(rig.model.display?.keepOut == [Sample.frame])
     }
 
     @Test("A confirmation's frame stays a keep-out zone from the panel until the action's outcome")
@@ -300,7 +355,7 @@ struct BarSafetyTests {
         rig.model.apply(.replyPartial("Premo"))
         #expect(rig.model.display?.keepOut == [Sample.frame])
         rig.model.apply(.state(.acting))
-        #expect(rig.model.display == nil)
+        #expect(rig.model.display?.content == .working(listening: false))
         rig.model.apply(.performed(.press(4), .ok))
         rig.model.apply(.state(.thinking))
         #expect(rig.model.display?.keepOut == [])

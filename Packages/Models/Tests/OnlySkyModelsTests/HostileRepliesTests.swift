@@ -63,7 +63,8 @@ struct HostileRepliesTests {
         for reply in [toolReply(start: nested(depth)), toolReply(streamed: nested(depth))] {
             let (events, error) = await collectResult(makeClient(FakeHTTP(.sse(reply))).streamWithContentBlocks(request))
             #expect(error as? ClaudeError == .malformedStream)
-            #expect(events.isEmpty)
+            // Of a streamed input, that a call had begun.
+            #expect(events.allSatisfy { $0 == .callStarted(name: "n", toolset: nil) })
         }
         // Without the blocks, whoever reads the input decodes it.
         let (events, error) = await collectResult(makeClient(FakeHTTP(.sse(toolReply(streamed: nested(depth))))).stream(request))
@@ -74,7 +75,7 @@ struct HostileRepliesTests {
     func tooDeepInUTF16() async {
         let utf16 = (#"{"a":"∀","b":"# + nested(500) + "}").data(using: .utf16LittleEndian)!
         let (events, error) = await collectResult(makeClient(FakeHTTP(.sse(toolReply(streamed: String(decoding: utf16, as: UTF8.self))))).streamWithContentBlocks(request))
-        #expect(error as? ClaudeError == .malformedStream && events.isEmpty)
+        #expect(error as? ClaudeError == .malformedStream && events == [.callStarted(name: "n", toolset: nil)])
     }
 
     @Test("an error body nested without end is an error like any other")

@@ -21,10 +21,14 @@ public struct BackgroundTaskUpdate: Equatable, Sendable {
     /// plan, so the session should warn. nil on every other update.
     public var apiKeySource: String?
 
-    public init(kind: Kind, text: String, apiKeySource: String? = nil) {
+    /// Set on the `finished` update of a task in a folder of the owner's, and only there: what to do with the files. `text` is its summary.
+    public var plan: FolderPlan?
+
+    public init(kind: Kind, text: String, apiKeySource: String? = nil, plan: FolderPlan? = nil) {
         self.kind = kind
         self.text = text
         self.apiKeySource = apiKeySource
+        self.plan = plan
     }
 
     var isTerminal: Bool { kind == .finished || kind == .failed }

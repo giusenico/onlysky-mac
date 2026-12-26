@@ -75,11 +75,12 @@ enum OffscreenRenderer {
 
     /// Draws `view` (at its fitting size, or `size`) into `<folder>/<name>.png`; returns the file.
     @discardableResult
-    static func render<V: View>(_ view: V, name: String, dark: Bool, size: CGSize? = nil) throws -> URL {
+    static func render<V: View>(_ view: V, name: String, dark: Bool, size: CGSize? = nil, highContrast: Bool = false) throws -> URL {
         let folder = try #require(PreviewOutput.folder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         _ = NSApplication.shared
-        let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        let appearance = NSAppearance(named: highContrast
+            ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua) : (dark ? .darkAqua : .aqua))
         let host = NSHostingView(rootView: view.environment(\.colorScheme, dark ? .dark : .light).environment(\.appearsActive, true).environment(\.controlActiveState, .key))
         host.appearance = appearance
         let fitting = size ?? host.fittingSize
@@ -316,7 +317,7 @@ enum BarScenes {
             ("08-reply", content([.heard(sentence), .state(.idle), .spoke(tr("Ho aperto le impostazioni del Wi-Fi e acceso il Bluetooth. Il Mac ora vede le cuffie.", "I opened Wi-Fi settings and turned on Bluetooth. Your Mac can see the headphones now."))])),
             ("09-question", content([.heard(tr("manda il file a Marco", "send the file to Alex")), .state(.idle), .spoke(tr("Quale Marco: Rossi o Bianchi?", "Which Alex: Reed or Stone?"))])),
             ("10-awaiting", content([.heard(tr("invia la mail a Marta", "send the email to Marta")), .state(.awaitingConfirmation)])),
-            ("11-warning-cap", content([.spoke(tr("Attenzione: questo mese ho speso $85.00 di credito API su un tetto mensile di $100.00 (oltre l'80%).", "Heads up: this month I’ve spent $85.00 of API credit out of your $100.00 monthly limit (over 80%)."))])),
+            ("11-warning-cap", content([.spoke(tr("Attenzione: questo mese ho speso $85,00 di credito API su un tetto mensile di $100,00 (oltre l'80%).", "Heads up: this month I’ve spent $85.00 of API credit out of your $100.00 monthly limit (over 80%)."))])),
             ("12-error-file", content([.failed(tr("Non riesco a leggere il registro della spesa mensile (/Users/someone/Library/Application Support/OnlySky/usage/2026-12.json).", "I can’t read the monthly spending record (/Users/someone/Library/Application Support/OnlySky/usage/2026-12.json)."))])),
             ("13-ignored", content(continuous: true, [.ignoredSpeech(tr("«che ore sono a Tokyo» — non è un comando per il Mac", "“what time is it in Tokyo” — not a command for the Mac"))])),
             ("14-voice-preparing", content([.voice(.preparing)])),
@@ -334,7 +335,10 @@ enum BarScenes {
             ("26-your-turn", content([.heard(tr("come accendo il bluetooth", "how do I turn on Bluetooth")), .state(.thinking), .replyPartial(tr("Apri il menu Apple in alto a sinistra.", "Open the Apple menu at the top left.")), .guidancePoint(point: CGPoint(x: 20, y: 10), note: tr("Clicca sulla mela", "Click the Apple logo")), .guidanceWaiting(true)])),
             ("27-your-turn-note-only", content([.heard(tr("come accendo il bluetooth", "how do I turn on Bluetooth")), .state(.thinking), .guidancePoint(point: CGPoint(x: 20, y: 10), note: tr("Clicca su «Impostazioni di Sistema…»", "Click “System Settings…”")), .guidanceWaiting(true)])),
             ("28-forming-sentence", content(continuous: true, [.partial(tr("apri le impostazioni del", "open Wi-Fi set"))])),
-            ("29-stopped-continue", content([.heard(tr("prenota il volo più economico", "book the cheapest flight")), .state(.idle), .spoke(tr("Limite di 120 s per esecuzione raggiunto: mi fermo dopo 7 azioni eseguite. Di' «continua» per riprendere.", "I’ve reached the 120 s limit for one task, so I’m stopping after 7 actions. Say “continue” to go on."))])),
+            ("29-stopped-continue", content([.heard(tr("prenota il volo più economico", "book the cheapest flight")), .state(.idle), .spoke(tr("Il tempo per un compito è finito (2 minuti): mi fermo dopo 7 azioni eseguite. Di' «continua» per riprendere.", "The time for one task is up (2 minutes): I’m stopping after 7 actions. Say “continue” to go on."))])),
+            ("30-working", content(continuous: true, AsideScenes.task)),
+            ("31-working-not-listening", content(AsideScenes.task)),
+            ("32-paused", content(continuous: true, [.taskPaused(secondsLeft: 600)])),
         ]
     }
 }
@@ -630,7 +634,21 @@ enum ApprovalScenes {
             )),
             ("11-planner-sends", ConfirmationRequest(
                 action: .say(tr("Invio il messaggio a Marta.", "I’ll send the message to Alex.")), targetLabel: nil, appName: "Signal", reason: PlannerConfirmationText.heading,
-                sentText: tr("Ciao, ci vediamo alle otto da te?", "Hi, shall we meet at yours at eight?")
+                sentText: tr("Ciao, ci vediamo alle otto da te?", "Hi, shall we meet at yours at eight?"), sentRead: .whole
+            )),
+            ("15-planner-sends-said", ConfirmationRequest(
+                action: .say(tr("Invio «ok» a Marta.", "I’ll send “ok” to Alex.")), targetLabel: nil, appName: "Signal", reason: PlannerConfirmationText.heading, sentRead: .whole
+            )),
+            ("16-planner-sends-unseen", ConfirmationRequest(
+                action: .say(tr("Invio il messaggio a Marta.", "I’ll send the message to Alex.")), targetLabel: nil, appName: "Signal", reason: PlannerConfirmationText.heading, sentRead: .nothing
+            )),
+            ("17-planner-sends-long", ConfirmationRequest(
+                action: .say(tr("Invio il messaggio a Marta.", "I’ll send the message to Alex.")), targetLabel: nil, appName: "Signal", reason: PlannerConfirmationText.heading,
+                sentText: String(repeating: tr("Ciao, ci vediamo alle otto da te? ", "Hi, shall we meet at yours at eight? "), count: 80), sentRead: .beginning
+            )),
+            ("18-key-sends-long", ConfirmationRequest(
+                action: .key(KeyChord(modifiers: [], key: "return")), targetLabel: tr("Messaggio", "Message"), appName: "Signal", reason: tr("invio di un messaggio", "sending a message"), targetFrame: frame,
+                targetRole: "AXTextArea", sentText: String(repeating: tr("Ciao, ci vediamo alle otto da te? ", "Hi, shall we meet at yours at eight? "), count: 80), sentRead: .whole
             )),
             ("13-planner-gate", ConfirmationRequest(
                 action: .say(tr("Apro il documento.", "I’ll open the document.")), targetLabel: tr("Apri", "Open"), appName: "Safari", reason: PlannerConfirmationText.heading,
@@ -638,6 +656,10 @@ enum ApprovalScenes {
             )),
             ("12-memory", ConfirmationRequest(
                 action: .say(tr("Per la posta uso Outlook", "I use Outlook for email")), targetLabel: nil, appName: "OnlySky", reason: MemoryQuestion.remember
+            )),
+            ("14-folder", ConfirmationRequest(
+                action: .say(tr("Documenti/Vacanze", "Documents/Holidays")), targetLabel: nil, appName: "OnlySky",
+                reason: "\(SafetyGate.folderWorkTitle(tr("Documenti/Vacanze", "Documents/Holidays"), several: false)) \(SafetyGate.folderWorkTerms(several: false, once: false))"
             )),
         ]
     }
@@ -830,7 +852,7 @@ struct UIPreviewTests {
         for tab in SettingsTab.allCases {
             let view = SettingsView(
                 language: .preview(), settings: settings, apiKey: apiKey, modeStatus: ModeStatus(), continuousListening: listening, voice: voice,
-                initialTab: tab, learnVoice: {}, forgetVoice: {}
+                initialTab: tab, learnVoice: {}, forgetVoice: {}, eraseLog: {}
             ) { _ in }
             for dark in [false, true] {
                 let window = view
@@ -848,8 +870,8 @@ struct UIPreviewTests {
                 }
                 if tab == .safety {
                     // The whole tab, past the window's height: both lists and their closed «Altre N app…» rows.
-                    let tall = CGSize(width: size.width, height: 1150)
-                    let whole = SafetySettingsTab(settings: settings, apps: LiveAppResolver.shared)
+                    let tall = CGSize(width: size.width, height: 1290)
+                    let whole = SafetySettingsTab(settings: settings, apps: LiveAppResolver.shared) {}
                         .formStyle(.grouped)
                         .frame(width: tall.width, height: tall.height)
                         .background(SkyColor.window)

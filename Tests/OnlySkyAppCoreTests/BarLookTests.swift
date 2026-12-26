@@ -1,8 +1,9 @@
 // The look of OnlySky's bar: where it goes and how large its words are.
-import CoreGraphics
+import AppKit
 import Foundation
 import OnlySkyCore
 import OnlySkyKit
+import SwiftUI
 import Testing
 @testable import OnlySkyAppCore
 
@@ -122,9 +123,11 @@ struct BarLookTests {
         #expect(look.size == .large)
         look = look.applying([.bigger], current: nil).look
         #expect(look.size == .largest)
+        look = look.applying([.bigger], current: nil).look
+        #expect(look.size == .huge && look.size.scale == 2)
         let (same, said) = look.applying([.bigger], current: nil)
         #expect(same == look && said.contains("massima"))
-        #expect(look.applying([.smaller], current: nil).look.size == .large)
+        #expect(look.applying([.smaller], current: nil).look.size == .largest)
         #expect(look.applying([.standardSize], current: nil).look.size == .standard)
         #expect(BarLook().applying([.move(row: .top, side: .right), .bigger], current: nil).look == BarLook(place: .topTrailing, size: .large))
     }
@@ -165,8 +168,42 @@ struct BarLookTests {
         let content = BarContent(mark: .reply, text: text)
         let (width, standard) = (BarLayout.width(for: content, size: size), BarLayout.width(for: content))
         #expect(size == .standard ? width == standard : (width > standard) == (size.scale > 1))
-        let lines = BarLayout.lines(of: text, font: BarType(size).reply, width: BarLayout.textWidth(inBar: width))
+        let lines = BarLayout.lines(of: text, font: BarType(size).reply, width: BarLayout.textWidth(inBar: width, size: size))
         let usual = BarLayout.lines(of: text, font: BarType(.standard).reply, width: BarLayout.textWidth(inBar: standard))
         #expect(abs(lines - usual) <= 1)
+    }
+
+    @Test("The orb and the pill grow with the words, up to twice; with small words they stay as they are", arguments: BarTextSize.allCases)
+    func orbAndPill(_ size: BarTextSize) {
+        func height(_ content: BarContent, _ size: BarTextSize) -> CGFloat { NSHostingView(rootView: BarView(content: content, size: size)).fittingSize.height }
+        for content in [BarContent.working(listening: true), .paused, BarContent(mark: .thinking, text: "Ci penso…", emphasis: .quiet)] {
+            #expect(abs(height(content, size) - height(content, .standard) * max(1, size.scale)) <= 2, "\(size)")
+        }
+    }
+
+    @Test("At every size the bar stays on its screen, however small and whatever it says", arguments: BarTextSize.allCases)
+    func onScreen(_ size: BarTextSize) {
+        let long = String(repeating: "Ho aperto le tue note e ho scritto quello che mi hai chiesto. ", count: 30)
+        // The most there can be: a cut reply under everything a turn leaves, or a task's strip, with cut replies beside the task.
+        let stacks = [
+            BarContent(mark: .reply, utterance: "«\(long)»", actionLine: long, text: long, detail: long, note: long, asides: [BarAsideLine(text: long)]),
+            BarContent(mark: .thinking, utterance: "«\(long)»", actionLine: long, text: "Ci penso…", emphasis: .quiet, note: long, asides: [BarAsideLine(text: long), BarAsideLine(text: long)]),
+        ]
+        let contents = stacks + [BarContent(mark: .reply, utterance: "«riassumi»", text: long), .working(listening: true), BarContent(mark: .reply, text: "Fatto.")]
+        for visible in [CGRect(x: 0, y: 0, width: 1024, height: 620), CGRect(x: -1920, y: 40, width: 1470, height: 860), CGRect(x: 0, y: 0, width: 2560, height: 1390)] {
+            let room = BarGeometry.room(in: visible)
+            for content in contents {
+                let (fitted, bar) = BarGeometry.fitting(size, in: room) {
+                    NSHostingView(rootView: BarView(content: content, size: $0, maxWidth: room.width)).fittingSize
+                }
+                #expect(fitted == size || stacks.contains(content), "only what is higher than the screen is written smaller")
+                for slot in BarSlot.allCases {
+                    let place = BarGeometry.placement(
+                        size: bar, visibleFrame: visible, work: BarWork(), keepOut: [], current: nil, look: BarLook(place: slot), mainScreenHeight: visible.maxY
+                    )
+                    #expect(place.map { visible.contains($0.frame) } == true, "\(size) \(visible.size) \(slot) \(bar)")
+                }
+            }
+        }
     }
 }

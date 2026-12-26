@@ -360,7 +360,7 @@ struct TurnMemoryTests {
         let planner = FakePlanner([.capture, click, click, .spend(sonnetSpend(usd: 0.6)), click], meter: meter)
         let harness = plannerHarness(planner: planner, reader: screen.reader, limits: halfDollar, costMeter: meter)
         await harness.run(Sample.modelUtterance)
-        let limit = "Limite di spesa di $0.50 per esecuzione raggiunto: mi fermo dopo 2 azioni eseguite. Di' «continua» per riprendere."
+        let limit = "Raggiunta la spesa massima per un compito ($0,50): mi fermo dopo 2 azioni eseguite. Di' «continua» per riprendere."
         #expect(harness.events.spoken.last == limit)
         #expect(harness.events.failures.isEmpty)
         screen.show(.busy)
@@ -390,9 +390,9 @@ struct TurnMemoryTests {
     @Test("Limit messages count the actions performed")
     func limitMessages() {
         let limits = halfDollar
-        #expect(Messages.limit(.time, limits, performed: 0) == "Limite di 300 s per esecuzione raggiunto: mi fermo, nessuna azione eseguita. Di' «continua» per riprendere.")
-        #expect(Messages.limit(.time, limits, performed: 1) == "Limite di 300 s per esecuzione raggiunto: mi fermo dopo 1 azione eseguita. Di' «continua» per riprendere.")
-        #expect(Messages.limit(.spend, limits, performed: 7) == "Limite di spesa di $0.50 per esecuzione raggiunto: mi fermo dopo 7 azioni eseguite. Di' «continua» per riprendere.")
+        #expect(Messages.limit(.time, limits, performed: 0) == "Il tempo per un compito è finito (5 minuti): mi fermo, nessuna azione eseguita. Di' «continua» per riprendere.")
+        #expect(Messages.limit(.time, limits, performed: 1) == "Il tempo per un compito è finito (5 minuti): mi fermo dopo 1 azione eseguita. Di' «continua» per riprendere.")
+        #expect(Messages.limit(.spend, limits, performed: 7) == "Raggiunta la spesa massima per un compito ($0,50): mi fermo dopo 7 azioni eseguite. Di' «continua» per riprendere.")
     }
 
     @Test("The time limit's message counts the actions performed before the watchdog fired")

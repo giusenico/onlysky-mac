@@ -2,6 +2,7 @@
 import CoreGraphics
 import Foundation
 import OnlySkyContract
+import OnlySkyCore
 import OnlySkyKit
 import Testing
 @testable import OnlySkyAppCore
@@ -15,73 +16,27 @@ struct StatusPresentationTests {
         #expect(Set(presentations.map(\.symbolName)).count == 6)
         #expect(presentations.map(\.label) == ["pronto", "ascolto", "penso", "agisco", "in attesa di conferma", "in background"])
     }
-
-    @Test("The menu's state line: the state, and the mode only in dry-run")
-    func stateLine() {
-        #expect(StatusMenuLines.state(.idle, mode: .dryRun) == "OnlySky — pronto · Guida")
-        #expect(StatusMenuLines.state(.acting, mode: .act) == "OnlySky — agisco")
-        #expect(StatusMenuLines.state(.idle, mode: .act, continuousListening: true) == "OnlySky — in ascolto")
-        #expect(StatusMenuLines.state(.idle, mode: .dryRun, continuousListening: true) == "OnlySky — in ascolto · Guida")
-    }
 }
 
 @Suite("Status menu: the short version")
 struct StatusMenuShortTests {
-    @Test("One problem line, only when something needs the owner, most pressing first; none when all is well")
-    func problem() {
-        func line(error: String? = nil, talk: Bool = true, key: Bool = true, voice: VoicePreparationModel.Phase = .ready) -> String? {
-            StatusMenuLines.problem(startError: error, talkKeyActive: talk, keyPresent: key, voice: voice)
-        }
-        #expect(line() == nil)
-        #expect(line(error: "Il microfono non risponde", talk: false, key: false, voice: .notPrepared) == "Il microfono non risponde")
-        #expect(line(talk: false, key: false, voice: .notPrepared)
-            == "Concedi Accessibilità (Altro › Permessi e voce…) per il tasto per parlare")
-        #expect(line(key: false, voice: .notPrepared) == "Manca la chiave API (Impostazioni… › Chiave API)")
-        #expect(line(voice: .notPrepared) == "Voce da scaricare (Altro › Permessi e voce…)")
-        #expect(line(voice: .preparing) == "Voce in preparazione…")
-        #expect(line(voice: .failed("rete")) == "Voce non disponibile (Altro › Permessi e voce…)")
-        #expect((line(error: String(repeating: "e", count: 300)) ?? "").count <= 91)
-        #expect(line(error: "a\u{202E}b") == "ab")
-    }
-
-    @Test("«Ferma tutto» is enabled only while something runs or listening is on")
-    func stop() {
-        #expect(!StatusMenuLines.stopEnabled(state: .idle, continuousListening: false))
-        #expect(StatusMenuLines.stopEnabled(state: .idle, continuousListening: true))
-        for state in [SessionState.listening, .thinking, .acting, .awaitingConfirmation, .background] {
-            #expect(StatusMenuLines.stopEnabled(state: state, continuousListening: false), "\(state)")
-        }
-        #expect(StatusMenuLabels.stop == "Ferma tutto")
-        #expect(StatusMenuLabels.stopHint == "Esc Esc")
-    }
-
-    @Test("Labels: the real talk key in the listening hint; «Altro» holds permissions and the journal")
+    @Test("Labels that other texts point at")
     func labels() {
-        #expect(StatusMenuLabels.continuousListeningShortcut(.rightOption) == "tocco breve di ⌥ destro")
-        #expect(StatusMenuLabels.continuousListeningShortcut(.rightControl) == "tocco breve di ⌃ destro")
-        #expect(StatusMenuLabels.more == "Altro")
-        #expect(StatusMenuLabels.permissionsAndVoicePath == "Altro › Permessi e voce…")
+        #expect(StatusMenuLabels.stop == "Ferma tutto" && StatusMenuLabels.stopHint == "Esc Esc")
+        #expect(StatusMenuLabels.permissionsAndVoicePath == "⋯ › Permessi e voce…")
         #expect(StatusMenuLabels.settings == "Impostazioni…")
         #expect(StatusMenuLabels.journal == "Apri il diario")
         #expect(StatusMenuLabels.quit == "Esci da OnlySky")
+        #expect(StatusMenuLabels.lastReply == "Ultima risposta" && StatusMenuLabels.lastReplyWindowTitle == "OnlySky — ultima risposta")
     }
 
-    @Test("«Ultima risposta…»: a one-line preview as its tooltip; standard sensitivity (it only shows text)")
-    func lastReply() {
-        #expect(StatusMenuLabels.lastReply == "Ultima risposta…")
-        #expect(StatusMenuLabels.lastReplyPreview("Ho aperto la cartella.") == "«Ho aperto la cartella.»")
-        #expect(StatusMenuLabels.lastReplyPreview("riga uno\nriga due") == "«riga uno riga due»")
-        #expect(StatusMenuLabels.lastReplyPreview(String(repeating: "a", count: 200)).count <= StatusMenuLabels.lastReplyPreviewLength + 3)
-        #expect(StatusMenuLabels.lastReplyWindowTitle == "OnlySky — ultima risposta")
-        #expect(StatusMenuAction.lastReply.sensitivity == .standard)
-    }
-
-    @Test("Every menu action keeps its sensitivity, the ones moved into «Altro» too")
+    @Test("Every menu action keeps its sensitivity, the ones under «⋯» too")
     func guards() {
         let expected: [StatusMenuAction: InputSensitivity] = [
             .open: .standard, .submit: .guarded, .stop: .guarded, .chooseDryRun: .guarded, .chooseAct: .guarded,
             .onboarding: .standard, .settings: .guarded, .journal: .standard, .quit: .guarded,
-            .continuousListening: .guarded, .onlyOwner: .guarded, .lastReply: .standard,
+            .continuousListening: .guarded, .onlyOwner: .guarded, .removeAlert: .guarded, .lastReply: .standard, .help: .standard,
+            .board: .guarded, .stopTask: .guarded, .apiKey: .guarded,
         ]
         #expect(expected.count == StatusMenuAction.allCases.count)
         for action in StatusMenuAction.allCases {
@@ -120,6 +75,11 @@ struct DisplayTextTests {
             (.key(KeyChord(modifiers: [], key: "return")), nil, "premere Invio"),
             (.key(KeyChord(modifiers: [], key: "escape")), nil, "premere Esc"),
             (.scroll(.down, amount: 3), nil, "scorrere giù di 3"),
+            (.holdKey(KeyChord(modifiers: [], key: "right"), ms: 900), nil, "tenere premuto →"),
+            (.stroke(points: [StrokePoint(x: 1, y: 2)], holdMs: 900, smooth: false, modifiers: []), "Foto", "pressione prolungata su «Foto»"),
+            (.stroke(points: [StrokePoint(x: 1, y: 2), StrokePoint(x: 30, y: 2)], holdMs: 0, smooth: false, modifiers: []), nil, "tracciare un tratto"),
+            (.stroke(points: [StrokePoint(x: 1, y: 2), StrokePoint(x: 30, y: 2)], holdMs: 0, smooth: false, modifiers: [.alt]), "Foto",
+             "trascinare «Foto» lungo un tratto tenendo premuto ⌥"),
             (.scroll(.up, amount: 1), nil, "scorrere su di 1"),
             (.scroll(.left, amount: 2), nil, "scorrere a sinistra di 2"),
             (.scroll(.right, amount: 2), nil, "scorrere a destra di 2"),
@@ -127,7 +87,7 @@ struct DisplayTextTests {
             (.wait(ms: 300), nil, "attendere 300 ms"),
             (.say("fatto"), nil, "dire «fatto»"),
             (.ask("quale file?"), nil, "chiedere «quale file?»"),
-            (.escalate, nil, "passare al planner con visione"),
+            (.escalate, nil, "guardare lo schermo e proseguire"),
             (.done, nil, "concludere"),
         ]
         for (action, label, expected) in cases {
@@ -222,6 +182,15 @@ struct SanitizingTests {
         #expect(DisplayText.route(.background("x» y")) == "In background: «x› y»")
     }
 
+    @Test("The bar's note while it thinks: in the first person, and nothing that the sentence above it already says")
+    func routeNotes() {
+        #expect(DisplayText.route(.planner) == "Guardo lo schermo")
+        #expect(DisplayText.route(.executor) == "Chiedo al modello…")
+        let element = UIElement(id: 4, role: "AXButton", label: "Invia", value: nil, frame: Sample.frame, enabled: true, focused: false, secure: false)
+        #expect(DisplayText.route(.element(ElementMatch(element: element, score: 1, action: .press(4)))) == nil)
+        AppLanguage.$forced.withValue(.english) { #expect(DisplayText.route(.planner) == "Looking at the screen") }
+    }
+
     @Test("Every run of whitespace (any Unicode space, tabs, control characters) is one space, before clipping")
     func whitespaceRuns() {
         #expect(clean("Invia" + String(repeating: " ", count: 400) + "ora") == "Invia ora")
@@ -243,29 +212,25 @@ struct SanitizingTests {
 struct ModeDisplayTests {
     @Test("The running mode is selected; nothing pending when the settings match it")
     func settled() {
-        let display = ModeDisplay(running: .act, desired: .act, waitingForBackgroundTask: false)
+        let display = ModeDisplay(running: .act, desired: .act)
         #expect(display.selected == .act)
         #expect(display.pending == nil)
         #expect(display.pendingTitle(for: .act) == nil)
         #expect(display.pendingTitle(for: .dryRun) == nil)
     }
 
-    @Test("A change not yet applied is pending: «in attivazione…», or waiting for the background task")
+    @Test("A change not yet applied is pending: «in attivazione…»")
     func pending() {
-        let switching = ModeDisplay(running: .dryRun, desired: .act, waitingForBackgroundTask: false)
+        let switching = ModeDisplay(running: .dryRun, desired: .act)
         #expect(switching.selected == .dryRun)
         #expect(switching.pending == .act)
         #expect(switching.pendingTitle(for: .act) == "Azione — in attivazione…")
-        let waiting = ModeDisplay(running: .dryRun, desired: .act, waitingForBackgroundTask: true)
-        #expect(waiting.pendingTitle(for: .act) == "Azione — attivo al termine del compito in background")
-        #expect(waiting.pendingTitle(for: .dryRun) == nil)
-        let back = ModeDisplay(running: .act, desired: .dryRun, waitingForBackgroundTask: true)
-        #expect(back.pendingTitle(for: .dryRun) == "Guida — attivo al termine del compito in background")
+        #expect(switching.pendingTitle(for: .dryRun) == nil)
     }
 
     @Test("No session yet: the settings' mode is shown")
     func noSession() {
-        let display = ModeDisplay(running: nil, desired: .act, waitingForBackgroundTask: false)
+        let display = ModeDisplay(running: nil, desired: .act)
         #expect(display.selected == .act)
         #expect(display.pending == nil)
     }
@@ -337,15 +302,5 @@ struct OverlayGeometryTests {
         #expect(!OverlayGeometry.isUsable(CGRect(x: 0, y: 0, width: -3, height: 4)))
         #expect(!OverlayGeometry.isUsable(CGRect(x: CGFloat.nan, y: 0, width: 3, height: 4)))
         #expect(!OverlayGeometry.isUsable(CGRect(x: 0, y: 0, width: 3, height: CGFloat.infinity)))
-    }
-}
-
-@Suite("Silent speaker")
-struct SilentSpeakerTests {
-    @Test("Voice replies off: speaking returns at once and says nothing")
-    func silent() async {
-        let speaker = SilentSpeaker()
-        await speaker.speak("ciao")
-        speaker.stop()
     }
 }

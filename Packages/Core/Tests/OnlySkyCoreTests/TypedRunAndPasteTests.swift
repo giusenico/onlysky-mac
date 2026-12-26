@@ -161,7 +161,7 @@ struct TypeFocusTests {
     @Test("type with the focus on a button confirms", arguments: ["a ", "ciao", "x"])
     func onButton(_ text: String) async {
         let verdict = await SafetyGate(scorer: SpyScorer(0)).evaluate(.type(element: nil, text: text), target: element(1, "Elimina"), context: ctx())
-        #expect(verdict == .confirm("il fuoco non è su un campo di testo"), "\(text) → \(verdict)")
+        #expect(verdict == .confirm("il cursore non è in un campo di testo"), "\(text) → \(verdict)")
         let neutral = await SafetyGate(scorer: SpyScorer(0)).evaluate(.type(element: nil, text: text), target: element(1, "Avanti"), context: ctx())
         #expect(isConfirm(neutral), "\(text) → \(neutral)")
     }
@@ -267,7 +267,7 @@ struct PressableFocusTests {
     ])
     func pressable(_ role: String) async {
         let verdict = await SafetyGate(scorer: SpyScorer(0)).evaluate(.type(element: nil, text: "a b"), target: element(1, "Voce", role: role), context: ctx())
-        #expect(verdict == .confirm("il fuoco non è su un campo di testo"), "\(role) → \(verdict)")
+        #expect(verdict == .confirm("il cursore non è in un campo di testo"), "\(role) → \(verdict)")
     }
 
     @Test("text with a space, focus on any other non-text role: the normal gate (allow here)", arguments: [

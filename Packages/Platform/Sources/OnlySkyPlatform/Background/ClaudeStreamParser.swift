@@ -5,7 +5,8 @@
 // message's `apiKeySource` (Agent SDK `SDKSystemMessage`; values "ANTHROPIC_API_KEY", "apiKeyHelper",
 // "/login managed key", or "none" when no API key is used, e.g. a claude.ai login) is surfaced when it
 // names an API key. Result subtype `error_max_budget_usd`: `--max-budget-usd` was reached.
-// Unknown or malformed lines produce nothing.
+// Unknown or malformed lines produce nothing. With `--json-schema` the result carries `structured_output` (see `FolderPlan`), and Claude Code
+// gives its answer through a tool of its own, `StructuredOutput`, which may show several times: it is no work to tell about.
 import Foundation
 import OnlySkyContract
 
@@ -15,13 +16,14 @@ enum ClaudeStreamParser {
     static let maxErrorLength = 300
     static let maxKeySourceLength = 40
 
-    static func updates(for line: String) -> [BackgroundTaskUpdate] {
+    /// - Parameter wantsPlan: the task was started with `FolderPlan.schema`: a result without a plan is a failure.
+    static func updates(for line: String, wantsPlan: Bool = false) -> [BackgroundTaskUpdate] {
         guard let data = line.data(using: .utf8),
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let type = object["type"] as? String else { return [] }
         switch type {
         case "assistant": return assistant(object)
-        case "result": return result(object).map { [$0] } ?? []
+        case "result": return result(object, wantsPlan: wantsPlan).map { [$0] } ?? []
         case "system": return system(object).map { [$0] } ?? []
         default: return []
         }
@@ -40,7 +42,7 @@ enum ClaudeStreamParser {
                 let line = TaskText.oneLine(firstLine, maxLength: maxProgressLength)
                 return line.isEmpty ? nil : BackgroundTaskUpdate(kind: .progress, text: line)
             case "tool_use":
-                guard let name = block["name"] as? String else { return nil }
+                guard let name = block["name"] as? String, name != "StructuredOutput" else { return nil }
                 return BackgroundTaskUpdate(kind: .progress, text: TaskText.oneLine(tr("Uso lo strumento \(name)",
                     "Using the \(name) tool"), maxLength: maxProgressLength))
             default:
@@ -49,23 +51,33 @@ enum ClaudeStreamParser {
         }
     }
 
-    private static func result(_ object: [String: Any]) -> BackgroundTaskUpdate? {
+    private static func result(_ object: [String: Any], wantsPlan: Bool) -> BackgroundTaskUpdate? {
         guard let subtype = object["subtype"] as? String else { return nil }
         let isError = (object["is_error"] as? Bool) ?? false
         if subtype == "success" && !isError {
+            if wantsPlan { return plan(object["structured_output"]) }
             let text = TaskText.multiline((object["result"] as? String) ?? "", maxLength: maxResultLength)
-            return BackgroundTaskUpdate(kind: .finished, text: text.isEmpty ? tr("Attività completata.", "Task finished.") : text)
+            return BackgroundTaskUpdate(kind: .finished, text: text.isEmpty ? tr("Compito completato.", "Task finished.") : text)
         }
         if subtype == "error_max_budget_usd" {
-            return BackgroundTaskUpdate(kind: .failed, text: tr("Claude Code si è fermato: raggiunto il limite di spesa dell'attività.",
+            return BackgroundTaskUpdate(kind: .failed, text: tr("Claude Code si è fermato: raggiunto il limite di spesa del compito.",
                 "Claude Code stopped: the task reached its spending limit."))
         }
         let details = (object["errors"] as? [String])?.joined(separator: "; ") ?? (object["result"] as? String) ?? ""
         let detail = TaskText.oneLine(details, maxLength: maxErrorLength)
         let text = detail.isEmpty
-            ? tr("Claude Code non ha completato l'attività.", "Claude Code didn’t finish the task.")
-            : tr("Claude Code non ha completato l'attività: \(detail)", "Claude Code didn’t finish the task: \(detail)")
+            ? tr("Claude Code non ha completato il compito.", "Claude Code didn’t finish the task.")
+            : tr("Claude Code non ha completato il compito: \(detail)", "Claude Code didn’t finish the task: \(detail)")
         return BackgroundTaskUpdate(kind: .failed, text: text)
+    }
+
+    private static func plan(_ output: Any?) -> BackgroundTaskUpdate {
+        do {
+            let plan = try FolderPlan(structuredOutput: output)
+            return BackgroundTaskUpdate(kind: .finished, text: plan.summary, plan: plan)
+        } catch {
+            return BackgroundTaskUpdate(kind: .failed, text: error == .tooLong ? RunnerMessages.planTooLong : RunnerMessages.noPlan)
+        }
     }
 
     private static func system(_ object: [String: Any]) -> BackgroundTaskUpdate? {
@@ -74,7 +86,7 @@ enum ClaudeStreamParser {
             guard let raw = object["apiKeySource"] as? String, raw != "none" else { return nil }
             let source = TaskText.oneLine(raw, maxLength: maxKeySourceLength)
             let text = tr("Attenzione: Claude Code usa una chiave API (\(source)) invece dell'abbonamento: "
-                    + "questa attività è fatturata a consumo.",
+                    + "questo compito si paga a consumo.",
                 "Warning: Claude Code is using an API key (\(source)) instead of your subscription: this task is billed by usage.")
             return BackgroundTaskUpdate(kind: .progress, text: text, apiKeySource: source)
         case "api_retry":

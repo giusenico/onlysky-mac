@@ -72,8 +72,11 @@ struct RepliesConfirmationsTests {
     func texts() {
         #expect(RepliesTexts.sectionTitle == "Risposte")
         #expect(RepliesTexts.spokenToggle == "Leggi le risposte ad alta voce")
-        #expect(RepliesTexts.status(spoken: false) == "Le risposte compaiono scritte in basso sullo schermo.")
-        #expect(RepliesTexts.status(spoken: true) == "Le risposte compaiono scritte e vengono anche lette ad alta voce (più lento).")
+        #expect(RepliesTexts.status(spoken: false, alerts: true) == "Le risposte compaiono scritte sullo schermo. A voce ti dice solo gli avvisi, se il Mac non è muto e nessuno parla.")
+        #expect(RepliesTexts.status(spoken: false, alerts: false) == "Le risposte compaiono scritte sullo schermo.")
+        for alerts in [true, false] {
+            #expect(RepliesTexts.status(spoken: true, alerts: alerts) == "Le risposte compaiono scritte e vengono anche lette ad alta voce (più lento).")
+        }
         #expect(ConfirmationTexts.sectionTitle == "Conferme")
         #expect(SafetyProfile.allCases == [.relaxed, .strict])
         #expect(SafetyProfile.relaxed.title == "Solo azioni importanti")

@@ -94,7 +94,7 @@ struct ClaudeStreamParserTests {
 
     @Test("success with an empty result → finished with a default sentence")
     func emptySuccess() {
-        #expect(parse([StreamLine.success("  ")]) == [.init(kind: .finished, text: "Attività completata.")])
+        #expect(parse([StreamLine.success("  ")]) == [.init(kind: .finished, text: "Compito completato.")])
     }
 
     @Test("is_error or an error subtype → failed, sanitized, no key-shaped text")

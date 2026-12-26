@@ -1,5 +1,5 @@
 // Kit's own bound on a confirmation: unanswered for 120 s (the session's clock) it counts as denied,
-// whatever the confirmer does (the app's panel has its own 30 s, the command-line prompt none).
+// whatever the confirmer does (the app's panel closes by itself a little earlier, the command-line prompt never).
 import Foundation
 import OnlySkyContract
 import OnlySkyCore
@@ -31,8 +31,7 @@ struct ConfirmationTimeoutTests {
         let denial = harness.events.denials.first
         #expect(denial?.0 == .press(5))
         #expect(denial?.1 == Messages.notConfirmed(Messages.confirmationTimedOut))
-        #expect(Messages.confirmationTimedOut.contains("120"))
-        #expect(!harness.events.failures.contains { $0.hasPrefix("Limite di 300 s") })
+        #expect(!harness.events.failures.contains { $0.hasPrefix("Il tempo per un compito") })
     }
 
     @Test("Answered in time → the bound does nothing")
@@ -48,6 +47,24 @@ struct ConfirmationTimeoutTests {
 
         #expect(harness.actor.performed == [.press(5)])
         #expect(harness.events.denials.isEmpty)
+    }
+
+    @Test("The panel closed with nobody there → said and journaled as no answer, never as the owner's no")
+    func panelUnanswered() async {
+        let gated = Harness(mode: .act, executor: FakeExecutor(lines: ["press #5"]), confirm: true)
+        gated.confirmer.isAway.withLock { $0 = true }
+        await gated.run(Sample.modelUtterance)
+        #expect(gated.actor.performed.isEmpty)
+        #expect(gated.events.denials.map(\.1) == [Messages.notConfirmed(Messages.confirmationTimedOut)])
+        #expect(gated.journal.details.first??.confirmations.first??.result == .timeout)
+
+        let planner = FakePlanner([.confirm("Invio la mail?")])
+        let asking = visionHarness(planner: planner, confirm: true)
+        asking.confirmer.isAway.withLock { $0 = true }
+        await asking.run(Sample.modelUtterance)
+        #expect(planner.confirmations == [.timedOut])
+        #expect(asking.events.skips.contains(Messages.plannerNotConfirmed(timedOut: true)))
+        #expect(asking.journal.details.first??.confirmations.first??.result == .timeout)
     }
 
     @Test("The bound is the session's timing (120 s by default)")

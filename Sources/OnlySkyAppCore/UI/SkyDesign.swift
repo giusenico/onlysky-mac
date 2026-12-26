@@ -48,6 +48,8 @@ public enum SkyColor {
     static let warningShades = Shades(light: 0x874000, dark: 0xFFB454, lightContrast: 0x6B3200, darkContrast: 0xFFC97F)
     static let errorShades = Shades(light: 0xA01D16, dark: 0xFFA79E, lightContrast: 0x7F120C, darkContrast: 0xFFBDB6)
     static let turnShades = Shades(light: 0x095C60, dark: 0x7FE0D6, lightContrast: 0x06474A, darkContrast: 0xA9F0E8)
+    /// The edge of a box that can be scrolled.
+    static let edgeShades = Shades(light: 0x7C889A, dark: 0x77839A, lightContrast: 0x485366, darkContrast: 0xAEB8C8)
     /// Check marks and what is granted.
     static let successShades = Shades(light: 0x1B7A3E, dark: 0x63D68B, lightContrast: 0x125C2D, darkContrast: 0x8EE8AC)
 
@@ -85,6 +87,10 @@ public enum SkyColor {
     static let cardShades = Shades(light: 0xFFFFFF, dark: 0x212836)
     /// The open one among the settings' tabs.
     static let raisedShades = Shades(light: 0xFFFFFF, dark: 0x3A4559)
+    /// Where one writes, on the slab.
+    static let fieldShades = Shades(light: 0xFFFFFF, dark: 0x0B0F18)
+    static let field = Color(nsColor: fieldShades.color)
+    static let edge = Color(nsColor: edgeShades.color)
     static let slab = Color(nsColor: slabNS)
     static let raised = Color(nsColor: raisedNS)
     public static let window = Color(nsColor: windowNS)
@@ -130,10 +136,10 @@ enum SkyHour: CaseIterable {
         case .resting, .reply, .question: self = .day
         case .listening: self = .morning
         case .thinking, .background: self = .blueHour
-        case .acting: self = .noon
+        case .acting, .dictating: self = .noon
         case .awaiting, .warning: self = .sunset
         case .error: self = .storm
-        case .yourTurn: self = .lagoon
+        case .yourTurn, .paused: self = .lagoon
         case .done: self = .meadow
         case .ignored: self = .overcast
         }
@@ -161,9 +167,11 @@ enum SkyHour: CaseIterable {
 
 // MARK: - Type (the system font)
 
-/// The bar's own type at the size the owner chose. The orb and the spaces stay as they are: it is the words that must be read.
+/// The bar's own type at the size the owner chose. The orb, the pill and the spaces grow with it (`scale`), so that the state is seen from as
+/// far as the words are read; with small words they stay as they are.
 struct BarType {
-    let reply, step, sentence, detail, stripStep, stripSentence, stripText: NSFont
+    let reply, step, sentence, detail, stripStep, stripSentence, stripText, resting: NSFont
+    let scale: CGFloat
     let maxWidth: CGFloat
 
     init(_ size: BarTextSize) {
@@ -177,7 +185,9 @@ struct BarType {
         stripStep = font(SkyType.stripStep, .medium)
         stripSentence = font(SkyType.stripSentence)
         stripText = font(SkyType.stripText)
-        maxWidth = (BarGeometry.maxWidth * max(1, size.scale)).rounded()
+        scale = max(1, size.scale)
+        resting = scale == 1 ? SkyType.resting : font(SkyType.resting, .medium)
+        maxWidth = (BarGeometry.maxWidth * scale).rounded()
     }
 }
 
@@ -196,15 +206,23 @@ enum SkyType {
     /// Guida's note.
     static let note = NSFont.systemFont(ofSize: 13, weight: .medium)
 
-    // The menu's own rows.
+    // The field to type in, and its hint.
     static let menuField = NSFont.systemFont(ofSize: 13)
     static let menuDetail = NSFont.systemFont(ofSize: 11)
+
+    // The panel under the icon.
+    static let panelField = NSFont.systemFont(ofSize: 14)
+    static let skyTitle = Font.system(size: 20, weight: .bold)
+    static let skyDetail = Font.system(size: 13)
+    static let panelRow = Font.system(size: 13)
+    static let panelDetail = Font.system(size: 12)
 
     // Windows.
     static let hero = Font.system(size: 26, weight: .semibold)
     static let title = Font.system(size: 20, weight: .semibold)
     /// The control or the action being approved: two lines must hold the longest name the panel shows whole.
     static let approvalSubject = Font.system(size: 17, weight: .semibold)
+    static let approvalButton = Font.system(size: 15, weight: .semibold)
     static let intro = Font.system(size: 14)
     static let heading = Font.system(size: 13, weight: .semibold)
     static let body = Font.system(size: 13)

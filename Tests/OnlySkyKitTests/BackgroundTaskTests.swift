@@ -84,22 +84,249 @@ struct BackgroundTaskTests {
         #expect(harness.session.state == .idle)
     }
 
-    @Test("A second request while one runs → readable error, nothing new launched, the first keeps running")
-    func oneAtATime() async throws {
+    @Test("Three at once, each announced with what was asked; a fourth is refused in one line and starts nothing")
+    func threeAtOnce() async throws {
         let launcher = TestLauncher()
         let root = makeTasksRoot()
         defer { removeTasksRoot(root) }
         let harness = backgroundHarness(launcher, root: root)
         await harness.run(Self.request)
         await harness.run("in background scrivi un riassunto")
+        await harness.run("in background confronta i due preventivi")
+        await harness.run("in background traduci la lettera")
 
-        #expect(launcher.requests.count == 1)
-        #expect(harness.events.failures.count == 1)
-        #expect(harness.events.failures.first?.contains("compito in background è già in corso") == true)
+        #expect(launcher.requests.count == 3)
+        #expect(harness.events.spoken.last == "Ho già 3 compiti in corso: aspetta che ne finisca uno, o fermane uno, per esempio «ferma il compito delle ricette».")
         #expect(harness.session.state == .background)
-        let process = try #require(launcher.processes.first)
-        #expect(process.terminateCount == 0)
-        process.exit(0)
+
+        launcher.processes[1].emit(claudeResultLine("Riassunto scritto."))
+        launcher.processes[1].exit(0)
+        #expect(await harness.events.waitUntil { _ in harness.events.spoken.contains("Finito: scrivi un riassunto. Riassunto scritto.") })
+        #expect(harness.session.state == .background)
+
+        // There is room again.
+        #expect(await eventually { harness.session.shared.withLock { $0.background.count } == 2 })
+        await harness.run("in background traduci la lettera")
+        #expect(launcher.requests.count == 4)
+
+        launcher.processes[0].emit(claudeErrorLine("permesso negato"))
+        launcher.processes[0].exit(1)
+        #expect(await harness.events.waitUntil { _ in harness.events.spoken.contains { $0.hasPrefix("Non riuscito: riordina i download.") && $0.contains("permesso negato") } })
+        #expect(harness.session.hasBackgroundTask)
+        for process in launcher.processes[2...] {
+            process.emit(claudeResultLine("Fatto."))
+            process.exit(0)
+        }
+        #expect(await harness.events.waitUntil { $0.last == .state(.idle) })
+        #expect(!harness.session.hasBackgroundTask)
+        #expect(harness.events.spoken.contains("Finito: confronta i due preventivi. Fatto."))
+        #expect(harness.events.spoken.contains("Finito: traduci la lettera. Fatto."))
+    }
+
+    @Test("In English too: the end says what was asked, the fourth is refused")
+    func threeAtOnceInEnglish() async throws {
+        try await AppLanguage.$forced.withValue(.english) {
+            let launcher = TestLauncher()
+            let root = makeTasksRoot()
+            defer { removeTasksRoot(root) }
+            let harness = backgroundHarness(launcher, root: root)
+            for task in ["write a summary", "compare the two quotes", "translate the letter", "plan the trip"] { await harness.run("in the background \(task)") }
+            #expect(launcher.requests.count == 3)
+            #expect(harness.events.spoken.last == "I already have 3 tasks running: wait for one to finish, or stop one, for example “stop the recipe task”.")
+            launcher.processes[0].emit(claudeResultLine("Written."))
+            #expect(await harness.events.waitUntil { _ in harness.events.spoken.contains("Done: write a summary. Written.") })
+            launcher.processes.forEach { $0.exit(0) }
+        }
+    }
+
+    enum StopOfAll: String, CaseIterable {
+        case stop, cancel, doubleEscape, word, allWord
+    }
+
+    @Test("stop(), cancel(), double Escape and the stop words end all of them", arguments: StopOfAll.allCases)
+    func endingsCancelAll(_ ending: StopOfAll) async throws {
+        let launcher = TestLauncher()
+        let root = makeTasksRoot()
+        defer { removeTasksRoot(root) }
+        let harness = backgroundHarness(launcher, root: root)
+        try harness.session.start()
+        await harness.run(Self.request)
+        await harness.run("in background scrivi un riassunto")
+        await harness.run("in background confronta i due preventivi")
+
+        switch ending {
+        case .stop: harness.session.stop()
+        case .cancel: harness.session.cancel()
+        case .doubleEscape: harness.input.send(.doubleEscape)
+        case .word: await harness.run("ferma")
+        case .allWord: await harness.run("ferma tutto")
+        }
+
+        #expect(await eventually { launcher.processes.count == 3 && launcher.processes.allSatisfy { $0.terminateCount == 1 } })
+        #expect(await eventually { harness.session.state == .idle && !harness.session.hasBackgroundTask })
+        if ending != .stop { #expect(await harness.events.waitUntil { _ in harness.events.skips.contains("Ho fermato i 3 compiti in background.") }) }
+        #expect(!harness.events.spoken.contains { $0.hasPrefix("Finito") || $0.hasPrefix("Non riuscito") })
+    }
+
+    @Test("While a turn runs, «ferma tutto» ends the background tasks too")
+    func stopEverythingDuringTurn() async throws {
+        let launcher = TestLauncher()
+        let root = makeTasksRoot()
+        defer { removeTasksRoot(root) }
+        let actor = FakeActor(holdUntilReleased: true)
+        let harness = backgroundHarness(launcher, root: root, actor: actor)
+        await harness.run(Self.request)
+        await harness.run("in background scrivi un riassunto")
+        let running = Task { await harness.session.handle(utterance: "scorri giù") }
+        await actor.entered.wait()
+        await harness.session.handle(utterance: "ferma tutto")
+        await running.value
+
+        #expect(await eventually { launcher.processes.allSatisfy { $0.terminateCount == 1 } })
+        #expect(!harness.session.hasBackgroundTask)
+        #expect(harness.events.spoken.last == "Ho fermato i 2 compiti in background.")
+    }
+
+    @Test("The same by voice, when the first word already stopped the turn")
+    func stopEverythingByVoice() async throws {
+        let launcher = TestLauncher()
+        let root = makeTasksRoot()
+        defer { removeTasksRoot(root) }
+        let actor = FakeActor(holdUntilReleased: true)
+        let rig = try await ListeningRig.make(["Ferma tutto."], mode: .act, actor: actor, escalation: testEscalation(nil, runner: testRunner(launcher, tasksRoot: root)))
+        await rig.harness.run(Self.request)
+        let running = Task { await rig.session.handle(utterance: "scorri giù") }
+        await actor.entered.wait()
+        rig.listener.sayPartial("Ferma", segment: 1)
+        await running.value
+        #expect(await rig.events.waitUntil { _ in rig.events.spoken.contains(Messages.backgroundContinues) })
+        #expect(launcher.processes.first?.terminateCount == 0)
+        await rig.hear(0)
+        #expect(await eventually { launcher.processes.first?.terminateCount == 1 && rig.session.state == .idle })
+        #expect(await rig.events.waitUntil { _ in rig.events.skips.contains(Messages.backgroundCancelled) })
+    }
+
+    @Test("«Che compiti hai in corso?»: answered at once with what was asked, and no turn")
+    func whatIsRunning() async throws {
+        let launcher = TestLauncher()
+        let root = makeTasksRoot()
+        defer { removeTasksRoot(root) }
+        let harness = backgroundHarness(launcher, root: root)
+        func answers(_ reply: String, to question: String = "che compiti hai in corso?") async -> Bool {
+            await harness.session.handle(utterance: question)
+            return await harness.events.waitUntil { $0.last == .aside(reply, done: true) }
+        }
+        #expect(await answers("Non ho compiti in corso."))
+        await harness.run(Self.request)
+        #expect(await answers("Ho un compito in corso: riordina i download."))
+        await harness.run("in background scrivi un riassunto")
+        #expect(await answers("Ho 2 compiti in corso: riordina i download; scrivi un riassunto."))
+        await AppLanguage.$forced.withValue(.english) {
+            #expect(await answers("I have 2 tasks running: riordina i download; scrivi un riassunto.", to: "what tasks are running?"))
+        }
+
+        #expect(harness.journal.records.count == 2)
+        #expect(harness.session.state == .background)
+        launcher.processes.forEach { $0.exit(0) }
+    }
+
+    @Test("How far they are: how long each has been running")
+    func howFar() async throws {
+        let root = makeTasksRoot()
+        defer { removeTasksRoot(root) }
+        let harness = backgroundHarness(TestLauncher(), root: root)
+        await harness.run(Self.request)
+        harness.advance(seconds: 200)
+        await harness.run("in background scrivi un riassunto")
+        await harness.session.handle(utterance: "a che punto sono i compiti?")
+        #expect(await harness.events.waitUntil { $0.last == .aside("Ho 2 compiti in corso: riordina i download (da 3 minuti); scrivi un riassunto.", done: true) })
+        harness.session.cancel()
+    }
+
+    @Test("«Ferma il compito delle ricette»: that one only, at once and with no turn; not surely one of them, none")
+    func stopOne() async throws {
+        let launcher = TestLauncher()
+        let root = makeTasksRoot()
+        defer { removeTasksRoot(root) }
+        let harness = backgroundHarness(launcher, root: root)
+        func answers(_ reply: String, to words: String) async -> Bool {
+            await harness.session.handle(utterance: words)
+            return await harness.events.waitUntil { $0.contains(.aside(reply, done: true)) }
+        }
+        #expect(await answers("Non ho compiti in corso.", to: "ferma i compiti"))
+        await harness.run("in background cerca tre ricette vegane")
+        await harness.run("in background scrivi un riassunto")
+        let running = "Dimmi quale, per esempio «ferma il compito delle ricette». Ho 2 compiti in corso: cerca tre ricette vegane; scrivi un riassunto."
+        #expect(await answers(running, to: "ferma il compito"))
+        #expect(await answers(running, to: "ferma il compito dei viaggi"))
+        #expect(launcher.processes.allSatisfy { $0.terminateCount == 0 })
+
+        #expect(await answers("Ho fermato il compito: cerca tre ricette vegane", to: "ferma il compito delle ricette"))
+        #expect(await eventually { launcher.processes[0].terminateCount == 1 })
+        #expect(launcher.processes[1].terminateCount == 0 && harness.session.hasBackgroundTask && harness.session.state == .background)
+        // The only one left needs no name.
+        #expect(await answers("Ho fermato il compito: scrivi un riassunto", to: "ferma il compito in background"))
+        #expect(await eventually { launcher.processes[1].terminateCount == 1 })
+        #expect(harness.session.state == .idle && !harness.session.hasBackgroundTask)
+        #expect(harness.journal.records.filter { $0.route != "background-end" }.count == 2)
+        #expect(await eventually { harness.journal.details.compactMap { $0?.task?.result } == [.cancelled, .cancelled] })
+    }
+
+    @Test("\"Stop the background tasks\": all of them, and the turn in front goes on")
+    func stopAllBehind() async throws {
+        let launcher = TestLauncher()
+        let root = makeTasksRoot()
+        defer { removeTasksRoot(root) }
+        let actor = FakeActor(holdUntilReleased: true)
+        let harness = backgroundHarness(launcher, root: root, actor: actor)
+        await harness.run(Self.request)
+        await harness.run("in background scrivi un riassunto")
+        let running = Task { await harness.session.handle(utterance: "scorri giù") }
+        await actor.entered.wait()
+        await harness.session.handle(utterance: "stop the background tasks")
+        #expect(await eventually { launcher.processes.allSatisfy { $0.terminateCount == 1 } })
+        #expect(await harness.events.waitUntil { $0.contains(.aside("Ho fermato i 2 compiti in background.", done: true)) })
+        // "Stop the task" is the one in front, when there is one.
+        await harness.session.handle(utterance: "stop the task")
+        await running.value
+        #expect(harness.session.state == .idle)
+    }
+
+    @Test("By voice: taken with no conversation open when it is about a running one; with none, or another, it may be for somebody else")
+    func stopOneByVoice() async throws {
+        let launcher = TestLauncher()
+        let root = makeTasksRoot()
+        defer { removeTasksRoot(root) }
+        let rig = try await ListeningRig.make(
+            ["Ferma il compito di matematica.", "Ferma il compito delle ricette.", "Ferma i compiti."], mode: .act, escalation: testEscalation(nil, runner: testRunner(launcher, tasksRoot: root))
+        )
+        await rig.harness.run("in background cerca tre ricette")
+        rig.harness.advance(seconds: 600)
+        #expect(await rig.hearIgnored(0))
+        #expect(launcher.processes[0].terminateCount == 0)
+        await rig.hear(1)
+        #expect(await eventually { launcher.processes[0].terminateCount == 1 && rig.session.state == .idle })
+        rig.harness.advance(seconds: 600)
+        #expect(await rig.hearIgnored(2))
+    }
+
+    @Test("By voice while a turn runs, when «ferma» already stopped it: the one it names stops too")
+    func stopOneAfterItsStop() async throws {
+        let launcher = TestLauncher()
+        let root = makeTasksRoot()
+        defer { removeTasksRoot(root) }
+        let actor = FakeActor(holdUntilReleased: true)
+        let rig = try await ListeningRig.make(["Ferma il compito delle ricette."], mode: .act, actor: actor, escalation: testEscalation(nil, runner: testRunner(launcher, tasksRoot: root)))
+        await rig.harness.run("in background cerca tre ricette")
+        await rig.harness.run("in background scrivi un riassunto")
+        let running = Task { await rig.session.handle(utterance: "scorri giù") }
+        await actor.entered.wait()
+        rig.listener.sayPartial("Ferma", segment: 1)
+        await running.value
+        await rig.hear(0)
+        #expect(await eventually { launcher.processes[0].terminateCount == 1 })
+        #expect(launcher.processes[1].terminateCount == 0 && rig.session.hasBackgroundTask)
+        rig.session.cancel()
     }
 
     @Test("Other turns while it runs do not cancel it; the state comes back to background after them")
@@ -152,7 +379,7 @@ struct BackgroundTaskTests {
         defer { removeTasksRoot(root) }
         let harness = backgroundHarness(launcher, root: root)
         let started = Locked(false)
-        let launch = await harness.session.launchBackground({
+        let launch = await harness.session.launchBackground(BackgroundWork(task: "riordina i download"), start: {
             started.withLock { $0 = true }
             return AsyncStream { $0.finish() }
         }, isCancelled: { true }, onStarted: {})
@@ -233,7 +460,7 @@ struct BackgroundTaskTests {
         #expect(!harness.events.skips.contains(Messages.backgroundCancelled))
         #expect(harness.events.spoken.filter { $0 == Messages.backgroundContinues }.count == 1)
         #expect(await eventually { harness.speaker.spoken.contains(Messages.backgroundContinues) })
-        #expect(Messages.backgroundContinues == "Il compito in background continua. Di' \"ferma\" di nuovo o premi due volte Esc per fermarlo.")
+        #expect(Messages.backgroundContinues == "Il compito in background continua: per fermarlo di' ancora «ferma».")
         process.exit(0)
     }
 

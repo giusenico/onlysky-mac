@@ -28,6 +28,8 @@ final class SystemAXNode: AXNode, ActionTarget, @unchecked Sendable {
     let budget: AXBudget?
     /// Lists give all their rows, not only the visible ones (`WindowTextReader`).
     let allRows: Bool
+    /// A very long text area gives this much of its end, instead of its beginning: what a Terminal writes comes last.
+    let tail: Int?
     /// Role and subrole seen by the last `readInfo()`: `readValue()` refuses secure fields and knows
     /// when the value may be huge.
     private var lastRole: String?
@@ -37,10 +39,11 @@ final class SystemAXNode: AXNode, ActionTarget, @unchecked Sendable {
     static let longTextThreshold = 4_000
     static let longTextPrefix = 400
 
-    init(_ element: AXUIElement, budget: AXBudget? = nil, allRows: Bool = false) {
+    init(_ element: AXUIElement, budget: AXBudget? = nil, allRows: Bool = false, tail: Int? = nil) {
         self.element = element
         self.budget = budget
         self.allRows = allRows
+        self.tail = tail
     }
 
     /// The same element without the snapshot's (expired) budget, for later revalidation.
@@ -90,7 +93,7 @@ final class SystemAXNode: AXNode, ActionTarget, @unchecked Sendable {
             enabled: Self.bool(value(.enabled)) ?? true,
             focused: Self.bool(value(.focused)) ?? false,
             hidden: Self.bool(value(.hidden)) ?? false,
-            children: children.map { SystemAXNode($0, budget: budget, allRows: allRows) }
+            children: children.map { SystemAXNode($0, budget: budget, allRows: allRows, tail: tail) }
         )
     }
 
@@ -118,8 +121,8 @@ final class SystemAXNode: AXNode, ActionTarget, @unchecked Sendable {
         return text(first: Self.longTextPrefix)
     }
 
-    private func text(first length: Int) -> String? {
-        var range = CFRange(location: 0, length: length)
+    private func text(first length: Int, from start: Int = 0) -> String? {
+        var range = CFRange(location: start, length: length)
         guard let parameter = AXValueCreate(.cfRange, &range) else { return nil }
         return copyAttribute(kAXStringForRangeParameterizedAttribute, of: parameter) as? String
     }
@@ -138,7 +141,9 @@ final class SystemAXNode: AXNode, ActionTarget, @unchecked Sendable {
                   let text = copyAttribute("AXStringForTextMarkerRange", of: range) as? String else { return nil }
             return String(text.prefix(maxCharacters))
         case "AXTextArea":
-            if let count = copyAttribute(kAXNumberOfCharactersAttribute) as? NSNumber, count.intValue > maxCharacters {
+            let count = (copyAttribute(kAXNumberOfCharactersAttribute) as? NSNumber)?.intValue ?? 0
+            if let tail, count > tail { return text(first: tail, from: count - tail) }
+            if count > maxCharacters {
                 return text(first: maxCharacters)
             }
             return copyAttribute(kAXValueAttribute).flatMap(Self.string).map { String($0.prefix(maxCharacters)) }
@@ -208,13 +213,13 @@ final class SystemAXNode: AXNode, ActionTarget, @unchecked Sendable {
         return Self.isAXError(value) ? nil : value
     }
 
-    private func copyAttribute(_ name: String, of parameter: AnyObject) -> AnyObject? {
+    func copyAttribute(_ name: String, of parameter: AnyObject) -> AnyObject? {
         var value: CFTypeRef?
         guard AXUIElementCopyParameterizedAttributeValue(element, name as CFString, parameter, &value) == .success, let value else { return nil }
         return Self.isAXError(value) ? nil : value
     }
 
-    private func applyTimeout(_ fallback: Float) {
+    func applyTimeout(_ fallback: Float) {
         if let budget {
             AXUIElementSetMessagingTimeout(element, Float(min(max(budget.remaining, 0.01), Double(fallback))))
         } else {

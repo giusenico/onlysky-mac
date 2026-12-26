@@ -1,13 +1,14 @@
 // Pointer gestures: right, middle, double and triple clicks, clicks holding modifiers, drags, hover and
 // scroll at a point, mapped to the contract's `pointerClick`, `drag` and `movePointer`. Raw button
-// down/up, held keys and the cursor position stay withheld; a click never happens without a coordinate.
+// down/up and the cursor position stay withheld; a click never happens without a coordinate. The gestures that last
+// are in `PlannerLongGestureTests.swift`.
 import Foundation
 import OnlySkyContract
 import Testing
 @testable import OnlySkyModels
 
 private let goal = "apri il menu contestuale del file"
-private let withheld: Set<String> = ["left_mouse_down", "left_mouse_up", "cursor_position", "hold_key"]
+private let withheld: Set<String> = ["left_mouse_down", "left_mouse_up", "cursor_position"]
 
 @Suite("Computer use: pointer gestures (mapping)")
 struct PointerGestureMappingTests {
@@ -114,24 +115,17 @@ struct PointerGestureMappingTests {
         #expect(note == "Scorrimento limitato a 30 scatti.")
     }
 
-    @Test("scroll holding modifiers stays refused")
-    func scrollModifiers() {
-        #expect(throws: ComputerUseMappingError.unsupported("scroll con tasti modificatori")) {
-            _ = try map("scroll", #"{"scroll_direction":"down","scroll_amount":3,"coordinate":[10,10],"text":"shift"}"#)
-        }
-    }
-
-    @Test("raw button down/up, held keys and the cursor position stay withheld", arguments: Array(withheld))
+    @Test("raw button down/up and the cursor position stay withheld", arguments: Array(withheld))
     func stillWithheld(member: String) {
         #expect(throws: ComputerUseMappingError.unsupported(member)) {
             _ = try map(member, #"{"coordinate":[10,10],"text":"shift","duration":1}"#)
         }
     }
 
-    @Test("enabled members: every member but the four withheld; the toolset withholds exactly those")
+    @Test("enabled members: every member but the three withheld; the toolset withholds exactly those")
     func members() async throws {
         #expect(ComputerUseMapping.enabledMembers == Set(ComputerUseMapping.members).subtracting(withheld))
-        #expect(ComputerUseMapping.enabledMembers.count == 13)
+        #expect(ComputerUseMapping.enabledMembers.count == 14)
         let http = FakeHTTP(PlannerSSE.done())
         _ = await makePlanner(http).run(goal: goal, host: FakeHost())
         let configs = try #require(try sentRequest(http, 0).tools.first?["configs"] as? [String: Any])
@@ -140,7 +134,7 @@ struct PointerGestureMappingTests {
 
     @Test("the unsupported message lists what is available")
     func unsupportedMessage() {
-        let message = ComputerUseMappingError.unsupported("hold_key").message
+        let message = ComputerUseMappingError.unsupported("cursor_position").message
         for name in ["azione non supportata", "right_click", "double_click", "left_click_drag", "mouse_move", "zoom"] {
             #expect(message.contains(name), "\(name)")
         }
@@ -222,7 +216,7 @@ struct PointerGestureRunTests {
         #expect(!note.contains("731") && !note.contains("452") && !note.contains("977"))
     }
 
-    @Test("the prompt: what is available, when to use it, no drag across apps, and what is really unavailable")
+    @Test("the prompt: what is available and when to use it")
     func promptGestures() {
         let system = PlannerPrompt.system
         for line in [
@@ -230,27 +224,29 @@ struct PointerGestureRunTests {
             "left_click_drag from start_coordinate to coordinate",
             "mouse_move (hover)",
             "Every click needs a coordinate.",
-            "Use right_click for a context menu, double_click to open an item or select a word, triple_click to select a line or paragraph, left_click_drag to move a slider, select text or move an item within one window, and mouse_move to reveal a menu or tooltip.",
-            "Dragging between two different apps is not possible yet: use copy and paste or the app's menus instead.",
-            "Pressing or releasing the mouse button alone, holding a key down and reading the cursor position are not available here and return \"azione non supportata\".",
+            "Use right_click for a context menu, double_click to open an item or select a word, triple_click to select a line or paragraph, left_click_drag to move a slider, select text or move an item, and mouse_move to reveal a menu or tooltip.",
+            "left_click_drag also takes an item from the app in front to another app's window, when both ends are in view",
+            "hold_key is for what reacts to a key kept down",
             "scroll with a coordinate scrolls at that point (the pointer moves there first); without one it scrolls under the pointer.",
+            "With modifiers in text many apps zoom",
         ] {
             #expect(system.contains(line), "\(line)")
         }
         #expect(!system.contains("Double click, right click, drag, mouse moves"))
         #expect(!system.contains("Scrolling happens under the pointer; click inside an area first"))
+        #expect(!system.contains("not possible yet"))
     }
 
-    @Test("what cannot be got back, and the owner's files leaving the Mac, must be confirmed")
+    @Test("what cannot be got back, and the owner's files leaving the Mac, must be confirmed; a file dropped in an app of this Mac need not")
     func confirmDrags() async throws {
         let system = PlannerPrompt.system
-        #expect(system.contains("deletes or overwrites what could not be got back, empties the Trash or uninstalls an app; drags or uploads the user's files to an app, a message, another person or an online or shared folder;"))
+        #expect(system.contains("deletes or overwrites what could not be got back, empties the Trash or uninstalls an app; drags or uploads the user's files to a web page, a chat, another person or an online or shared folder;"))
         let http = FakeHTTP(PlannerSSE.done())
         _ = await makePlanner(http).run(goal: goal, host: FakeHost())
         let tools = try sentRequest(http, 0).tools
         let confirm = try #require(tools.first { $0["name"] as? String == "request_confirmation" })
         let description = try #require(confirm["description"] as? String)
         #expect(description.contains("deletes for good"))
-        #expect(description.contains("takes the user's files to an app, a message or an online folder"))
+        #expect(description.contains("takes the user's files to a web page, a chat or an online folder"))
     }
 }

@@ -140,7 +140,7 @@ struct EnglishScrollTests {
 
     @Test("asked for, or with words around", arguments: [
         ("Can you scroll down?", scroll(.down)), ("Could you please scroll down a bit", scroll(.down)), ("Can you scroll down for me", scroll(.down)), ("Would you mind scrolling down a little", scroll(.down)),
-        ("Now scroll down", scroll(.down)), ("Scroll down again", scroll(.down)), ("Scroll down a bit again", scroll(.down)), ("Just scroll up a little", scroll(.up)), ("Keep scrolling", scroll(.down)), ("Keep scrolling up", scroll(.up)),
+        ("Now scroll down", scroll(.down)), ("Scroll down again", scroll(.down)), ("Scroll down a bit again", scroll(.down)), ("Just scroll up a little", scroll(.up)), ("Keep scrolling", scroll(.down, 1)), ("Keep scrolling up", scroll(.up, 1)),
         ("Go down the page", scroll(.down)), ("Move up the page", scroll(.up)), ("Can you go down a bit", scroll(.down)), ("Could you go up a little", scroll(.up)), ("Let's scroll down", scroll(.down)),
         ("Go ahead and scroll down five times", scroll(.down, 5)), ("I'd like you to scroll up", scroll(.up)), ("Can you just scroll down real quick", scroll(.down)), ("Scroll down now", scroll(.down)),
     ])
@@ -151,7 +151,7 @@ struct EnglishScrollTests {
 
     @Test("until something, to somewhere, or no scrolling at all", arguments: [
         "Scroll down until you see the price", "Scroll down to the comments", "Can you scroll to the comments?", "Scroll down to", "Scroll down for", "Scroll down and click the link", "Scroll through my photos", "Scroll of parchment",
-        "Scroll down two pages", "Scroll down half a page", "Scroll down slowly", "Scroll the list on the left", "Scroll down zero times", "Now go down", "Go down to the shop", "Go up the stairs", "Go down three floors", "Go down in history",
+        "Scroll down two pages", "Scroll down half a page", "Scroll the list on the left", "Scroll down zero times", "Now go down", "Go down to the shop", "Go up the stairs", "Go down three floors", "Go down in history",
         "Don't scroll down", "I scrolled down", "Stop scrolling", "Keep going", "Keep scrolling until the end", "The scroll bar is gone", "Going up",
     ])
     func none(_ utterance: String) {
@@ -209,15 +209,15 @@ struct EnglishOpenTests {
 
     @Test("not an app, not only an app, or no order", arguments: [
         // Things on the Mac that are no app.
-        "Open downloads", "Open Downloads", "Open my documents", "Open the downloads folder", "Open the file", "Open the budget file", "Open this link", "Open the menu", "Open the sidebar", "Open my inbox", "Open Trash", "Open the email",
+        "Open the photos folder", "Open the file", "Open the budget file", "Open this link", "Open the menu", "Open the sidebar", "Open my inbox", "Open Trash", "Open the email",
         "Open the email from Sam", "Open an email", "Open my last email", "Open the last document", "Open my browser", "Open a browser", "Open the settings of this app", "Open bookmarks", "Open History", "Open the first one", "Open the next one",
         "Open it", "Open that", "Open them", "Open both", "Open everything", "Open something", "Open one", "Open another one", "Open up", "Open it up", "Open the app", "Open the banking app", "Open an app", "Open my notes from yesterday",
         "Open Notes and write hello", "Open Safari and search for shoes", "Open Safari then Mail", "Open Safari or Chrome", "Open Safari, search for shoes", "Open nytimes.com", "Open a new document", "Open a new browser window",
         "Open a new private window", "Open a new incognito tab in Chrome", "Open a new tab in the background", "Open a new tab in there", "Open a new tab with YouTube", "Open a new tab on the left", "Open the Chrome window", "Open Notes in full screen",
         "Open Safari later", "Open Safari in five minutes", "Open Safari when you're done", "Open Safari tomorrow", "Don't open Safari", "Never open Safari", "I opened Safari", "Did you open Safari", "Is Safari open", "Why is Safari open",
-        "Go to YouTube", "Go to Google", "Go to settings", "Go to my notes", "Go to messages", "Switch to dark mode", "Switch to English", "Switch to Italian", "Switch to the other window", "Switch to my other account",
-        "Switch to Speaker View", "Switch to the speakers", "Start the music", "Start music", "Start a timer", "Start over", "Start again", "Start recording", "Start the video", "Run", "Run the script", "Run the tests", "Pull up a chair", "Pull up",
-        "Bring up the subject", "Bring up the volume", "Bring me the menu", "Fire up the grill", "Start the car", "Launch the campaign", "Launch the rocket", "Take me to the river", "Take me home", "Show me my calendar",
+        "Go to settings", "Go to my notes", "Go to messages", "Switch to dark mode", "Switch to English", "Switch to Italian", "Switch to the other window", "Switch to my other account",
+        "Switch to Speaker View", "Switch to the speakers", "Start music", "Start a timer", "Start over", "Start again", "Start recording", "Start the video", "Run", "Run the script", "Run the tests", "Pull up a chair", "Pull up",
+        "Bring up the subject", "Bring me the menu", "Fire up the grill", "Start the car", "Launch the campaign", "Launch the rocket", "Take me to the river", "Take me home", "Show me my calendar",
         // Said to people, or the word as a noun and an adjective.
         "Open the door", "Open the door please", "Can you open the door?", "Could you open the jar for me", "Open your mouth", "Open your eyes", "Open Your Eyes", "Open your books", "Now open your books", "Open wide", "Open the books", "Open up, Marco",
         "Open the box", "Open the bottle", "Open the garage", "Open source", "Open Source", "Open source is great", "Open bar tonight", "Open house on Sunday", "Open House", "Open minded people", "Open air cinema", "Open question", "Open all day",
@@ -316,7 +316,7 @@ struct EnglishWebSearchTests {
         "Google cheap flights and open the first one", "Google Rome and tell me how old it is", "Search for hotels on Google and book one", "Google cheap flights, then compare the prices", "Search for flights online and email them to Sam",
         "Hey Google, what's the weather", "Ok Google, play some music", "Hey Google turn off the lights", "Google, what time is it?", "Google is down", "Google Maps", "Google Chrome", "Google Translate is great", "Google says it's raining",
         "Google just called", "Google has a new phone", "Google and Apple", "Google's new phone", "Google Drive", "Google non funziona", "Google mi ha scritto", "Google dice che piove", "I googled it", "I googled cheap flights", "She always googles everything",
-        "Did you google it?", "Don't google it", "Dont google my name", "I found it on Google", "I saw it online", "I bought it online", "Buy it online", "Go online", "Go to Google", "Look at this on Google", "Look for me online", "Never search for that online",
+        "Did you google it?", "Don't google it", "Dont google my name", "I found it on Google", "I saw it online", "I bought it online", "Buy it online", "Go online", "Look at this on Google", "Look for me online", "Never search for that online",
         "Search the house for my keys", "Search everywhere", "Look for my keys", "Look up to him", "Look up from your phone", "Do a search", "Do a Google search", "Search Google", "Search online", "Search for something on Google",
     ])
     func none(_ utterance: String) {
@@ -377,13 +377,13 @@ struct EnglishClauseTests {
 struct EnglishRoutingTests {
     @Test("no hurry: in the background", arguments: [
         ("In the background, tidy up my downloads", "tidy up my downloads"), ("Take your time and tidy up my downloads.", "tidy up my downloads"), ("No rush, but tidy up my downloads", "tidy up my downloads"),
-        ("Take your time, tidy up my downloads", "tidy up my downloads"),
+        ("Take your time, tidy up my downloads", "tidy up my downloads"), ("Tidy up my downloads in the background", "Tidy up my downloads"),
     ])
     func background(_ utterance: String, _ task: String) {
         #expect(Router().route(utterance, snapshot: nil) == .background(task))
     }
 
-    @Test("an ordinary request", arguments: ["Take your time", "No rush", "Tidy up my downloads in the background", "Play music in the background", "Take your time with it", "In the background there is a dog", "In the end it works"])
+    @Test("an ordinary request", arguments: ["Take your time", "No rush", "Play music in the background", "Take your time with it", "In the background there is a dog", "In the end it works"])
     func foreground(_ utterance: String) {
         if case .background = Router().route(utterance, snapshot: nil) { Issue.record("\(utterance)") }
     }

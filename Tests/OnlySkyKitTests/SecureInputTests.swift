@@ -23,7 +23,7 @@ struct SecureInputTests {
         #expect(harness.events.failures.isEmpty)
         #expect(harness.journal.records.first?.error == Messages.secureInputOn)
         #expect(await eventually { harness.speaker.spoken == [Messages.secureInputOn] })
-        #expect(Messages.secureInputOn == "Inserimento sicuro attivo (campo password o Terminale protetto): non agisco finché non lo disattivi")
+        #expect(Messages.secureInputOn == "C'è un campo password attivo, o il Terminale è protetto: finché è così non agisco.")
     }
 
     @Test("«apri Safari» and dry-run are not input actions on the frontmost app: unaffected")

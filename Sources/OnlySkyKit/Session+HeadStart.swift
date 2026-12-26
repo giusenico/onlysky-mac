@@ -1,8 +1,10 @@
 // OnlySkyKit — starting before the sentence is over, with partials on (`Session+QuickReaction`).
 //
+// 0. A first step that can do no harm (`InstantGrammar.leadingStep`: a new tab, scrolling, the search in the page) is done like the opening of
+//    an app below, on the same conditions; the two keys only with a browser in front, and none while OnlySky's own menu is in use.
 // 1. The head start. «Apri Firefox e cerca…», «guarda subito su Slack se…»: the app is known long before the end, so it is brought to
-//    the front while the owner is still speaking (`InstantGrammar.leadingOpen`; for a web search or a site, the browser). Opening an app is
-//    all that can happen here, once per sentence. The whole sentence still becomes the turn, which counts it as its first step
+//    the front while the owner is still speaking (`InstantGrammar.leadingOpen`; for a web search or a site, the browser). One thing
+//    happens here, once per sentence. The whole sentence still becomes the turn, which counts it as its first step
 //    (`TurnRun.takeHeadStart`). It takes: act mode, nothing running, the same app in two partials in a row with more words after its
 //    name (or the name last at the first silence, unless opening it is all that is asked), and a sentence that Core's filter is certain about, or a likely one right after OnlySky spoke or did something, with no people
 //    talking. Never when only the owner may command (whose voice it is, is known at the end), while a voice is learned or the board draws,
@@ -21,9 +23,9 @@ import OnlySkyCore
 import OnlySkyModels
 import OnlySkySpeech
 
-/// An app opened while the sentence that needs it was still being said.
+/// An app opened, or another first step taken, while the sentence that needs it was still being said.
 final class HeadStart: Sendable, Equatable {
-    let app: String
+    let action: Action
     let startedAt: Date
     private let opening: Task<Opened?, Never>
 
@@ -33,8 +35,10 @@ final class HeadStart: Sendable, Equatable {
         let before: String?
     }
 
-    init(app: String, startedAt: Date, open: @escaping @Sendable () async -> Opened?) {
-        self.app = app
+    var app: String? { if case .open(let app) = action { app } else { nil } }
+
+    init(_ action: Action, startedAt: Date, open: @escaping @Sendable () async -> Opened?) {
+        self.action = action
         self.startedAt = startedAt
         opening = Task { await open() }
     }
@@ -43,6 +47,12 @@ final class HeadStart: Sendable, Equatable {
     func opened() async -> Opened? { await opening.value }
 
     static func == (one: HeadStart, other: HeadStart) -> Bool { one === other }
+}
+
+/// The step a sentence begins with, to be taken before it is over. `endsThere`: it is the last thing said so far.
+struct LeadingStep: Equatable, Sendable {
+    let action: Action
+    let endsThere: Bool
 }
 
 /// What was made ready and asked at the first silence after `text`.
@@ -105,9 +115,16 @@ extension Session {
         }
     }
 
+    /// The first step of `text`, still being said, that may be taken now, whomever it is for.
+    func leadingStep(in text: String, context: OpenMicContext) -> LeadingStep? {
+        if let open = leadingApp(in: text, context: context) { return LeadingStep(action: .open(app: open.app), endsThere: open.endsThere) }
+        guard mode == .act, !context.turnRunning, !AlertPhrases.mayBeForLater(text), let action = deps.router.grammar.leadingStep(Self.bareWords(text)) else { return nil }
+        return LeadingStep(action: action, endsThere: false)
+    }
+
     /// The app that `text`, still being said, needs in front, whomever it is for.
     func leadingApp(in text: String, context: OpenMicContext) -> LeadingOpen? {
-        guard mode == .act, !context.turnRunning else { return nil }
+        guard mode == .act, !context.turnRunning, !AlertPhrases.mayBeForLater(text) else { return nil }
         let grammar = deps.router.grammar
         let bare = Self.bareWords(text)
         // An app open with a site's own name comes before the browser.
@@ -120,35 +137,42 @@ extension Session {
     }
 
     /// The sentence paused after the app's name, and asks for more than opening it (that alone is over at once, and its turn opens it).
-    func pausesAfterApp(_ lead: LeadingOpen?, in text: String, covers: Bool) -> Bool {
+    func pausesAfterApp(_ lead: LeadingStep?, in text: String, covers: Bool) -> Bool {
         lead?.endsThere == true && covers && deps.router.grammar.match(Self.bareWords(text)) == nil
     }
 
-    /// Under the session's lock: `lead` was seen in this partial of `tracked`; the second time in a row its app is opened, if it `opens`, and
-    /// at once if the sentence `pauses` there.
-    func noteLeadingApp(
-        _ lead: LeadingOpen?, opens: Bool, pauses: Bool, tracked: inout PartialSegment, now: Date, generation: Int, in state: inout Shared
+    /// Under the session's lock: `lead` was seen in this partial of `tracked`; the second time in a row it is done, if it `opens`, and at once
+    /// if the sentence `pauses` there.
+    func noteLeadingStep(
+        _ lead: LeadingStep?, opens: Bool, pauses: Bool, tracked: inout PartialSegment, now: Date, generation: Int, in state: inout Shared
     ) {
-        defer { tracked.leadingApp = lead?.app }
-        guard opens, let lead, pauses || (!lead.endsThere && lead.app == tracked.leadingApp), tracked.headStart == nil, mayActAhead(state) else { return }
-        let app = lead.app
-        tracked.headStart = HeadStart(app: app, startedAt: now) { [weak self] in await self?.openAhead(app, generation: generation) }
+        defer { tracked.leadingStep = lead?.action }
+        guard opens, let lead, pauses || (!lead.endsThere && lead.action == tracked.leadingStep), tracked.headStart == nil, mayActAhead(state) else { return }
+        let action = lead.action
+        tracked.headStart = HeadStart(action, startedAt: now) { [weak self] in await self?.stepAhead(action, generation: generation) }
     }
 
     /// Nothing runs, and anybody may command: whose voice this is, is not known yet.
     private func mayActAhead(_ state: Shared) -> Bool {
-        !Self.turnRunning(state) && !state.onlyOwner && state.enrolment == nil && state.board?.isDrawing != true
+        !Self.turnRunning(state) && !state.onlyOwner && state.enrolment == nil && state.board?.isDrawing != true && state.dictation == nil
     }
 
-    private func openAhead(_ app: String, generation: Int) async -> HeadStart.Opened? {
-        let action = Action.open(app: app)
+    private func stepAhead(_ action: Action, generation: Int) async -> HeadStart.Opened? {
         let front = await deps.frontWindow?.frontWindow()
+        if case .open = action {} else {
+            guard let front, !front.bundleID.isEmpty, deps.ownMenuIsInUse?() != true else { return nil }
+            if case .key = action, !deps.gate.isBrowser(front.bundleID) { return nil }
+        }
         let verdict = await deps.gate.evaluate(
             action, target: nil, context: GateContext(utterance: "", appName: "", bundleID: front?.bundleID ?? "")
         )
         guard verdict == .allow, !deps.secureInput.isEnabled, isListening(generation), shared.withLock({ mayActAhead($0) }) else { return nil }
         let outcome = await deps.actor.perform(action, snapshot: nil)
-        if outcome == .ok { emit(.aside(Messages.openedAhead(app), done: true)) }
+        if outcome == .ok {
+            emit(.aside(Messages.doneAhead(action), done: true))
+            // What is read next must show it.
+            if case .open = action {} else { _ = await deps.settler.waitForSettle(timeoutMs: timing.settleTimeoutMs) }
+        }
         return HeadStart.Opened(outcome: outcome, before: front?.bundleID)
     }
 
@@ -159,6 +183,8 @@ extension Session {
         let text: String
         /// The filter is not certain: the judge will be asked.
         let asks: Bool
+        /// It is likely an order (`OpenMicVerdict.likelyCommand`).
+        var isLikely = false
         /// The likely answer is yes: the screen is made ready.
         let prepares: Bool
         /// The planner may be asked ahead.
@@ -175,19 +201,22 @@ extension Session {
         let takesUp = plannerTakesUp(text, now: now) && (judged == .command || replyAnswer(text, verdict: judged, now: now) == .request)
         guard !context.turnRunning, filter.mayBeOver(text, answers: takesUp), !filter.isStopListening(text),
               !deps.router.grammar.isStop(Self.bareWords(text), whileRunning: false), speakerMode(text) == nil,
-              !isAboutItself(text) else { return nil }
+              // The words that follow «inizia a dettare» go to no model.
+              !isAboutItself(text), DictationPhrases.opening(text) == nil else { return nil }
         if takesUp {
             return EarlyPlan(text: text, asks: false, prepares: true, asksPlanner: .always, inConversation: context.inConversation, takesUp: true)
         }
         // The owner's voice may make it a command, but it is known only later and may come out unsure: the judge is asked all the same.
         let ownerSettlesIt = deps.speakerIdentifier?.isVoiceLearned == true
             && (ownerMatters(text, context: context) || afterActing(context, now: now).map { ownerMatters(text, context: $0) } == true)
+        // What is asked of the selected text is not the planner's, unless there is none (`TurnRun+SelectedText`).
+        let isOfSelection = SelectedTextPhrases.order(in: text) != nil
         switch judged {
         case .command:
-            return EarlyPlan(text: text, asks: false, prepares: true, asksPlanner: .always, inConversation: context.inConversation)
+            return EarlyPlan(text: text, asks: false, prepares: true, asksPlanner: isOfSelection ? .never : .always, inConversation: context.inConversation)
         case .likelyCommand:
             return EarlyPlan(
-                text: text, asks: true, prepares: true, asksPlanner: .unlessPeopleTalk, inConversation: context.inConversation
+                text: text, asks: true, isLikely: true, prepares: true, asksPlanner: isOfSelection ? .never : .unlessPeopleTalk, inConversation: context.inConversation
             )
         case .unsure:
             return EarlyPlan(
@@ -219,7 +248,7 @@ extension Session {
         }
         let screen = Task { [weak self] () -> PreparedScreen? in
             guard plan.prepares, case .none(let seen?)? = await look.value, !Task.isCancelled else { return nil }
-            let opened = await head?.opened()?.outcome == .ok ? head?.app : nil
+            let opened = await head?.opened()?.outcome == .ok ? head?.action : nil
             return self?.prepareScreen(for: plan.text, look: seen, asksPlanner: asksPlanner, opened: opened)
         }
         let judgement = !asks ? nil : Task { [weak self] () -> Consultation? in
@@ -228,11 +257,12 @@ extension Session {
             guard let self, let judge = self.deps.addresseeJudge else { return nil }
             let now = self.timing.now()
             let limit = self.timing.addresseeJudgeCallsPerMinute / 2
+            let share = plan.isLikely ? nil : self.timing.doubtfulJudgeCallsPerMinute
             let taken = self.shared.withLock { state -> Bool in
                 guard state.openMic.generation == generation, state.openMic.status == .on else { return false }
                 // Speech went on while the screen was read.
                 if let open = state.openMic.partial, open.id == segment, open.text != plan.text { return false }
-                return state.openMic.takeJudgeCall(now: now, limit: limit)
+                return state.openMic.takeJudgeCall(now: now, limit: limit, doubtfulLimit: share)
             }
             guard taken else { return nil }
             return await self.consult(judge, about: plan.text, peopleTalking: peopleTalking, speaker: nil, askedAt: now)
@@ -265,14 +295,22 @@ extension TurnRun {
     /// goes on as if there had been none.
     func takeHeadStart() async {
         guard let head = listening?.headStart, let opened = await head.opened() else { return }
-        let action = Action.open(app: head.app)
+        let action = head.action
         recorder.append(action, outcome: opened.outcome)
         guard opened.outcome == .ok else { return }
         recentActions.append("\(ActionParser.render(action)) → \(Self.describe(opened.outcome))")
-        hasOpenedApp = true
         noteProgress(action, target: nil)
         performedSteps.append((action, nil))
-        openedAhead = (head.app, opened.before)
+        doneAhead = action
+        guard let app = head.app else { return }
+        hasOpenedApp = true
+        openedAhead = (app, opened.before)
+    }
+
+    /// The rest of `actions`, without the step already taken; opening an app twice does nothing.
+    func withoutDoneAhead(_ actions: [Action]) -> [Action] {
+        guard let doneAhead, actions.first == doneAhead, !Self.isOpen(doneAhead) else { return actions }
+        return Array(actions.dropFirst())
     }
 
     /// The table for routing, once the app opened ahead is in front; false: read it as always. An app still starting is waited for as before

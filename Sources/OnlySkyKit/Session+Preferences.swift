@@ -45,7 +45,8 @@ extension Session {
     /// One by one: there is no other way back from words that may have meant something else.
     private func told(_ gone: [String], orNone none: String) -> String { gone.isEmpty ? none : Messages.forgotten(gone) }
 
-    private func tell(_ reply: String) {
+    /// The answer to what was said about OnlySky itself: no turn's reply.
+    func tell(_ reply: String) {
         emit(.aside(reply, done: true))
         say(reply)
         openConversationWindow()
@@ -86,7 +87,7 @@ extension Session {
             // In one step: a turn that starts finds the panel, or the panel finds the turn.
             let panel = shared.withLock { state -> Task<Bool, Never>? in
                 guard !Self.turnRunning(state) else { return nil }
-                let panel = Task { await confirmer.confirm(question) }
+                let panel = Task { await confirmer.confirm(question) == .approved }
                 state.memoryPanel = panel
                 return panel
             }
@@ -94,7 +95,9 @@ extension Session {
                 try? await Task.sleep(for: .milliseconds(100))
                 continue
             }
+            let letDisplaySleep = deps.keepDisplayOn?()
             let approved = await withTaskCancellationHandler { await panel.value } onCancel: { panel.cancel() }
+            letDisplaySleep?()
             let isWithdrawn = shared.withLock { state in
                 guard state.memoryPanel == panel else { return true }
                 state.memoryPanel = nil

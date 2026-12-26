@@ -260,6 +260,25 @@ struct CursorGestureGeometryTests {
         #expect(CursorGeometry.dragEnds(of: .press(1)) == nil)
     }
 
+    @Test("A stroke keeps out its two ends, press and hold its point; its way goes through the points between, in the platform's time")
+    func strokes() throws {
+        func stroke(_ points: [(Int, Int)], holdMs: Int = 0) -> Action {
+            .stroke(points: points.map { StrokePoint(x: $0.0, y: $0.1) }, holdMs: holdMs, smooth: false, modifiers: [])
+        }
+        let bent = stroke([(100, 100), (400, 100), (400, 500)])
+        #expect(CursorGeometry.keepOut(for: bent, frame: nil) == [square(100, 100), square(400, 500)])
+        #expect(CursorGeometry.keepOut(for: stroke([(640, 360)], holdMs: 900), frame: nil) == [square(640, 360)])
+        #expect(CursorGeometry.dragEnds(of: stroke([(640, 360)])) == nil)
+        let way = try #require(CursorGeometry.way(of: bent))
+        #expect(way.points == [CGPoint(x: 100, y: 100), CGPoint(x: 400, y: 100), CGPoint(x: 400, y: 500)])
+        // 60 ms held, 70 steps of 8 ms, 80 ms over the end.
+        #expect(abs(way.duration - 0.7) < 0.0001)
+        #expect(abs(try #require(CursorGeometry.way(of: stroke([(0, 0), (9000, 0)], holdMs: 500))).duration - 2.98) < 0.0001)
+        let drag = Action.drag(fromX: 100, fromY: 120, toX: 600, toY: 120, modifiers: [])
+        #expect(try #require(CursorGeometry.way(of: drag)).points == [CGPoint(x: 100, y: 120), CGPoint(x: 600, y: 120)])
+        #expect(CursorGeometry.way(of: .press(1)) == nil)
+    }
+
     @Test("Resting by a chosen box (the drag's start) keeps clear of every box")
     func anchored() throws {
         let boxes = [square(300, 300), square(340, 330)]

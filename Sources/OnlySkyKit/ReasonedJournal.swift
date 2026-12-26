@@ -18,7 +18,7 @@
 //   learned voice it was, -1 to 1, 2 decimals), `speakerSeconds` (the speech in it, 1 decimal), each absent when not known, and
 //   `speakerLate`: `true` when the answer was not there in time. Never more than the label and these numbers: no print;
 // - `judgeMs`: how long the addressee judge took over an open-microphone sentence, absent when it was not asked;
-// - `closingSilenceMs`: how long an open-microphone sentence had been silent when it was taken as over (in steps of 256 ms). The clocks of
+// - `closingSilenceMs`: how long an open-microphone sentence had been silent when it was taken as over (in steps of 128 ms). The clocks of
 //   `marks` start then, so its last word is this much earlier. Absent when it was cut while still being said;
 // - `pureAnswer`: `true` when the planner only answered (a question or chat: it replied and performed no action),
 //   absent otherwise;
@@ -28,6 +28,9 @@
 //   first request (later planner turns of the session send none), absent otherwise.
 // - `requests`: the requests to the model that ended since the line before (`RequestReport`: model, sizes, times, tokens, how it ended), those
 //   of sentences let go meanwhile included; absent when none. Numbers and names only, never a word sent or answered.
+// - `task`: a background task (`JournalTask`), on the line of the turn that launched it (its `kind`: in a folder of its own or in one the owner
+//   named) and on one of its own when it ends (route `background-end`, no utterance: how it ended, how many files it moved, new files and
+//   folders); absent otherwise. No name of a file and nothing of what is in them.
 // Talk (route `conversation`, `Session+Talk`) is a record like any other; written beside a running task it costs 0: its
 // spend is in that task's record.
 // Readers of `TurnRecord` (`bench journal`) ignore the extra keys; older lines lack them and load as before.
@@ -183,6 +186,8 @@ public struct JournalDetails: Equatable, Sendable {
     public var requests: [RequestReport]
     /// Continuous listening: from the sentence's last word to when it was taken as over, where the clocks of `record.marks` start.
     public var closingSilenceMs: Int?
+    /// The background task this turn launched, or the one that ended.
+    public var task: JournalTask?
 
     public static let maxReplyLength = 300
     /// The record's mark (`TurnRecord.marks`) with the turn's total time in confirmation panels, in
@@ -198,7 +203,7 @@ public struct JournalDetails: Equatable, Sendable {
         speakerScore: Double? = nil, speakerSeconds: Double? = nil, speakerLate: Bool = false, actionMs: [Int] = [],
         judgeMs: Int? = nil, judgedEarly: Bool = false, headStartMs: Int? = nil,
         askedAheadMs: Int? = nil, handOver: String? = nil, letGo: [String: Int] = [:], peopleTalking: Bool = false,
-        requests: [RequestReport] = [], closingSilenceMs: Int? = nil
+        requests: [RequestReport] = [], closingSilenceMs: Int? = nil, task: JournalTask? = nil
     ) {
         self.outcomeReasons = outcomeReasons
         self.confirmations = confirmations
@@ -231,6 +236,7 @@ public struct JournalDetails: Equatable, Sendable {
         self.peopleTalking = peopleTalking
         self.requests = requests
         self.closingSilenceMs = closingSilenceMs
+        self.task = task
     }
 }
 
@@ -268,12 +274,13 @@ struct ReasonedJournalLine: Encodable {
     var peopleTalking = false
     var requests: [RequestReport] = []
     var closingSilenceMs: Int?
+    var task: JournalTask?
 
     private enum Key: String, CodingKey {
         case outcomeReasons, confirmations, confirmationWaitMs, reply, ended, pureAnswer, instructions, observationRejected
         case guided, pointsShown, guidanceWaitMs, earlyClose, speechToRouteMs
         case holds, holdMs, waitsCut, firstWordsMs, speaker, speakerScore, speakerSeconds, speakerLate, actionMs, judgeMs, judgedEarly, headStartMs
-        case askedAheadMs, handOver, letGo, peopleTalking, requests, closingSilenceMs
+        case askedAheadMs, handOver, letGo, peopleTalking, requests, closingSilenceMs, task
     }
 
     func encode(to encoder: Encoder) throws {
@@ -316,6 +323,7 @@ struct ReasonedJournalLine: Encodable {
         if !letGo.isEmpty { try container.encode(letGo, forKey: .letGo) }
         if peopleTalking { try container.encode(true, forKey: .peopleTalking) }
         if !requests.isEmpty { try container.encode(requests, forKey: .requests) }
+        try container.encodeIfPresent(task, forKey: .task)
     }
 
     /// Exactly one entry per action: missing ones are null, extra ones dropped.
@@ -409,7 +417,8 @@ public final class ReasonedJSONLJournal: ReasonedJournalWriting, @unchecked Send
             letGo: details.letGo,
             peopleTalking: details.peopleTalking,
             requests: details.requests,
-            closingSilenceMs: details.closingSilenceMs.map { max(0, $0) }
+            closingSilenceMs: details.closingSilenceMs.map { max(0, $0) },
+            task: details.task
         )
 
         let encoder = JSONEncoder()

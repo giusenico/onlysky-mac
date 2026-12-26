@@ -77,9 +77,9 @@ struct SecureInputGuideRefusalTests {
     @Test("The texts: the same family as act mode's line; mid-run, a written reply with the «continua» hint")
     func texts() {
         #expect(Messages.secureInputNoLook
-            == "Inserimento sicuro attivo (campo password o Terminale protetto): non guardo lo schermo finché non lo disattivi")
+            == "C'è un campo password attivo, o il Terminale è protetto: finché è così non guardo lo schermo.")
         #expect(Messages.secureInputStop
-            == "Mi fermo: stai scrivendo in un campo protetto (password o Terminale protetto) e lì non guardo lo schermo.")
+            == "Mi fermo: c'è un campo password attivo, o il Terminale è protetto, e lì non guardo lo schermo.")
         #expect(actStop == "\(Messages.secureInputStop) Di' «continua» per riprendere.")
         #expect(guideStop == "Guida: \(Messages.secureInputStop) Di' «continua» per riprendere.")
     }

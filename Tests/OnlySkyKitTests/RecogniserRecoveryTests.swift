@@ -116,4 +116,31 @@ struct RecogniserRecoveryTests {
         rig.harness.advance(seconds: 9)
         #expect(await eventually { rig.script.order == [0, 1] })
     }
+
+    @Test("With the talk key too: given up after its audio and six seconds, said, and the next words are heard")
+    func hungTalkKey() async throws {
+        let never = Latch()
+        defer { never.signal() }
+        let transcriber = FakeTranscriber(script: { samples in
+            guard samples.count > 1 else { return "scorri giù" }
+            await never.wait()
+            return "tardi"
+        })
+        let listener = FakeListener()
+        let harness = Harness(mode: .act, transcriber: transcriber, continuousListener: listener)
+        try harness.session.start()
+        #expect(await eventually { harness.session.voiceStatus == .ready })
+        try await harness.session.setContinuousListening(true)
+        await harness.speak()
+        #expect(await eventually { transcriber.transcribeCalls > 0 && harness.session.shared.withLock { $0.pending != nil } })
+        harness.advance(seconds: 5)
+        await harness.session.listenerCalls.enqueue {}.value
+        #expect(transcriber.restarts == 0 && harness.session.state == .thinking)
+        harness.advance(seconds: 3)
+        #expect(await eventually { transcriber.restarts == 1 && harness.session.state == .idle })
+        #expect(harness.events.failures == [Messages.recogniserFailing])
+        listener.hear(0)
+        #expect(await harness.events.waitForTurns(1))
+        #expect(harness.actor.performed == [.scroll(.down, amount: 3)] && harness.events.heard == ["scorri giù"])
+    }
 }

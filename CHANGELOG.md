@@ -2,6 +2,28 @@
 
 All notable changes, newest first. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 0.3.0
+
+- **Alerts, timers and reminders.** "Tell me when the download is finished", "when I clap my hands, turn the page", "timer for ten minutes", "tomorrow at nine open Spotify". Sounds are told apart on the Mac. A timer rings until you are there; "snooze it for five minutes". The alerts that are set are in the menu, each removable with a click. An alert that acts goes through the same safety check as anything you ask.
+- **Dictation.** "Start dictation" … "end dictation": what you say is typed as you say it, with punctuation, "new line" and "delete the last sentence". Never into a terminal or a password field, and a new line never sends.
+- **Selected text.** "Translate this into English", "make it shorter", "all capitals", "read it to me". The new text takes the place of the old one, and "undo" brings yours back. Where something of yours could be lost (a link, a picture, a number or a code that came back different), it is shown instead.
+- **Numbers.** "Show the numbers", then "twelve": every control can be clicked by voice, also those with no name.
+- **"What can I say?"** lists a few sentences that fit the app in front.
+- **More done by the Mac itself, at once:** windows and desktops, brightness, volume and music, screenshots, tabs by number, well-known sites, keys by name, a page that scrolls by itself, "again".
+- **Everyday questions and the app in front:** "what time is it?", "how much battery is left?", "go back to the previous app", "find budget in this page".
+- **Calls.** "Mute the microphone", "turn off the camera" press the button that is on screen, and only if its name says what state it is in: never the shortcut that toggles, which could open your microphone. The button that shows your screen to the others always waits for your click.
+- **Background tasks:** three at a time, and in folders you name ("in the background, tidy up the downloads, but leave the Bank folder alone"). One click for each request, the Mac carries out the plan itself, and "undo" puts everything back.
+- **Hands.** Drawing with the pointer, press and hold, held keys, drags from one app to another.
+- **Several displays.** OnlySky works on the display where the window is.
+- **Faster.** Unmistakable first steps start before you finish the sentence, the end of a sentence is seen sooner, and a sentence that is plainly not over is waited for.
+- **It keeps listening** while it works, and answers short questions beside a task. A task outlives a minute without a connection.
+- **Approvals.** 110 seconds instead of 30, a soft sound, a real Cancel button, and no more than one question for one thing.
+- **A panel under the icon,** in place of the plain menu: what OnlySky is doing and one button for it, a field to type in, Guide and Act side by side, tasks and alerts with their time, the last reply, what you spent.
+- **At rest it sleeps:** with the microphone on and nobody talking, about 17 wake-ups in ten minutes instead of 2,400.
+- **The bar** can be twice as big, says when a task is paused, and reads on when an answer is too long for it.
+- **Fixed, all in 0.2.1 too:** the microphone could stay open, or continuous listening go deaf, when the talk key was let go just as the recording began; listening could stop for good when the speech model was restarted; a click could land on another row of a list if something new arrived above it. The send panel could promise a second question that never came, or show only the beginning of a text, and did not show the text at all if the description merely contained the same words; "undo" could move to the Trash a file you had written in since a task made it.
+- **"Stop" means the same everywhere:** first what is in front of you, then what is behind it, and it says so if something goes on.
+
 ## 0.2.1
 
 A review of the whole code for security holes. No known case of anybody using one.

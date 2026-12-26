@@ -167,8 +167,8 @@ enum OpenMicTables {
 
     /// Single words that may be a request to OnlySky without a listed verb (when the instant grammar does not
     /// already take them): never ignored, always unsure.
-    static let oneWordRequests: Set<String> = OpenMicEnglish.comparatives.union([
-        "aiuto", "help", "avanti", "next", "aspetta", "wait", "indietro", "giu", "su", "up", "down", "again", "repeat",
+    static let oneWordRequests: Set<String> = OpenMicEnglish.comparatives.union(EditPhrases.singleWords).union(SoundPhrases.singleWords).union(["autoscroll"]).union([
+        "aiuto", "help", "avanti", "next", "aspetta", "wait", "indietro", "giu", "su", "up", "down", "again", "repeat", "screenshot", "riaggancia", "accedi",
     ])
     /// Phone talk and goodbyes at the start of an utterance: between people, ignored in every context.
     static let phoneOpeners: [[String]] = [
@@ -430,6 +430,9 @@ enum OpenMicTables {
         "hold on a second", "one moment", "one second", "just a moment", "just a second", "just a minute", "hold on a minute", "hold on a moment", "hang on", "hang on a second",
         "hang on a minute", "hang on a moment", "one sec", "wait a sec", "just a sec", "one minute", "wait a bit",
     ]
+
+    /// The same, alone, while a task runs; before anything else they are for what plays (`SoundPhrases`).
+    static let pauseCommands: Set<String> = ["pausa", "metti in pausa", "pause"]
 
     // MARK: Vocatives
 

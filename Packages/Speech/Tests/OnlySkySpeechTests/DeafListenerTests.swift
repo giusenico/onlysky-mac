@@ -99,6 +99,43 @@ struct DeafListenerTests {
         #expect(await eventually { collector.isFinished })
     }
 
+    @Test("Nothing but zeros for half a minute: told once, and the capture goes on; a quiet room is no such thing", arguments: [Float(0), 0.0001])
+    func zeros(level: Float) async throws {
+        let (capture, looks, told) = (FakeAudioCapture(), Looks(), CallCounter())
+        let listener = makeListener(capture, looks: looks)
+        listener.tellSilence { told.increment() }
+        try await listener.start()
+        for look in 1...(2 * VADContinuousListener.silentLooks) {
+            #expect(await feed([Float](repeating: look == 1 ? level : 0, count: 640), to: capture, listener))
+            #expect(await looks.pass())
+            if look == VADContinuousListener.silentLooks - 1 { #expect(told.count == 0) }
+        }
+        #expect(await looks.pass())
+        #expect(told.count == (level == 0 ? 1 : 0))
+        #expect(listener.isListening && capture.startCount == 1)
+        // It is unmuted: it hears.
+        let collector = SegmentCollector(listener.segments)
+        #expect(await feed(frames(3, 0.9) + frames(4, 0), to: capture, listener))
+        #expect(await eventually { collector.segments.count == 1 })
+        await listener.stop()
+    }
+
+    @Test("Headphones that give zeros for their first seconds, or until just before the half minute: nothing is said, then or later", arguments: [6, 59])
+    func zerosAtFirst(looksOfZeros: Int) async throws {
+        let (capture, looks, told) = (FakeAudioCapture(), Looks(), CallCounter())
+        let listener = makeListener(capture, looks: looks)
+        listener.tellSilence { told.increment() }
+        try await listener.start()
+        for look in 1...(2 * VADContinuousListener.silentLooks) {
+            // The faintest hiss, once, and zeros again: a gate that closes between the words.
+            let level: Float = look == looksOfZeros + 1 ? 0.00001 : 0
+            #expect(await feed([Float](repeating: level, count: 640), to: capture, listener))
+            #expect(await looks.pass())
+        }
+        #expect(told.count == 0 && listener.isListening)
+        await listener.stop()
+    }
+
     @Test("Audio that comes, muted or not, is a live capture; the owner's pauses are none of its business")
     func alive() async throws {
         let (capture, looks) = (FakeAudioCapture(), Looks())

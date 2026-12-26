@@ -77,6 +77,8 @@ extension OpenMicTables {
     static let weightyVerbs: Set<String> = Set(["ordina", "manda", "invia", "spedisci", "inoltra", "rispondi", "cancella", "elimina", "rimuovi", "stampa", "condividi"].flatMap { verb in
         [verb] + clitics.map { verb + $0 }
     }).union(["compra", "comprami", "compralo", "compramelo", "prenota", "prenotami", "prenotalo", "paga", "pagalo", "chiama", "chiamami", "chiamalo", "send", "reply", "delete", "remove", "submit", "print", "share", "forward", "buy", "order", "call"])
+    /// «Cancella», «cancellami», «cancellare».
+    static let deletionStems = ["cancell", "elimin", "rimuov", "svuot", "delete", "erase", "remove", "empty"]
     /// OnlySky's own work, alone or with one of `ownWorkTails`.
     static let ownWorkVerbs: [[String]] = longestFirst(["continua", "prosegui", "riprova", "ferma", "fermati", "continue", "retry", "try again", "go on", "keep going", "carry on"])
     static let ownWorkTails: [[String]] = [

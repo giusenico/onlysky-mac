@@ -34,8 +34,8 @@ struct PlannerConfirmationTests {
         let http = FakeHTTP(PlannerSSE.done())
         _ = await makePlanner(http).run(goal: goal, host: FakeHost())
         let request = try SentRequest(try #require(http.requests.first))
-        try #require(request.tools.count == 9)
-        #expect(request.tools.map { $0["name"] as? String } == [nil, "ask_user", "open_app", "request_confirmation", "point_at", "wait_for_user", "draw_on_screen", "read_text", "tell_user"])
+        try #require(request.tools.count == 11)
+        #expect(request.tools.map { $0["name"] as? String } == [nil, "ask_user", "open_app", "request_confirmation", "mouse_path", "point_at", "wait_for_user", "set_alert", "draw_on_screen", "read_text", "tell_user"])
         let tool = request.tools[3]
         #expect(tool["type"] == nil && tool["toolset_name"] == nil)
         let schema = try #require(tool["input_schema"] as? [String: Any])
@@ -199,7 +199,7 @@ struct PlannerWrittenReplyTests {
             "If it asks whether to save, do not choose for the user: ask_user.",
             "means closing its tab with cmd+w, never quitting the browser",
             "The user has chosen to let you act without asking for ordinary things: do not ask before navigating, searching, opening, scrolling, typing queries or switching tabs and apps.",
-            "You must call request_confirmation immediately before the single action that: pays, buys, orders, subscribes or donates; sends a message, mail, post, comment or form with personal data; deletes or overwrites what could not be got back, empties the Trash or uninstalls an app; drags or uploads the user's files to an app, a message, another person or an online or shared folder; grants a permission, or accepts terms or cookies beyond \"only necessary\"; signs in, signs out or changes an account or security setting; installs or runs something downloaded; or anything else you could not undo for the user.",
+            "You must call request_confirmation immediately before the single action that: pays, buys, orders, subscribes or donates; sends a message, mail, post, comment or form with personal data; deletes or overwrites what could not be got back, empties the Trash or uninstalls an app; drags or uploads the user's files to a web page, a chat, another person or an online or shared folder; grants a permission, or accepts terms or cookies beyond \"only necessary\"; signs in, signs out or changes an account or security setting; installs or runs something downloaded; or anything else you could not undo for the user.",
             "Its summary is one plain sentence in the user's language saying what is about to happen and its consequence.",
             // Clearing a drawing already saved is not worth a question.
             "Ask nothing else: the user wants as few confirmations as possible.",

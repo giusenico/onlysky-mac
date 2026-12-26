@@ -98,7 +98,7 @@ struct InstantGrammarCoverageTests {
         ("cut", [.key(chord([.cmd], "x"))]),
         ("annulla", [.key(chord([.cmd], "z"))]),
         ("undo", [.key(chord([.cmd], "z"))]),
-        ("ripeti", [.key(chord([.cmd, .shift], "z"))]),
+        ("rifai", [.key(chord([.cmd, .shift], "z"))]),
         ("redo", [.key(chord([.cmd, .shift], "z"))]),
         ("salva", [.key(chord([.cmd], "s"))]),
         ("save", [.key(chord([.cmd], "s"))]),
@@ -165,7 +165,7 @@ struct InstantGrammarCoverageTests {
 
     @Test("open is refused when the object is not plainly an app", arguments: [
         "apri", "open", "apri il file budget", "apri la mail di Luca", "apri google.com", "apri safari e cerca pizza",
-        "apri un nuovo documento", "open the document from yesterday", "apri la cartella download",
+        "apri un nuovo documento", "open the document from yesterday", "apri la cartella delle foto",
         "apri una cosa che ho visto ieri sul sito della banca", "open new document",
     ])
     func openRefused(_ utterance: String) {

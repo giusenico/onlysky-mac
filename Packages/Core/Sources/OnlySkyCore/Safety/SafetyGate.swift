@@ -218,22 +218,22 @@ public struct SafetyGate: Sendable {
 
         guard let scorer else {
             if !relaxed, target == nil, Self.isCoordinateClick(action) {
-                return .confirm(.coordinateClickWithoutDecider, tr("clic su coordinate senza bersaglio e senza decider", "click on a point with no known target and no risk check"))
+                return .confirm(.coordinateClickWithoutDecider, tr("clic in un punto che non riconosco, senza controllo del rischio", "click on a point with no known target and no risk check"))
             }
             return .allow
         }
         switch await score(with: scorer, action: action, target: target, context: context) {
         case .risk(let risk):
             if risk.isNaN || risk >= policy.riskThreshold {
-                return .confirm(.deciderRisk, tr("rischio \(String(format: "%.2f", risk)) secondo il decider", "risk \(String(format: "%.2f", risk)) according to the risk check"))
+                return .confirm(.deciderRisk, tr("il controllo del rischio dà \(String(format: "%.2f", risk))", "risk \(String(format: "%.2f", risk)) according to the risk check"))
             }
             return .allow
         case .failed:
-            return .confirm(.deciderUnavailable, tr("decider non disponibile", "risk check not available"))
+            return .confirm(.deciderUnavailable, tr("controllo del rischio non disponibile", "risk check not available"))
         case .timedOut:
-            return .confirm(.deciderTimeout, tr("decider scaduto", "risk check timed out"))
+            return .confirm(.deciderTimeout, tr("il controllo del rischio non ha risposto in tempo", "risk check timed out"))
         case .cancelled:
-            return .confirm(.deciderInterrupted, tr("valutazione interrotta", "risk check interrupted"))
+            return .confirm(.deciderInterrupted, tr("controllo del rischio interrotto", "risk check interrupted"))
         }
     }
 
@@ -249,13 +249,13 @@ public struct SafetyGate: Sendable {
 
     // MARK: - Deterministic layers (1, 2, 4)
 
-    private enum Deterministic {
+    enum Deterministic {
         case decided(GateDecision)
         /// Goes to the decider; in the relaxed profile only when `caution`.
         case undecided(caution: Bool)
     }
 
-    private func deterministic(_ action: Action, target: UIElement?, dropTarget: GateDropTarget? = nil, context: GateContext) -> Deterministic {
+    func deterministic(_ action: Action, target: UIElement?, dropTarget: GateDropTarget? = nil, context: GateContext) -> Deterministic {
         let excluded = policy.isExcluded(bundleID: context.bundleID)
         let relaxed = policy.profile == .relaxed
 
@@ -273,11 +273,18 @@ public struct SafetyGate: Sendable {
             return .decided(excluded ? .deny(.excludedApp, tr("app esclusa: \(context.appName)", "excluded app: \(context.appName)")) : .allow)
         case .drag:
             return dragDecision(action, target: target, dropTarget: dropTarget, context: context)
+        case .stroke(let points, _, _, let modifiers):
+            return strokeDecision(points, modifiers: modifiers, target: target, dropTarget: dropTarget, context: context)
+        case .holdKey(let chord, _):
+            return heldKeyDecision(chord, target: target, context: context)
         case .pointerClick(_, _, _, let count, _) where !Self.validClickCounts.contains(count):
             return .decided(.deny(.invalidClickCount, tr("numero di clic non valido: \(count)", "invalid click count: \(count)")))
         case .press, .clickElement, .clickPoint, .pointerClick, .type, .key:
             break
         }
+
+        // The Mac's own sound: nothing is typed, sent or lost, in whatever app, and saying the contrary undoes it.
+        if SoundKey(action) != nil { return .decided(.allow) }
 
         // Layer 1: never executed (the same in both profiles).
         if excluded { return .decided(.deny(.excludedApp, tr("app esclusa: \(context.appName)", "excluded app: \(context.appName)"))) }
@@ -393,9 +400,9 @@ public struct SafetyGate: Sendable {
             return .decided(decision)
         }
         if let target, let id = Self.elementID(of: action), id != target.id {
-            return .decided(.confirm(.targetMismatch, tr("il bersaglio #\(target.id) non è l'elemento #\(id) dell'azione", "target #\(target.id) is not element #\(id) of the action")))
+            return .decided(.confirm(.targetMismatch, tr("l'elemento trovato (\(target.id)) non è quello dell'azione (\(id))", "the element found (\(target.id)) is not the one of the action (\(id))")))
         }
-        if sensitive {
+        if sensitive, !(relaxed && SettingsSteps.needsNoClick(judged, chord: chord, target: target, isSearch: Self.isSearchField(target), context: context)) {
             let asksPermission = context.bundleID.caseInsensitiveCompare("com.apple.UserNotificationCenter") == .orderedSame
             return .decided(.confirm(.sensitiveApp, asksPermission
                 ? tr("macOS chiede un permesso: decidi tu", "macOS is asking for a permission: you decide")
@@ -411,6 +418,9 @@ public struct SafetyGate: Sendable {
             return .decided(.confirm(.terminal, tr("sembra un comando, e \(context.appName) non dice se sei nel terminale",
                                                    "it looks like a command, and \(context.appName) doesn’t say whether this is its terminal")))
         }
+        if let activated, !menuOnly, Self.showsScreen(activated, container: containers.first, context: context) {
+            return .decided(.confirm(.screenShown, tr("può mostrare il tuo schermo agli altri", "it may show your screen to others")))
+        }
         // Relaxed: plain ⌘Q does not ask again when the owner's sentence orders to close this app by name.
         if let chord, SafetyLexicon.confirmChords.contains(chord),
            !(relaxed && chord == KeyChord(modifiers: [.cmd], key: "q") && QuitRequest.names(context, policy: policy)) {
@@ -425,6 +435,12 @@ public struct SafetyGate: Sendable {
         if let chord, chord.modifiers.isEmpty, ["delete", "forwarddelete"].contains(chord.key), context.selectsAll,
            !Self.isWriting(in: target, context: context) {
             return .decided(.confirm(.deleteAll, tr("elimina tutto quello che è selezionato in \(context.appName)", "deletes everything selected in \(context.appName)")))
+        }
+        // ⌫ said as a key among files, mails, events: whatever is selected there goes, and the owner may think of a text. «Elimina questa
+        // mail» names what goes.
+        if let chord, ["delete", "forwarddelete"].contains(chord.key), !Self.isWriting(in: target, context: context), KeyPhrases.isAboutKeys(context.utterance),
+           SafetyPolicy.matches(context.bundleID, anyOf: SafetyLexicon.keepingBundleIDs.union(policy.mailBundleIDs)) || SafetyLexicon.isMailHost(context.pageHost) {
+            return .decided(.confirm(.deleteAll, tr("elimina quello che è selezionato in \(context.appName)", "deletes what is selected in \(context.appName)")))
         }
         if showsPage, context.choosesFile, !menuOnly, Self.handsFileOver(judged, chord: chord, target: target, context: context) {
             let place = context.pageHost ?? context.appName
@@ -478,16 +494,16 @@ public struct SafetyGate: Sendable {
                 if !relaxed {
                     return .decided(.confirm(id == nil ? .focusNotText : .targetNotText,
                                              id == nil
-                        ? tr("il fuoco non è su un campo di testo", "the cursor is not in a text field") : tr("il bersaglio non è un campo di testo", "the target is not a text field")))
+                        ? tr("il cursore non è in un campo di testo", "the cursor is not in a text field") : tr("il bersaglio non è un campo di testo", "the target is not a text field")))
                 }
                 if let phrase = SafetyLexicon.sensitivePhrase(in: SafetyLexicon.matchText(of: target), from: SafetyLexicon.relaxedStrongPhrases, bundleID: context.bundleID) {
                     return .decided(.confirm(.sensitiveWord, Self.sensitiveWord(phrase)))
                 }
             }
         case .key where target == nil && activation:
-            if !relaxed { return .decided(.confirm(.activationWithoutFocus, tr("tasto di attivazione senza elemento a fuoco noto", "Return or Space with nothing known in focus"))) }
+            if !relaxed { return .decided(.confirm(.activationWithoutFocus, tr("Invio o Spazio senza sapere che cosa è attivo", "Return or Space with nothing known in focus"))) }
         case .press, .clickElement:
-            guard let target else { return .decided(.confirm(.targetNotFound, tr("bersaglio non trovato nella tabella", "target not found among the elements on the screen"))) }
+            guard let target else { return .decided(.confirm(.targetNotFound, tr("elemento non trovato sullo schermo", "element not found on the screen"))) }
             // An unlabeled element of any role but a text input is an unknown action (web icon buttons are
             // often unlabeled groups or images); an unlabeled text input is just a field to click into.
             if !relaxed, activatedText.isEmpty, !SafetyLexicon.isTextInput(target) {
@@ -550,7 +566,7 @@ public struct SafetyGate: Sendable {
     /// (`pointerClick(left, 1, modifiers)` at the start, with the full context), and the stricter of the two
     /// outcomes wins, the click's reason first on a tie. So an option-drag of one point asks like the option-click
     /// it is, and a short drag onto the Trash still asks like a drop on the Trash.
-    private func dragDecision(_ action: Action, target: UIElement?, dropTarget: GateDropTarget?, context: GateContext) -> Deterministic {
+    func dragDecision(_ action: Action, target: UIElement?, dropTarget: GateDropTarget?, context: GateContext) -> Deterministic {
         guard case .drag(let fromX, let fromY, let toX, let toY, let modifiers) = action else { return .undecided(caution: true) }
         let table = dragTable(action, target: target, dropTarget: dropTarget, context: context)
         guard Self.isClickLikeDrag(fromX: fromX, fromY: fromY, toX: toX, toY: toY, target: target, dropTarget: dropTarget,
@@ -571,10 +587,11 @@ public struct SafetyGate: Sendable {
         let relaxed = policy.profile == .relaxed
         // A drag submits nothing typed: the typed run is left out at both ends.
         let startContext = GateContext(utterance: context.utterance, appName: context.appName, bundleID: context.bundleID,
-                                       containerLabels: context.containerLabels, windowTexts: context.windowTexts)
+                                       containerLabels: context.containerLabels, windowTexts: context.windowTexts, windowTitle: context.windowTitle)
         let dropContext = GateContext(utterance: context.utterance, appName: dropTarget?.appName ?? context.appName,
                                       bundleID: dropTarget?.bundleID ?? context.bundleID, containerLabels: dropTarget?.containerLabels ?? [],
-                                      windowTexts: dropTarget?.bundleID == nil ? context.windowTexts : [])
+                                      windowTexts: dropTarget?.bundleID == nil ? context.windowTexts : [],
+                                      windowTitle: dropTarget?.bundleID == nil || dropTarget?.bundleID == context.bundleID ? context.windowTitle : nil)
         let ends = [
             deterministic(.clickPoint(x: fromX, y: fromY), target: target, context: startContext),
             deterministic(.clickPoint(x: toX, y: toY), target: dropTarget?.element, context: dropContext),
@@ -592,6 +609,15 @@ public struct SafetyGate: Sendable {
         }
         if let phrase = SafetyLexicon.cloudDropPhrase(dropTarget) {
             return .decided(.confirm(.dropUpload, tr("rilascio in una destinazione cloud, di rete o condivisa: «\(phrase)»", "drop on a cloud, network or shared place: “\(phrase)”")))
+        }
+        if let place = handsOver(to: dropTarget, from: context) {
+            let what = target.map { SafetyLexicon.displayText($0.label) }.flatMap { $0.isEmpty ? nil : "«\($0)»" }
+            return .decided(.confirm(.dropUpload, tr("\(what ?? "quello che trascino") va a \(place): lascerebbe il Mac",
+                                                     "\(what ?? "what I am dragging") goes to \(place): it would leave your Mac")))
+        }
+        if let opened = Self.openedInTheDock([target?.label, target?.value, context.containerLabels.first], on: dropTarget) {
+            return .decided(.confirm(.openExecutable, tr("«\(opened.name)» si aprirebbe con «\(opened.app)», che può eseguirlo",
+                                                         "“\(opened.name)” would open with “\(opened.app)”, which can run it")))
         }
         if let confirmation = decisions.first(where: { if case .confirm = $0.verdict { true } else { false } }) {
             return .decided(confirmation)
@@ -632,13 +658,16 @@ public struct SafetyGate: Sendable {
     /// rule covers) and below any drag the planner means: a real move between two items, a slider or a
     /// selection is longer.
     public static let dragClickDistance = 8
+    private static let unknownButtonSide = 44
 
     /// True when a drag is a click in disguise: its ends are closer than `dragClickDistance` on both axes, or
     /// both ends are on the same element — the drop element is the dragged one (same role, label and frame) or
     /// the drop point falls inside the dragged element's frame, in the same app.
     private static func isClickLikeDrag(fromX: Int, fromY: Int, toX: Int, toY: Int, target: UIElement?,
                                         dropTarget: GateDropTarget?, context: GateContext) -> Bool {
-        if isWithinClickDistance(fromX, toX), isWithinClickDistance(fromY, toY) { return true }
+        // Nothing says what it starts on: both ends may be on one button, as large as buttons are.
+        let distance = target == nil ? unknownButtonSide : dragClickDistance
+        if isWithin(distance, fromX, toX), isWithin(distance, fromY, toY) { return true }
         guard let target, let dropTarget, dropTarget.bundleID == nil || dropTarget.bundleID == context.bundleID else { return false }
         let frame = target.frame
         if let drop = dropTarget.element, drop.role == target.role, drop.label == target.label,
@@ -654,10 +683,10 @@ public struct SafetyGate: Sendable {
             && x >= frame.origin.x && x < frame.origin.x + width && y >= frame.origin.y && y < frame.origin.y + height
     }
 
-    /// |b − a| < `dragClickDistance`, without overflow at the edges of Int.
-    private static func isWithinClickDistance(_ a: Int, _ b: Int) -> Bool {
+    /// |b − a| < `distance`, without overflow at the edges of Int.
+    private static func isWithin(_ distance: Int, _ a: Int, _ b: Int) -> Bool {
         let (difference, overflow) = b.subtractingReportingOverflow(a)
-        return !overflow && difference.magnitude < UInt(dragClickDistance)
+        return !overflow && difference.magnitude < UInt(distance)
     }
 
     /// The file a gesture would open, and its executable extension, or nil. Gestures: a double
@@ -719,15 +748,16 @@ public struct SafetyGate: Sendable {
         return SafetyLexicon.isTextInput(target) || draft && ["AXWebArea", "AXGroup", "AXScrollArea"].contains(target.role)
     }
 
-    private static let oneLineRoles: Set<String> = ["AXTextField", "AXComboBox", "AXSearchField"]
+    static let oneLineRoles: Set<String> = ["AXTextField", "AXComboBox", "AXSearchField"]
 
     /// `pointerClick` counts the platform posts (single, double, triple).
     static let validClickCounts = 1...3
 
-    /// `clickPoint` or `pointerClick`: a click at screen coordinates.
+    /// `clickPoint`, `pointerClick` or a press and hold: a click at screen coordinates.
     private static func isCoordinateClick(_ action: Action) -> Bool {
         switch action {
         case .clickPoint, .pointerClick: return true
+        case .stroke(let points, _, _, _): return points.count == 1
         default: return false
         }
     }
@@ -839,7 +869,7 @@ public struct SafetyGate: Sendable {
             return target.map(SafetyLexicon.isTextInput) == true ? nil : tr("clic su un risultato", "click on a result")
         case .pointerClick(_, _, let button, _, _):
             return button == .right || target.map(SafetyLexicon.isTextInput) == true ? nil : tr("clic su un risultato", "click on a result")
-        case .scroll, .open, .wait, .say, .ask, .escalate, .done, .drag, .movePointer:
+        case .scroll, .open, .wait, .say, .ask, .escalate, .done, .drag, .stroke, .movePointer, .holdKey:
             return nil
         }
     }

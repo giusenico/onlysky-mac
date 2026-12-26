@@ -97,7 +97,7 @@ public struct OpenMicFilter: Sendable {
     /// - `.likelyCommand`: it starts with a computer-task verb with none of those signs ("Cerca un regalo su
     ///   Amazon", "Apri la porta, Marco", "Vai a casa"), with a verb that is a request only in some shapes ("esegui…", "vedi se
     ///   ci sono nuove mail": `OpenMicTables.roomVerbs`) or with a request after "ma", "benissimo" and the like; or it is a short question that only names something on
-    ///   screen ("cosa ne pensi di questa foto?"); or it is a question or an opinion ask for an assistant ("che ore
+    ///   screen ("cosa ne pensi della foto?"); or it is a question or an opinion ask for an assistant ("che ore
     ///   sono?", "ma perché parli solo in italiano?", "secondo te quale conviene?", "what time is it?"); or it asks for
     ///   talk ("raccontami una barzelletta", "parliamo un po'").
     /// - `.ignore`: see `OpenMicIgnoreReason`. An approval or refusal alone is `.approvalLike`.
@@ -121,6 +121,8 @@ public struct OpenMicFilter: Sendable {
     ///   sentence or one that calls a person. Any other order ("chiudi la finestra", "ordina una pizza", "avvialo pure") is
     ///   `.likelyCommand`: someone else may be meant.
     ///   In the owner's own voice (`ownerSpeaking`) it is `.command` too, unless it sends, buys or deletes (`weightyVerbs`).
+    /// - Politeness does not make certain what deletes or closes an app («puoi cancellare tutto?», «puoi chiudere Safari?») with nobody named; in a
+    ///   conversation only the text around the cursor is still asked about, for it goes at once.
     /// - `inConversation`: an acknowledgement alone ("grazie", "ah", "capito") is `.ignore(.acknowledgement)`;
     ///   a sentence that would be `.unsure` is `.likelyCommand`, and so are a one-word question ("perché?",
     ///   "Amazon?"), soft words with a question mark ("e poi?", "quindi?") and statements ("sono stanco oggi", "ieri ho
@@ -155,6 +157,16 @@ public struct OpenMicFilter: Sendable {
         if verdict != .command, BoardPhrases.opening(transcript) != nil {
             verdict = BoardPhrases.isUnmistakable(transcript) ? .command : .likelyCommand
         }
+        // Nobody says «inizia a dettare» to somebody else, and the words to write after it go to no judge.
+        if DictationPhrases.opening(transcript) != nil { verdict = .command }
+        // «Tutto maiuscolo», «leggimelo»: they may be said to somebody else, but none of them is to be dropped unheard.
+        if verdict != .command, SelectedTextPhrases.order(in: transcript) != nil { verdict = .likelyCommand }
+        // «Quando batto le mani metti in pausa» opens as a remark does.
+        if verdict != .command, !base.vocative, AlertPhrases.isForLater(transcript) || AlertPhrases.command(transcript) != nil { verdict = .likelyCommand }
+        // «Volume al 30», «prossima canzone», «continua a scorrere»: without an order's verb, or said to people too.
+        if verdict != .command, !base.vocative, grammar.isAboutSoundOrScroll(transcript) {
+            verdict = context.inConversation && context.ownerSpeaking && !context.turnRunning ? .command : .likelyCommand
+        }
         if context.inConversation {
             if base.certainInConversation || (context.ownerSpeaking && base.imperative && !base.weighty), !context.turnRunning { return .command }
             switch verdict {
@@ -175,6 +187,9 @@ public struct OpenMicFilter: Sendable {
             default: break
             }
         }
+        // «Puoi cancellare tutto?», «puoi chiudere Safari?» may be asked of whoever is at the Mac: no more certain than «cancella tutto» and «chiudi Safari».
+        if verdict == .command, !base.named, !base.stop, !OnlySkyName.isSaid(in: transcript), base.askedOfPeople
+            || (context.inConversation ? base.deletes && grammar.match(transcript) != nil : base.deletes || Self.wouldBeMissed(base.order) || QuitRequest.isOrder(transcript)) { return .likelyCommand }
         return verdict
     }
 
@@ -195,7 +210,8 @@ public struct OpenMicFilter: Sendable {
         for lead in OpenMicTables.stopListeningLeading where core.starts(with: lead) {
             core = InstantGrammar.stripFillers(Array(core.dropFirst(lead.count)))[...]
         }
-        return OpenMicTables.pausePhrases.contains(core.joined(separator: " "))
+        let phrase = core.joined(separator: " ")
+        return OpenMicTables.pausePhrases.contains(phrase) || OpenMicTables.pauseCommands.contains(phrase)
     }
 
     /// True if the sentence asks something to be answered rather than done, for a session that already knows it
@@ -241,6 +257,12 @@ public struct OpenMicFilter: Sendable {
         var imperative = false
         /// `imperative`, with a verb that sends, buys, deletes or reaches somebody.
         var weighty = false
+        /// It orders to delete something, politely or not.
+        var deletes = false
+        /// The words after good manners and lead-ins of every kind, from the order's verb.
+        var order: ArraySlice<String> = []
+        /// `isAskedOfPeople`, or about a call's microphone and camera.
+        var askedOfPeople = false
         /// `imperative`, and surely for OnlySky (`isSurelyForOnlySky`): no judge while a conversation is open.
         var certainInConversation = false
         /// An English statement (`OpenMicEnglish.tells`): a listed verb in it is a request only where an order can stand.
@@ -275,8 +297,12 @@ public struct OpenMicFilter: Sendable {
         result.said = inner.rest
         result.imperative = !question && !result.long && Self.isClearImperative(raw, core: core)
         let order = Self.stripRequestPrefixes(core, OpenMicTables.easedPrefixes).rest
-        result.weighty = result.imperative && (order.contains(where: OpenMicTables.weightyVerbs.contains) || OpenMicEnglish.isWeighty(order))
-        result.certainInConversation = result.imperative && (Self.isSurelyForOnlySky(raw, core: core) || grammar.opensKnownApp(transcript))
+        let isPolite = question || order.startIndex > words.startIndex, shares = Self.sharesScreen(order) || isPolite && Self.speaksOfSharing(order)
+        result.weighty = result.imperative && (shares || order.contains(where: OpenMicTables.weightyVerbs.contains) || OpenMicEnglish.isWeighty(order))
+        result.deletes = order.first.map { verb in OpenMicTables.deletionStems.contains(where: verb.hasPrefix) } ?? false
+        result.order = order
+        result.askedOfPeople = shares || Self.isAskedOfPeople(order) || (isPolite && Self.asksForSilence(order)) || CallPhrases.isOrder(transcript)
+        result.certainInConversation = result.imperative && !result.askedOfPeople && (Self.isSurelyForOnlySky(raw, core: core) || grammar.opensKnownApp(transcript))
         result.opensAppFirst = result.imperative && opensKnownAppFirst(raw, core: core)
         result.told = !stripped.modal && OpenMicEnglish.tells(rest)
         let requested = result.imperative
@@ -473,7 +499,7 @@ public struct OpenMicFilter: Sendable {
         guard let end = raw.last, !",;:…".contains(end), !raw.hasSuffix("..") else { return false }
         let words = TextNormalizer.words(raw)
         // "Apri pure quella pagina, allora": it closes a sentence as often as it opens one.
-        guard words.count >= (answers ? 1 : 2), let last = words.last, last == "allora" || !OpenMicTables.leadsOn.contains(last)
+        guard words.count >= (answers ? 1 : 2), let last = words.last, last == "allora" || !OpenMicTables.leadsOn.contains(last) || Self.endsAccented(raw)
                 || OpenMicEnglish.mayEnd(words, question: end == "?") else { return false }
         return words.count == 1 || !(OpenMicTables.imperativeForms.contains(last) && OpenMicTables.conjunctions.contains(words[words.count - 2]))
     }

@@ -1,6 +1,6 @@
 **OnlySky listens, looks at the screen and acts on your Mac. You approve what matters, with a click.**
 
-New in this version: a review of the whole code for security holes, and the fixes. OnlySky asks before more of what a page could trick it into, and an approval shows what will be sent. Everybody should update.
+New in this version: alerts, timers and reminders, continuous dictation, work on the selected text, numbers on every control, up to three background tasks at once, many everyday commands done by the Mac itself, at once, and a new panel under the icon in the menu bar. It also fixes defects of 0.2.1, some of them in the panel that asks before a message is sent. Everybody should update.
 
 ### Install
 

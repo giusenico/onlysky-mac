@@ -181,9 +181,48 @@ struct PostedScroll: Equatable {
     let deltaX: Int
     let deltaY: Int
     let point: CGPoint?
+    var modifiers: Set<Modifier> = []
+}
+
+final class FakeSound: SoundSystem, @unchecked Sendable {
+    var level: Double?
+    var muted = false
+    var playing: Bool?
+    var isInCall = false
+    var canPress = true
+    private(set) var pressed: [MediaKey] = []
+
+    init(level: Double? = 0.5, playing: Bool? = true) { (self.level, self.playing) = (level, playing) }
+
+    func volume() -> Double? { level }
+    func setVolume(_ volume: Double) -> Bool {
+        guard level != nil else { return false }
+        level = volume
+        return true
+    }
+    func setMuted(_ muted: Bool) -> Bool {
+        guard level != nil else { return false }
+        self.muted = muted
+        return true
+    }
+    func isPlaying() -> Bool? { playing }
+    func seemsInCall() -> Bool { isInCall }
+    func press(_ key: MediaKey) -> Bool {
+        pressed.append(key)
+        return canPress
+    }
 }
 
 final class FakeActorEnvironment: ActorEnvironment, @unchecked Sendable {
+    let speakers = FakeSound()
+    var sound: any SoundSystem { speakers }
+    /// What the close button of the window in use answers; nil: it has none.
+    var closeButton: PressResult? = .ok
+    private(set) var closed = 0
+    func closeFocusedWindow() -> PressResult? {
+        closed += 1
+        return closeButton
+    }
     static let app = FrontmostApp(name: "Esempio", bundleID: "com.example.app", pid: 100)
 
     /// The live (Accessibility) frontmost app.
@@ -207,8 +246,15 @@ final class FakeActorEnvironment: ActorEnvironment, @unchecked Sendable {
     var pointHit: ((CGPoint, FakeTarget?) -> PointHit?)?
     /// What the live hit-test (`liveHit(at:)`) finds at a point.
     var liveHitAt: (CGPoint) -> LiveHit = { _ in .unavailable }
+    /// What is at a drop point, in whatever app is on top there.
+    var dropHitAt: (CGPoint) -> DropHit = { _ in .unavailable }
     /// Called with every pointer event posted; false = that post fails.
     var onPointer: ((PointerEvent) -> Bool)?
+    /// The same for the events of a held key.
+    var onKey: ((KeyEvent) -> Bool)?
+    private(set) var keyEvents: [KeyEvent] = []
+    private(set) var dropHitChecks: [CGPoint] = []
+    private(set) var dropHitsBesides: [pid_t] = []
     /// The system double-click interval (`NSEvent.doubleClickInterval`).
     var doubleClickSeconds: TimeInterval = 0.5
     /// The focused element relative to the target (default: the target, not secure).
@@ -265,7 +311,7 @@ final class FakeActorEnvironment: ActorEnvironment, @unchecked Sendable {
     private(set) var activated: [AppCandidate] = []
 
     var sideEffectCount: Int {
-        mouse.count + pointer.count + typed.count + keys.count + scrolls.count + sleeps.count + activated.count
+        mouse.count + pointer.count + typed.count + keys.count + keyEvents.count + scrolls.count + sleeps.count + activated.count
             + targets.values.reduce(0) { $0 + $1.pressCount + $1.focusCount + $1.setValues.count }
     }
 
@@ -301,6 +347,12 @@ final class FakeActorEnvironment: ActorEnvironment, @unchecked Sendable {
         liveHitChecks.append(point)
         note(.check(point))
         return liveHitAt(point)
+    }
+    func dropHit(at point: CGPoint, besides front: pid_t?) -> DropHit {
+        dropHitChecks.append(point)
+        if let front { dropHitsBesides.append(front) }
+        note(.check(point))
+        return dropHitAt(point)
     }
     func focusedElement(relativeTo target: ActionTarget) -> FocusReport? {
         focusChecks += 1
@@ -338,8 +390,12 @@ final class FakeActorEnvironment: ActorEnvironment, @unchecked Sendable {
     func pressKey(_ code: CGKeyCode, modifiers: Set<Modifier>) async -> Bool {
         keys.append(PostedKey(code: code, modifiers: modifiers)); note(.key); return true
     }
-    func scroll(deltaX: Int, deltaY: Int, at point: CGPoint?) async -> Bool {
-        scrolls.append(PostedScroll(deltaX: deltaX, deltaY: deltaY, point: point)); note(.scroll(point)); onScroll?(); return true
+    func postKey(_ event: KeyEvent) async -> Bool {
+        keyEvents.append(event)
+        return onKey?(event) ?? true
+    }
+    func scroll(deltaX: Int, deltaY: Int, at point: CGPoint?, modifiers: Set<Modifier>) async -> Bool {
+        scrolls.append(PostedScroll(deltaX: deltaX, deltaY: deltaY, point: point, modifiers: modifiers)); note(.scroll(point)); onScroll?(); return true
     }
     func sleep(milliseconds: Int) async -> Bool { sleeps.append(milliseconds); note(.pause(milliseconds)); return true }
     func uptime() -> TimeInterval { clock }

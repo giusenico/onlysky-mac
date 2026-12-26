@@ -160,7 +160,7 @@ enum PlannerPrompt {
             "description": """
             Ask the user to approve the next action and wait for the answer, which comes back as this tool's \
             result. Call it immediately before the single action that pays, buys, sends, deletes for good, \
-            takes the user's files to an app, a message or an online folder, grants, signs in or out, installs, \
+            takes the user's files to a web page, a chat or an online folder, grants, signs in or out, installs, \
             or that you could not undo; never for ordinary navigation, searching, opening, scrolling or typing \
             queries, nor for what you can undo or have just saved a copy of. When that action is a click, double click or drag on a visible \
             control, pass that control's coordinate (for a drag, the drop point): the user is shown the real \
@@ -192,8 +192,10 @@ enum PlannerPrompt {
                 "required": ["summary"],
             ],
         ]),
+        pathTool,
         pointTool(for: .act),
         waitForUserTool(for: .act),
+        alertTool,
         drawTool,
         readTextTool,
         tellTool,
@@ -204,12 +206,13 @@ enum PlannerPrompt {
     }
 
     /// Guide mode's tools (a second cached prefix, with `guideSystem`): the toolset with only screenshot,
-    /// zoom and wait, `ask_user`, `point_at`, `wait_for_user`, `draw_on_screen`, `read_text` and `tell_user`. No `open_app`, no `request_confirmation`.
+    /// zoom and wait, `ask_user`, `point_at`, `wait_for_user`, `set_alert`, `draw_on_screen`, `read_text` and `tell_user`. No `open_app`, no `request_confirmation`.
     static let guideTools: [JSONValue] = [
         toolset(withholding: ComputerUseMapping.members.filter { !ComputerUseMapping.guideMembers.contains($0) }),
         askTool,
         pointTool(for: .guide),
         waitForUserTool(for: .guide),
+        alertTool,
         drawTool,
         readTextTool,
         tellTool,
@@ -276,7 +279,7 @@ enum PlannerPrompt {
     static let observationCall = PlannerBlock.toolUse(id: observationToolUseID, name: "screenshot", input: .object([:]), toolset: toolsetName)
 
     /// Its result: the screen text (when there is any), then the image. Never an error.
-    static func observationResult(jpeg: Data, screenText: String?) -> PlannerBlock {
+    static func observationResult(_ frame: CapturedFrame, screenText: String?) -> PlannerBlock {
         var content: [PlannerBlock] = []
         if let text = screenText.map(sanitizedScreenText), !text.isEmpty {
             content.append(.text("""
@@ -287,7 +290,7 @@ enum PlannerPrompt {
             </screen_text>
             """))
         }
-        content.append(.image(base64: jpeg.base64EncodedString()))
+        content += shown(frame)
         return .toolResult(toolUseID: observationToolUseID, toolset: toolsetName, content: content, isError: false)
     }
 
@@ -382,24 +385,32 @@ enum PlannerPrompt {
             case (.middle, _): verb = "middle-clicked"
             default: verb = "clicked"
             }
-            let held = Modifier.allCases.filter(modifiers.contains).map(\.rawValue)
-            return verb + " on the screen" + (held.isEmpty ? "" : " holding " + held.joined(separator: "+"))
+            return verb + " on the screen" + holding(modifiers)
         case .drag: return "dragged on the screen"
         case .movePointer: return "moved the pointer"
         case .press, .clickElement: return "pressed an element"
         case .type(_, let text): return "typed text (\(text.count) characters)"
-        case .key(let chord):
-            let modifiers = Modifier.allCases.filter(chord.modifiers.contains).map(\.rawValue)
-            let key = ScreenText.neutralize(ScreenText.truncate(ScreenText.flatten(chord.key), maxLength: 20))
-            return "pressed " + (modifiers + [key]).joined(separator: "+")
-        case .scroll(let direction, let amount): return "scrolled \(direction.rawValue) \(amount) notches"
-        case .wait(let ms):
-            let seconds = ms % 1000 == 0 ? "\(ms / 1000)" : "\(Double(ms) / 1000)"
-            return "waited \(seconds) seconds"
+        case .key(let chord): return "pressed " + name(chord)
+        case .stroke(let points, _, _, _): return points.count > 1 ? "drew a stroke on the screen" : "pressed and held on the screen"
+        case .holdKey(let chord, let ms): return "held \(name(chord)) for \(seconds(ms)) seconds"
+        case .scroll(let direction, let amount, let modifiers): return "scrolled \(direction.rawValue) \(amount) notches" + holding(modifiers)
+        case .wait(let ms): return "waited \(seconds(ms)) seconds"
         case .open: return "opened an app"
         default: return "performed an action"
         }
     }
+
+    private static func holding(_ modifiers: Set<Modifier>) -> String {
+        let held = Modifier.allCases.filter(modifiers.contains).map(\.rawValue)
+        return held.isEmpty ? "" : " holding " + held.joined(separator: "+")
+    }
+
+    private static func name(_ chord: KeyChord) -> String {
+        let key = ScreenText.neutralize(ScreenText.truncate(ScreenText.flatten(chord.key), maxLength: 20))
+        return (Modifier.allCases.filter(chord.modifiers.contains).map(\.rawValue) + [key]).joined(separator: "+")
+    }
+
+    private static func seconds(_ ms: Int) -> String { ms % 1000 == 0 ? "\(ms / 1000)" : "\(Double(ms) / 1000)" }
 
     private static func outcomeSuffix(_ outcome: ActionOutcome) -> String {
         switch outcome {
@@ -486,12 +497,10 @@ enum PlannerPrompt {
     - Available actions: left_click, right_click, middle_click, double_click and triple_click at a \
     coordinate, optionally holding modifiers given in text (for example cmd or shift+cmd); left_click_drag \
     from start_coordinate to coordinate; mouse_move (hover); scroll; type (text into the focused field); \
-    key; wait; screenshot; zoom; and the open_app tool. Every click needs a coordinate. zoom returns a \
+    key; hold_key; wait; screenshot; zoom; and the open_app and mouse_path tools. Every click needs a coordinate. zoom returns a \
     closer look at a region [x0, y0, x1, y1] of the latest screenshot and changes nothing; coordinates stay \
-    in the pixels of the full screenshot, never of the zoomed image. Pressing or releasing the mouse button \
-    alone, holding a key down and reading the cursor position are not available here and return \
-    "azione non supportata". Prefer keyboard shortcuts, menus and search fields (for example cmd+l, cmd+f) \
-    to reach things.
+    in the pixels of the full screenshot, never of the zoomed image. Prefer keyboard shortcuts, menus and \
+    search fields (for example cmd+l, cmd+f) to reach things.
     - Be quick: every response costs the user a wait. Put every action you can predict in one response, in \
     order (for example click a field, type the text, press Return). Each runs as soon as you have written it, \
     they stop at the first that fails, and one screenshot of the end comes back: take none in between. Leave \
@@ -509,11 +518,14 @@ enum PlannerPrompt {
     left while it runs, do that part meanwhile and come back to check. Never wait more than twice in a row for \
     something you can check later. When nothing else is left to do, waiting is fine (twelve responses in a row \
     that only wait end the run).
+    - wait is for something short that this task needs to go on: for what may take minutes use set_alert.
     - Use right_click for a context menu, double_click to open an item or select a word, triple_click to \
-    select a line or paragraph, left_click_drag to move a slider, select text or move an item within one \
-    window, and mouse_move to reveal a menu or tooltip. Dragging between two different apps is not \
-    possible yet: use copy and paste or the app's menus instead. left_click_drag ends must be at least 10 \
+    select a line or paragraph, left_click_drag to move a slider, select text or move an item, \
+    and mouse_move to reveal a menu or tooltip. left_click_drag also takes an item from the app in front to another app's window, \
+    when both ends are in view (a file from Finder into a document or a mail). left_click_drag ends must be at least 10 \
     pixels apart: for a shorter movement use a click or the arrow keys.
+    - hold_key is for what reacts to a key kept down (a game, an arrow that moves something), at most 5 \
+    seconds: what sends, deletes or closes cannot be held.
     - type takes at most 2000 characters and 30 lines, with no tabs (use key with Tab). Write a whole text (a \
     recipe, a list, a letter) in one type: each line break in it presses Return. So where Return sends (a chat, \
     many forms), type one line at a time, with no line break. key repeats at most 10 times; wait \
@@ -523,7 +535,7 @@ enum PlannerPrompt {
     right), Up, Down, Left, Right, Home, End, Page_Up, Page_Down, F1 to F20 and single characters; \
     modifiers cmd, shift, alt (option), ctrl and fn, joined with + as in cmd+shift+t.
     - scroll with a coordinate scrolls at that point (the pointer moves there first); without one it \
-    scrolls under the pointer.
+    scrolls under the pointer. With modifiers in text many apps zoom (cmd or alt).
     - After a batch of actions a new screenshot is usually attached automatically. Check that each step \
     worked before going on. When none is attached (for example when the actions failed), take one with the \
     screenshot action before acting again.
@@ -539,7 +551,7 @@ enum PlannerPrompt {
     leads there and say how to go on.
     - How: one step at a time. Together, tell_user the step in one short sentence, point_at the exact control and \
     wait_for_user: the user does it. Then look at the new screenshot: give the next step, or say what to fix and point \
-    again. If they have not acted, do not wait again: reply with where you stopped and the next step.
+    again.
     - «Fallo tu», «fai tu», «continua tu», “you do it”: do the rest yourself from where they are, with all the usual rules.
     - draw_on_screen when they ask to circle, underline or mark something, or to keep a checklist, a score or notes in \
     view, and to change or clear what is drawn. What is drawn now is in the note on the previous turns.
@@ -588,14 +600,13 @@ enum PlannerPrompt {
     start page. If the only way there clears or replaces what is open, first save or export a copy, then go on \
     without asking and say in your reply where the copy is. If it cannot be done there, say so in one line and ask \
     what they prefer.
-    - To switch to another app, call open_app with its name (for example Safari, Mail or Notes): it opens \
-    the app or brings it to the front. Use it, not Spotlight, the Dock or cmd+Tab. open_app returns a \
-    screenshot of the app with its result: act on it without asking for another one. You have not seen that \
-    app before then, so put no click, key or typing after open_app in the same response. If its result comes \
-    without a screenshot, take one first.
+    - You have not seen an app before open_app returns its screenshot: put no click, key or typing after \
+    open_app in the same response. If its result comes without a screenshot, take one first.
     - Manage tabs and windows with the app's own shortcuts: cmd+t new tab, cmd+w close tab, cmd+l address \
     field, cmd+1 to cmd+9 or ctrl+Tab to switch tab, cmd+` next window of the same app, cmd+n new window. \
     After switching tab or window, look at the attached screenshot before acting on the page.
+    - In a call, see first whether the microphone or camera is on (if its controls are hidden, move the pointer over the call): \
+    never press its button or shortcut when it is already as asked, nor when you cannot tell: then say so.
     - When a word of a request to close or remove several things is unclear («le schede da quella della mappa in poi»), take the \
     reading that removes less, and say what you left.
     - For a web search with the browser in front, put the whole thing in one response: key cmd+t, type the \
@@ -631,7 +642,7 @@ enum PlannerPrompt {
     - You must call request_confirmation immediately before the single action that: pays, buys, orders, \
     subscribes or donates; sends a message, mail, post, comment or form with personal data; deletes or \
     overwrites what could not be got back, empties the Trash or uninstalls an app; drags or uploads the user's \
-    files to an app, a message, another person or an online or shared folder; grants a permission, or accepts \
+    files to a web page, a chat, another person or an online or shared folder; grants a permission, or accepts \
     terms or cookies beyond "only necessary"; signs in, signs out or changes an account or security setting; \
     installs or runs something downloaded; or anything else you could not undo for the user. Its summary is one \
     plain sentence in the user's language saying what is about to happen and its consequence.
@@ -706,18 +717,15 @@ enum PlannerPrompt {
 
     Guiding
     - One step at a time. In one response: say the step in one short sentence with tell_user (text written \
-    beside tool calls may not reach the user), call point_at on the exact control, then call wait_for_user. point_at takes x and y in pixels of the latest screenshot (origin at \
-    its top-left corner) and a note of a few words in the user's language, such as «Clicca qui» or «Scrivi \
-    il nome qui» (“Click here”, “Type the name here”). A new mark replaces the previous one.
+    beside tool calls may not reach the user), call point_at on the exact control, then call wait_for_user. point_at takes a note of a few words in the user's language, \
+    such as «Clicca qui» or «Scrivi il nome qui» (“Click here”, “Type the name here”).
     - When wait_for_user returns a new screenshot, look at it: if the step worked, give the next one; if \
     not, say what to fix and point again. When the task is complete, stop calling tools and say so.
-    - If wait_for_user says the user has not acted, do not wait again: reply in one sentence saying where \
-    you stopped and what the next step is.
     - If the control is not on screen, say how to reach it (which app, which menu, where to scroll) and \
     point at what leads there.
     - You can only look and point: screenshot, zoom (a closer look at a region [x0, y0, x1, y1] of the \
     latest screenshot; coordinates stay in the pixels of the full screenshot), read_text, wait, point_at, \
-    wait_for_user, draw_on_screen, tell_user and ask_user. You cannot click, type, press keys, scroll, drag or open apps.
+    wait_for_user, draw_on_screen, set_alert, tell_user and ask_user. You cannot click, type, press keys, scroll, drag or open apps.
     - For the control to act on use point_at. draw_on_screen is for what they ask to circle, underline or mark, for a \
     checklist, a score or notes to keep in view, and to change or clear them.
     - Never say or imply that you did something on the Mac: the user does every step. Write «clicca», \

@@ -35,7 +35,7 @@ dove cliccare** oppure **lo fa al posto tuo**: muove il puntatore, clicca, scriv
 - Inviare, pagare, eliminare e le altre azioni rischiose aspettano un **tuo clic vero**. La voce non può mai approvarle.
 
 
-> **Stato: agli inizi (0.2.1).** Sbaglia ancora, e comanda un computer vero: leggi [Sicurezza](#sicurezza) prima di passare ad «Azione».
+> **Stato: agli inizi (0.3.0).** Sbaglia ancora, e comanda un computer vero: leggi [Sicurezza](#sicurezza) prima di passare ad «Azione».
 
 > **Due lingue.** Interfaccia, messaggi, comandi e voce funzionano in italiano e in inglese: vedi [Lingue](#lingue).
 
@@ -52,16 +52,22 @@ dove cliccare** oppure **lo fa al posto tuo**: muove il puntatore, clicca, scriv
 | Tu dici | Cosa succede |
 |---|---|
 | «apri Safari», «scorri giù», «nuova scheda in Safari» | Subito, sul Mac, senza modello |
-| «clicca Invia» | Cerca nella finestra davanti il comando con quel nome e lo clicca |
+| «clicca Invia» | Cerca nella finestra davanti il comando con quel nome e lo clicca; per Invia aspetta il tuo clic |
 | «cerca su Google voli per Roma» | Apre una scheda nel browser predefinito e cerca |
 | «cosa c'è sullo schermo?», «riassumi questa pagina» | Guarda lo schermo, o legge tutto il testo della finestra, e risponde per iscritto |
 | «apri le Note e scrivi la lista della spesa» | Fa più passi, anche in più app, guardando lo schermo mentre procede |
 | «mostrami dove si attiva la modalità scura» | Indica il comando e spiega, senza cliccare |
 | «cerchia i due titoli più importanti» | Disegna segni sopra lo schermo; i clic li attraversano |
 | «fammi uno schema mentre parlo» | Apre una lavagna e disegna uno schema mentre parli |
-| «in background, …» | Passa un lavoro lungo al tuo Claude Code, se ce l'hai |
+| «traduci questo in inglese», «accorcialo» | Cambia il testo selezionato; «annulla» rimette il tuo |
+| «inizia a dettare» … «fine dettatura» | Scrive quello che dici, mentre lo dici |
+| «mostra i numeri», poi «dodici» | Mette un numero su ogni comando e clicca quello che dici |
+| «timer di dieci minuti», «avvisami quando finisce il download» | Te lo ricorda, o fa ciò che hai chiesto quando succede |
+| «abbassa il volume», «metti la finestra a sinistra», «fai uno screenshot» | Subito, sul Mac |
+| «in background, …» | Passa un lavoro lungo al tuo Claude Code, se ce l'hai; anche in una cartella che nomini |
 | «ricorda che per la musica uso Spotify» | Tiene a mente la preferenza |
-| «ferma», o Esc due volte | Ferma tutto |
+| «cosa posso dire?» | Elenca qualche frase adatta all'app davanti |
+| «ferma» | Ferma il compito; «ferma tutto», o Esc due volte, ferma anche quelli in background |
 
 Puoi cambiare idea mentre lavora («lascia stare, apri Spotify») o aggiungere qualcosa («e mettilo in grassetto»).
 
@@ -78,7 +84,7 @@ Puoi cambiare idea mentre lavora («lascia stare, apri Spotify») o aggiungere q
 
 - Non approva niente da solo e non scrive password: finché il cursore è in un campo password non agisce e non guarda.
 - Non lavora nei gestori di password, in Accesso Portachiavi, né nelle proprie finestre.
-- Vede solo lo schermo principale e non trascina oggetti da un'app a un'altra.
+- Non gioca a giochi veloci e non segue un video dal vivo: guarda immagini ferme, un passo alla volta.
 - Non ha una parola di attivazione. Con l'ascolto continuo acceso, una frase di un video, di una telefonata o di un'altra persona può sembrare una
   richiesta.
 - Riconoscere la tua voce («Ascolta solo me») è una comodità, non una serratura: una registrazione può ingannarlo.
@@ -131,11 +137,11 @@ open build/OnlySky.app
 Al primo avvio una finestra ti guida tra i permessi e il modello vocale:
 
 1. **Concedi i permessi** (vedi sotto). Ognuno viene chiesto solo quando clicchi il suo pulsante.
-2. **Scarica il modello vocale** («Prepara la voce»): circa 480 MB, una volta sola. Nel frattempo puoi scrivere le richieste nel menu.
+2. **Scarica il modello vocale** («Prepara la voce»): circa 480 MB, una volta sola. Nel frattempo puoi scrivere le richieste nel pannello sotto la nuvola.
 3. **Aggiungi la tua chiave API**, lì o più tardi in Impostazioni › Chiave API. L'app la tiene nel Portachiavi, dove
    macOS non la lascia leggere ad altri programmi senza chiedertelo.
 
-OnlySky sta nella barra dei menu (una piccola nuvola) e non ha un'icona nel Dock.
+OnlySky sta nella barra dei menu (una piccola nuvola: cliccala) e non ha un'icona nel Dock.
 
 ### I permessi, e perché
 
@@ -168,7 +174,15 @@ ricompila.
 </p>
 
 **Parla.** Tieni premuto il tasto Opzione destro (⌥), parla, lascialo. Un tocco breve sullo stesso tasto accende o spegne l'ascolto continuo: da lì in poi
-basta parlare. Puoi anche scrivere nel menu. Il tasto si cambia nelle impostazioni.
+basta parlare. Puoi anche scrivere, nel pannello sotto la nuvola o con ⌥⇧ Spazio da qualsiasi app. I tasti si cambiano nelle impostazioni.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/panel-dark-it.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/panel-light-it.png">
+    <img src="assets/panel-light-it.png" alt="Il pannello che si apre sotto la nuvola nella barra dei menu: OnlySky è al lavoro, con il pulsante Ferma; un campo per scrivere; Guida e Azione; un compito in background e un timer, ognuno con il pulsante per toglierlo; la spesa del mese." width="340">
+  </picture>
+</p>
 
 **Due modalità.**
 
@@ -236,10 +250,13 @@ Non c'è un server di OnlySky, né un account, né telemetria. L'app parla solo 
 |---|---|---|
 | **L'audio** | Mai | — |
 | La tua frase, le preferenze salvate, il nome dell'app e della finestra davanti e i nomi di al massimo 150 suoi comandi | Una richiesta per il modello veloce | Anthropic |
-| Tutto questo, più **un'immagine dello schermo principale**, i nomi delle app aperte e, se serve, il testo della finestra davanti | Una richiesta che deve guardare, anche in Guida | Anthropic |
+| Tutto questo, più **un'immagine dello schermo con la finestra davanti**, i nomi delle app aperte e, se serve, il testo della finestra davanti | Una richiesta che deve guardare, anche in Guida | Anthropic |
 | La stessa richiesta, immagine compresa, **prima di sapere se parlavi con OnlySky** | Con l'ascolto continuo, quando una frase sembra un ordine. Al massimo due volte per frase e 10 al minuto. Se non era per lui, la risposta si butta | Anthropic |
 | Il testo di una frase dubbia, con gli ultimi scambi | Con l'ascolto continuo, al massimo 20 volte al minuto | Anthropic |
 | Il tuo messaggio, gli ultimi scambi e le preferenze, la data e il fuso orario | Quando fate due chiacchiere | Anthropic |
+| Quello che hai chiesto un altro giorno: le tue parole, le app e com'è andata | Solo se nomini il giorno («rifai quello di ieri») | Anthropic |
+| Il testo che hai selezionato, o quello di un campo breve | «traduci questo in inglese», «accorcialo» e simili. Maiuscole, parole sostituite e conteggi si fanno sul Mac | Anthropic |
+| Un'immagine della finestra davanti, ogni tanto | Solo per un avviso che sul Mac nient'altro può notare («avvisami quando il grafico diventa rosso»), finché non scatta o lo togli | Anthropic |
 | **Tutto quello che il microfono sente, come testo** | Solo mentre la lavagna disegna | Anthropic |
 | La tua frase, l'azione, il nome del comando e dell'app | Quando il controllo di sicurezza chiede quanto è rischiosa | Anthropic |
 | Il compito di «in background …» e ciò che Claude Code legge per farlo | Solo per quel compito | Il tuo Claude Code |
@@ -265,7 +282,7 @@ Per quanto tempo Anthropic conserva le richieste lo dicono le sue condizioni, e 
 | `~/Library/Caches/local.onlysky.app/` | Ciò che macOS tiene da solo per ogni app; le risposte dell'API non vengono conservate |
 | Portachiavi, servizio `local.onlysky` | La chiave API |
 
-Il diario non è cifrato e l'app non lo cancella mai: non dettare segreti, ed elimina i file vecchi quando vuoi. Una finestra privata del browser è una
+Il diario non è cifrato e si cancella solo quando lo chiedi, nelle impostazioni (finisce nel Cestino). Il testo dettato non c'è. Non dire segreti a OnlySky. Una finestra privata del browser è una
 finestra come le altre: ciò che chiedi lì finisce nel diario, e un compito che guarda lo schermo ne invia l'immagine.
 
 I compiti in background non lasciano trascrizioni nella cronologia di Claude Code. Ciò che Claude Code tiene per conto suo in `~/.claude` è spiegato nella sua
@@ -289,7 +306,7 @@ Le licenze sono in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/approval-dark-it.png">
     <source media="(prefers-color-scheme: light)" srcset="assets/approval-light-it.png">
-    <img src="assets/approval-light-it.png" alt="Il pannello di conferma: Mail, premere Invia, con il pulsante Invia, Esc per annullare e un limite di 30 secondi. Vale solo un clic: la voce non approva mai." width="620">
+    <img src="assets/approval-light-it.png" alt="Il pannello di conferma: Mail, premere Invia, con il pulsante Invia, Esc per annullare e un limite di 110 secondi. Vale solo un clic: la voce non approva mai." width="620">
   </picture>
   <br><sub>Il pannello di conferma. Il pulsante si attiva dopo un attimo: un clic destinato ad altro non può approvare per sbaglio.</sub>
 </p>
@@ -447,7 +464,7 @@ flowchart TB
   s -- no --> c{{"Solo conversazione?"}}
   c -- "sì" --> talk["Risposta a parole<br/>Haiku 5.5, senza strumenti"]
   c -- no --> x{{"App esclusa davanti?"}}
-  x -- "sì" --> only["Funziona solo «apri un'altra app».<br/>Non si invia nulla"]
+  x -- "sì" --> only["Funzionano solo «apri un'altra app» e l'audio.<br/>Non si invia nulla"]
   x -- no --> b{{"Comincia con<br/>«in background»?"}}
   b -- "sì" --> l6["Livello 6: Claude Code"]
   b -- no --> g{{"Nella grammatica,<br/>o ricerca sul web?"}}
@@ -547,7 +564,7 @@ flowchart TB
 
 | Problema | Prova così |
 |---|---|
-| Il tasto per parlare non fa nulla | Concedi l'Accessibilità (menu › Altro › Permessi e voce…). Vale entro pochi secondi |
+| Il tasto per parlare non fa nulla | Concedi l'Accessibilità (menu › ⋯ › Permessi e voce…). Vale entro pochi secondi |
 | I permessi ci sono, ma dopo una nuova compilazione non funziona nulla | Vedi [La firma](#la-firma-cosa-succede-quando-ricompili): togli OnlySky dall'elenco con «−» e aggiungilo di nuovo |
 | macOS chiede la password del Portachiavi | OnlySky sta leggendo la chiave API e la sua firma è cambiata dall'ultima volta. Scegli «Consenti sempre» se ti fidi di questa compilazione |
 | «Manca la chiave API» | Nessuna chiave salvata: Impostazioni › Chiave API |

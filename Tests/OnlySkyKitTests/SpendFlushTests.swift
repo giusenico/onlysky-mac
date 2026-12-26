@@ -129,7 +129,7 @@ struct SpendFlushTests {
         let harness = Harness(mode: .act, executor: services.executor, costMeter: meter)
         await harness.run(Sample.modelUtterance)
         #expect(harness.events.failures == [Messages.keyRejected])
-        #expect(Messages.keyRejected == "chiave rifiutata (401): controllala nelle impostazioni")
+        #expect(Messages.keyRejected == "Anthropic non accetta la tua chiave API: controllala in Impostazioni › Chiave API.")
         let readsAfterFirst = secrets.readCount
 
         await harness.run(Sample.modelUtterance)

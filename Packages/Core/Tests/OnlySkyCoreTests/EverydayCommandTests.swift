@@ -13,7 +13,7 @@ struct EverydayOpenTests {
         ("Apri pure Spotify", "Spotify"), ("Apri subito Safari", "Safari"), ("Apri velocemente Firefox", "Firefox"), ("Apri, per favore, Safari", "Safari"),
         ("Apri Safari, dai", "Safari"), ("Ora apri Safari", "Safari"), ("Adesso apri Safari", "Safari"), ("Apri Safari adesso", "Safari"), ("Apri Safari ora", "Safari"),
         ("Un favore: apri Safari", ""), ("Apri un momento il terminale", "Terminal"), ("Ciao, mi apri Spotify?", "Spotify"), ("Ciao, apri Safari", "Safari"),
-        ("Benissimo, dai, aprimi Firefox", "Firefox"), ("Eppure lanciami Xcode", "Xcode"), ("Ma apri Safari", "Safari"), ("Anzi, apri Chrome", "Google Chrome"),
+        ("Benissimo, dai, aprimi Firefox", "Firefox"), ("mi apri YouTube", "YouTube"), ("puoi aprirmi Google", "Google"), ("Eppure lanciami Xcode", "Xcode"), ("Ma apri Safari", "Safari"), ("Anzi, apri Chrome", "Google Chrome"),
         ("Invece apri Chrome", "Google Chrome"), ("Vabbè, apri Slack", "Slack"), ("Oh, apri Safari", "Safari"), ("No, apri Safari", "Safari"),
         ("OnlySky, mi apri Slack", "Slack"), ("Buongiorno, puoi aprirmi Mail?", "Mail"),
     ].filter { !$0.1.isEmpty })
@@ -35,7 +35,7 @@ struct EverydayOpenTests {
     @Test("two tasks, a thing that is no app, a website: left to the planner", arguments: [
         "apri Safari e cerca meteo", "Ora apri Safari e cerca meteo", "aprimi un attimo Safari e cerca pizza", "Mi apri Safari e poi Mail?", "mi apri Safari, cerca meteo",
         "Eppure lanciami Xcode e controlla se i miei test sono passati.", "mi apri la mail di Luca", "aprimi quella foto", "mi apri il file del preventivo?",
-        "aprimi un attimo il documento", "mi apri YouTube", "puoi aprirmi Google", "aprimi il sito della banca", "mi apri google.com", "mi apri Safari quando puoi",
+        "aprimi un attimo il documento", "aprimi il sito della banca", "mi apri google.com", "mi apri Safari quando puoi",
         "puoi aprire", "aprimi", "aprimi un attimo", "apri pure", "apri subito", "mi apri un nuovo documento", "aprimelo", "mi apri questa pagina?",
     ])
     func refused(_ utterance: String) {

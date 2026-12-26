@@ -42,7 +42,7 @@ struct BarAsideTests {
     func besideTheTask() {
         let rig = AsideRig()
         rig.startTask()
-        #expect(rig.model.display == nil)                    // Azione, acting: off screen as before
+        #expect(rig.content == .working(listening: false))   // Azione, acting: the pill as before
         rig.apply(.aside("Domani a", done: false))
         #expect(rig.content?.utterance == "«prenota il volo»")
         #expect(rig.content?.actionLine == "Apro Safari")
@@ -58,23 +58,52 @@ struct BarAsideTests {
         #expect(rig.asides == [answer])
     }
 
-    @Test("Its time once done: 2.5 s + 55 ms a character, at least 4 s, at most 15 s; then the bar is as it was")
+    @Test("Its time once done: 2.5 s + 55 ms a character, at least 4 s, like any reply; then the bar is as it was")
     func time() {
-        #expect(BarModel.asideTime(for: "Sì.") == 4)
-        #expect(abs(BarModel.asideTime(for: String(repeating: "a", count: 100)) - 8) < 0.000_001)
-        #expect(BarModel.asideTime(for: String(repeating: "a", count: 400)) == 15)
-        #expect(BarModel.maxAsideTime == 15)
+        #expect(BarModel.readingTime(for: "Sì.") == 4)
+        #expect(abs(BarModel.readingTime(for: String(repeating: "a", count: 100)) - 8) < 0.000_001)
         let rig = AsideRig()
         rig.startTask()
         rig.apply(.aside(answer, done: false))
         rig.scheduler.advance(by: 5)
         rig.apply(.aside(answer, done: true))                // its time starts now
-        rig.scheduler.advance(by: BarModel.asideTime(for: answer) - 0.01)
+        rig.scheduler.advance(by: BarModel.readingTime(for: answer) - 0.01)
         #expect(rig.asides == [answer])
         rig.scheduler.advance(by: 0.01)
         #expect(rig.model.state.aside == nil)
-        #expect(rig.model.display == nil)                    // acting again, nothing to read
+        #expect(rig.content == .working(listening: false))   // acting again, nothing to read
         #expect(rig.scheduler.pendingCount == 0)
+    }
+
+    @Test("A question asked beside the task: marked as one, it stays while the task goes on and ends, until it is answered")
+    func question() {
+        let rig = AsideRig()
+        rig.startTask()
+        rig.apply(.aside("Parto da Milano o da", done: false))
+        #expect(rig.content?.asides.first?.isQuestion == false)
+        rig.apply(.aside("Parto da Milano o da Roma?", done: true))
+        #expect(rig.content?.asides == [BarAsideLine(text: "Parto da Milano o da Roma?", isQuestion: true)])
+        rig.scheduler.advance(by: 600)
+        rig.apply(.willPerform(.scroll(.down, amount: 3), frame: nil))
+        #expect(rig.asides == ["Parto da Milano o da Roma?"])
+        rig.apply(.instructionQueued("da Roma"))
+        #expect(rig.asides.isEmpty && rig.content?.text == "Aggiunto: «da Roma»")
+
+        rig.apply(.aside("E il ritorno?", done: true), .finished(Sample.record), .state(.idle))
+        rig.scheduler.advance(by: 600)
+        #expect(rig.content == BarContent(mark: .question, text: "E il ritorno?"))
+        // Something else asked for, however soon.
+        rig.apply(.heard("apri Mail"))
+        #expect(rig.asides.isEmpty && rig.content?.text == nil)
+        rig.apply(.aside("Quale casella?", done: true), .heard("quella di lavoro"))
+        #expect(rig.asides.isEmpty)
+    }
+
+    @Test("Esc closes a question like any reply")
+    func questionEscaped() {
+        let rig = AsideRig()
+        rig.apply(.aside("E il ritorno?", done: true), .escapePressed)
+        #expect(rig.content == nil)
     }
 
     @Test("The task's events do not restart or cut its time")
@@ -85,7 +114,7 @@ struct BarAsideTests {
         rig.scheduler.advance(by: 3)
         rig.apply(.willPerform(.scroll(.down, amount: 3), frame: nil), .performed(.scroll(.down, amount: 3), .ok),
                   .replyPartial("Cerco il volo"), .replyPartial(""), .instructionQueued("di mattina"))
-        rig.scheduler.advance(by: BarModel.asideTime(for: answer) - 3 - 0.01)
+        rig.scheduler.advance(by: BarModel.readingTime(for: answer) - 3 - 0.01)
         #expect(rig.asides == [answer])
         rig.scheduler.advance(by: 0.01)
         #expect(rig.asides.isEmpty)
@@ -97,7 +126,7 @@ struct BarAsideTests {
         rig.startTask()
         rig.apply(.aside("Domani a", done: false), .aside("", done: true))
         #expect(rig.model.state.aside == nil)
-        #expect(rig.model.display == nil)
+        #expect(rig.content == .working(listening: false))
         rig.apply(.aside(answer, done: true), .aside("", done: true))
         #expect(rig.asides == [answer])
         #expect(rig.announced == [answer])
@@ -144,7 +173,7 @@ struct BarAsideTests {
         #expect(rig.asides == ["Ho trovato tre voli.", "La capitale è"])
         rig.apply(.aside("", done: true))
         #expect(rig.asides == ["Ho trovato tre voli."])
-        rig.scheduler.advance(by: BarModel.asideTime(for: "Ho trovato tre voli.") - 0.01)
+        rig.scheduler.advance(by: BarModel.readingTime(for: "Ho trovato tre voli.") - 0.01)
         #expect(rig.asides == ["Ho trovato tre voli."])
         rig.scheduler.advance(by: 0.01)
         #expect(rig.asides.isEmpty)
@@ -163,7 +192,7 @@ struct BarAsideTests {
         #expect(rig.asides.first?.count == BarModel.maxStoredCharacters + 1)
     }
 
-    @Test("VoiceOver: once, when done; the menu's «Ultima risposta…» has the whole text")
+    @Test("VoiceOver: once, when done; the menu's «Ultima risposta» has the whole text")
     func announced() {
         let rig = AsideRig()
         rig.startTask()
@@ -208,7 +237,7 @@ struct BarAsideEndTests {
         #expect(rig.asides == [answer])
         rig.scheduler.advance(by: BarModel.lingerSeconds)
         #expect(rig.content == BarContent(mark: .reply, text: answer))
-        rig.scheduler.advance(by: BarModel.asideTime(for: answer) - BarModel.lingerSeconds - 0.01)
+        rig.scheduler.advance(by: BarModel.readingTime(for: answer) - BarModel.lingerSeconds - 0.01)
         #expect(rig.content?.text == answer)
         rig.scheduler.advance(by: 0.01)
         #expect(rig.model.display == nil)
@@ -227,7 +256,7 @@ struct BarAsideEndTests {
         #expect(rig.asides == [answer])
         rig.scheduler.advance(by: BarModel.minReadingTime)   // the short final reply has gone
         #expect(rig.content == BarContent(mark: .reply, text: answer))
-        rig.scheduler.advance(by: BarModel.asideTime(for: answer) - BarModel.minReadingTime - 1)
+        rig.scheduler.advance(by: BarModel.readingTime(for: answer) - BarModel.minReadingTime - 1)
         #expect(rig.model.display == nil)
         #expect(rig.announced == [answer, "Volo prenotato."])
         #expect(rig.model.lastReply == "Volo prenotato.")
@@ -278,7 +307,7 @@ struct BarAsideEndTests {
         #expect(rig.asides == [answer])
         rig.apply(.partial(""))
         #expect(rig.content?.text == answer)
-        rig.scheduler.advance(by: BarModel.asideTime(for: answer))
+        rig.scheduler.advance(by: BarModel.readingTime(for: answer))
         #expect(rig.content == .resting)
     }
 }
@@ -345,7 +374,7 @@ struct BarAsideStopTests {
         fresh.apply(.heard("apri Mail"), .state(.thinking))
         #expect(fresh.content?.utterance == "«apri Mail»")
         #expect(fresh.asides == [answer])
-        fresh.scheduler.advance(by: BarModel.asideTime(for: answer) - 1)
+        fresh.scheduler.advance(by: BarModel.readingTime(for: answer) - 1)
         #expect(fresh.asides.isEmpty)
     }
 
@@ -405,13 +434,13 @@ struct BarAsideSafetyTests {
         #expect(rig.model.display?.keepOut == [])
     }
 
-    @Test("The aside gone while acting: off screen at once, as ever")
+    @Test("The aside gone while acting: the pill again at once")
     func offAgain() {
         let rig = AsideRig()
         rig.startTask()
         rig.apply(.aside("Domani", done: false))
         #expect(rig.model.display != nil)
         rig.apply(.aside("", done: true))
-        #expect(rig.model.display == nil)
+        #expect(rig.content == .working(listening: false))
     }
 }

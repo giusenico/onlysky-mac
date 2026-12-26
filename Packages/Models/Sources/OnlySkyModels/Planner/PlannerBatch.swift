@@ -9,7 +9,7 @@
 // screenshot is then stale, and input waits for a new one. `open_app` (a custom tool) runs `.open(app:)` through the host like any
 // action; it needs no screenshot, and once it succeeds another app is in front: a frame of it is attached like
 // after any action, so the next request can act, while input later in the same batch, chosen before the model saw
-// the app, is refused. If that frame cannot be captured the run goes on: the model takes its own screenshot first.
+// the app, is refused. `mouse_path` (a custom tool) is one action like a toolset member's (`PlannerPath.swift`). If that frame cannot be captured the run goes on: the model takes its own screenshot first.
 // `request_confirmation` (a custom tool) asks the host; a denial halts the batch and counts toward the
 // two-denial rule like a declined action. `zoom` is read-only: it needs a screenshot already seen (its
 // region is in that screenshot's pixels), returns an image and changes neither the screen nor the geometry.
@@ -25,6 +25,9 @@
 // Guide mode: only looking, pointing and drawing run. `wait` is timed here, then a screenshot is
 // attached. Every other member, `open_app` and `request_confirmation` get an error result before any host
 // call: `perform` and `confirm` are never called.
+//
+// `set_alert` (a custom tool, both modes) leaves an alert through `host.setAlert(_:)`: it needs no screenshot, a refused one stops
+// nothing, and one that is set as the last call, with nothing gone wrong before it, ends the run (`PlannerAlert.swift`).
 //
 // `tell_user` (a custom tool, both modes) writes a sentence to the owner through `host.tell(_:)`: it performs
 // nothing, needs no screenshot, is no progress for the idle limit, and an invalid one stops nothing.
@@ -209,6 +212,9 @@ struct PlannerBatch {
         var approvalAt: Int?
         // The action that was tried and failed (the last one of the batch to run): what its result says with a screenshot.
         var failedAt: (index: Int, shown: String)?
+        // What the user was told of the alerts set, and where the last of them is: as the last call it ends the run.
+        var alertLines: [String] = []
+        var alertAt: Int?
 
         while let call = await feed.call(calls.count) {
             let index = calls.count
@@ -250,6 +256,25 @@ struct PlannerBatch {
                 continue
             }
 
+            if call.isSetAlert {
+                do {
+                    switch await host.setAlert(try PlannerPrompt.alert(call.input)) {
+                    case .set(let line, let isAlreadySo):
+                        deeds += 1
+                        progressed = true
+                        lastTold = line
+                        alertLines.append(line)
+                        alertAt = isAlreadySo ? nil : index
+                        results.append(Self.result(call, PlannerMessages.alertSet(line, isAlreadySo: isAlreadySo), isError: false))
+                    case .refused(let refusal):
+                        results.append(Self.result(call, PlannerMessages.alertRefused(refusal), isError: true))
+                    }
+                } catch {
+                    results.append(Self.result(call, PlannerMessages.invalidAlert((error as? PlannerAlertError)?.reason ?? ""), isError: true))
+                }
+                continue
+            }
+
             if call.isReadText {
                 // Needs no screenshot, and gives none: the coordinates stay those of the last one seen.
                 let text: PlannerText?
@@ -262,6 +287,29 @@ struct PlannerBatch {
                 let answer = text.flatMap { PlannerPrompt.readTextResult($0, part: PlannerPrompt.readTextPart(call.input)) }
                 progressed = progressed || answer != nil
                 results.append(Self.result(call, answer ?? PlannerMessages.noWindowText, isError: false))
+                continue
+            }
+
+            if call.isLookAtDisplay {
+                // As a screenshot: it shows the screen and changes nothing.
+                let frame: CapturedFrame?
+                do {
+                    frame = try await host.captureDisplay(named: PlannerPrompt.displayName(call.input))
+                } catch {
+                    let (outcome, ending) = Self.ended(by: error)
+                    return .finished(outcome, ending)
+                }
+                guard let frame else {
+                    results.append(Self.result(call, PlannerMessages.noSuchDisplay, isError: true))
+                    halted = true
+                    continue
+                }
+                seen = seen && geometry == ComputerUseMapping.Geometry(frame: frame)
+                results.append(.toolResult(toolUseID: call.id, toolset: call.toolset, content: show(frame), isError: false))
+                screenChanged = false
+                capturedHere = true
+                switchedAt = nil
+                progressed = true
                 continue
             }
 
@@ -332,7 +380,7 @@ struct PlannerBatch {
                         return .finished(outcome, ending)
                     case .image(let image):
                         results.append(.toolResult(
-                            toolUseID: call.id, toolset: call.toolset, content: [.text(PlannerMessages.userActed + gone), image], isError: false
+                            toolUseID: call.id, toolset: call.toolset, content: [.text(PlannerMessages.userActed + gone)] + image, isError: false
                         ))
                     }
                     // The model sees this screen only in the next request.
@@ -355,7 +403,7 @@ struct PlannerBatch {
             }
             if mode == .guide {
                 // Defence in depth (the toolset already withholds them): nothing that would act reaches the host.
-                if call.isConfirmation || call.isOpenApp || (call.isComputerAction && !ComputerUseMapping.guideMembers.contains(call.name)) {
+                if call.isConfirmation || call.isOpenApp || call.isPath || (call.isComputerAction && !ComputerUseMapping.guideMembers.contains(call.name)) {
                     results.append(Self.result(call, PlannerMessages.notInGuideMode, isError: true))
                     halted = true
                     continue
@@ -446,13 +494,13 @@ struct PlannerBatch {
 
             let mapped: ComputerUseMapping.Call
             do {
-                // Only a block that names the computer toolset is a computer action (never decided by name).
-                guard call.isComputerAction else { throw ComputerUseMappingError.unsupported(call.name) }
+                // Only a block that names the computer toolset is a computer action (never decided by name); a path is a tool of ours.
+                guard call.isComputerAction || call.isPath else { throw ComputerUseMappingError.unsupported(call.name) }
                 guard let input = call.input else { throw ComputerUseMappingError.invalidInput(call.name) }
                 // No blind input: until the model has seen a screenshot of this conversation only
                 // `screenshot` and `wait` run. Unsupported members fall through to their own error below.
-                if !seen, ComputerUseMapping.enabledMembers.contains(call.name),
-                   !ComputerUseMapping.membersWithoutScreenshot.contains(call.name) {
+                if !seen, call.isPath || (ComputerUseMapping.enabledMembers.contains(call.name)
+                    && !ComputerUseMapping.membersWithoutScreenshot.contains(call.name)) {
                     let message = switchedAt != nil ? PlannerMessages.appNotSeenYet
                         : capturedHere ? PlannerMessages.screenshotNotSeenYet : PlannerMessages.noScreenshotYet
                     results.append(Self.result(call, message, isError: true))
@@ -461,7 +509,7 @@ struct PlannerBatch {
                 }
                 // Only `screenshot` and `wait` (and unsupported members) get here without a screenshot; none
                 // of them reads the geometry.
-                mapped = try ComputerUseMapping.call(member: call.name, input: input, geometry: geometry ?? Self.noScreen)
+                mapped = try ComputerUseMapping.call(call, input: input, geometry: geometry ?? Self.noScreen)
             } catch {
                 let message = (error as? ComputerUseMappingError)?.message ?? PlannerMessages.unexpected
                 results.append(Self.result(call, message, isError: true))
@@ -471,12 +519,15 @@ struct PlannerBatch {
 
             switch mapped {
             case .screenshot:
+                let before = geometry
                 switch await capture() {
                 case .ended(let outcome, let ending):
                     return .finished(outcome, ending)
                 case .image(let image):
-                    results.append(.toolResult(toolUseID: call.id, toolset: call.toolset, content: [image], isError: false))
+                    results.append(.toolResult(toolUseID: call.id, toolset: call.toolset, content: image, isError: false))
                 }
+                // Another display: the coordinates written beside this call are of the picture before it.
+                if geometry != before { seen = false }
                 screenChanged = false
                 capturedHere = true
                 switchedAt = nil
@@ -536,6 +587,10 @@ struct PlannerBatch {
         // Cancelled while waiting for the next call, or during the last one: whatever the feed says now, nothing is sent.
         guard feed.endedWhole, !Task.isCancelled else { return .unfinished }
         if words.hasUnsent { interrupted = true } // taken during the last call (a wait they ended)
+        if let alertAt, alertAt == calls.count - 1, !interrupted, results.allSatisfy({ !$0.isErrorResult }) {
+            // What they said while it was being set is for this run.
+            if await words.take() { interrupted = true } else { return .finished(.done(summary: alertLines.joined(separator: " ")), .replied) }
+        }
         if interrupted, approvalUnused, let approvalAt {
             // The model learns of the approval and of its end in the same place.
             approvalUnused = false
@@ -598,8 +653,8 @@ struct PlannerBatch {
         let known = feed.known(after: index)
         guard let call = known.calls.first(where: { !$0.isTellUser }) else { return known.more ? .unknown : .nothing }
         if call.isOpenApp { return appName(call.input).map { .action(.open(app: $0)) } ?? .nothing }
-        guard call.isComputerAction, seen || ComputerUseMapping.membersWithoutScreenshot.contains(call.name), let input = call.input,
-              case .actions(let actions, _)? = try? ComputerUseMapping.call(member: call.name, input: input, geometry: geometry ?? noScreen),
+        guard call.isComputerAction || call.isPath, seen || ComputerUseMapping.membersWithoutScreenshot.contains(call.name), let input = call.input,
+              case .actions(let actions, _)? = try? ComputerUseMapping.call(call, input: input, geometry: geometry ?? noScreen),
               let first = actions.first
         else { return .nothing }
         return .action(first)
@@ -705,24 +760,32 @@ struct PlannerBatch {
     }
 
     private enum Capture {
-        case image(PlannerBlock)
+        case image([PlannerBlock])
         /// The capture failed (`failed`) or was cancelled (`stopped`).
         case ended(PlannerOutcome, PlannerEnding)
     }
 
-    /// A fresh frame as an image block; updates the geometry.
+    /// A fresh frame as a result shows it; updates the geometry.
     private mutating func capture() async -> Capture {
         do {
-            let frame = try await host.captureFrame()
-            geometry = ComputerUseMapping.Geometry(frame: frame)
-            latest = frame
-            return .image(.image(base64: frame.jpeg.base64EncodedString()))
+            return .image(show(try await host.captureFrame()))
         } catch {
-            let cancelled = error is CancellationError || Task.isCancelled
-            return cancelled
-                ? .ended(.stopped(PlannerMessages.cancelled), .cancelled)
-                : .ended(.failed(PlannerMessages.captureFailed), .failed)
+            let (outcome, ending) = Self.ended(by: error)
+            return .ended(outcome, ending)
         }
+    }
+
+    /// `frame` becomes the latest screenshot: coordinates are its pixels from now on.
+    private mutating func show(_ frame: CapturedFrame) -> [PlannerBlock] {
+        geometry = ComputerUseMapping.Geometry(frame: frame)
+        latest = frame
+        return PlannerPrompt.shown(frame)
+    }
+
+    /// How a run ends when a capture throws: `failed`, or `stopped` when it was cancelled.
+    private static func ended(by error: any Error) -> (PlannerOutcome, PlannerEnding) {
+        error is CancellationError || Task.isCancelled
+            ? (.stopped(PlannerMessages.cancelled), .cancelled) : (.failed(PlannerMessages.captureFailed), .failed)
     }
 
     private enum Zoom {
@@ -736,24 +799,20 @@ struct PlannerBatch {
     /// The region from the host's own capture when it has one, else cropped from a fresh frame. The
     /// geometry stays the latest screenshot's: the model keeps using its coordinates.
     private func zoom(_ region: ComputerUseMapping.Region) async -> Zoom {
-        guard let geometry else { return .failed }
-        let scale = geometry.pointsPerPixel
-        let points = CGRect(
-            x: Double(region.x) * scale, y: Double(region.y) * scale,
-            width: Double(region.width) * scale, height: Double(region.height) * scale
-        )
+        guard let geometry, let displays = latest?.displays else { return .failed }
         do {
-            if let frame = try await host.captureZoom(region: points) {
-                return frame.jpeg.isEmpty ? .failed : .image(.image(base64: frame.jpeg.base64EncodedString()))
+            if let frame = try await host.captureZoom(region: geometry.area(of: region)) {
+                // Once the displays have changed the same place may be another one's.
+                return frame.jpeg.isEmpty || frame.displays != displays ? .failed : .image(.image(base64: frame.jpeg.base64EncodedString()))
             }
             let frame = try await host.captureFrame()
-            guard let jpeg = PlannerZoom.crop(jpeg: frame.jpeg, region: region, geometry: geometry) else { return .failed }
+            // The window in front may be on another display by now: that picture has nothing of the region.
+            guard frame.origin == geometry.origin, frame.displays == displays,
+                  let jpeg = PlannerZoom.crop(jpeg: frame.jpeg, region: region, geometry: geometry) else { return .failed }
             return .image(.image(base64: jpeg.base64EncodedString()))
         } catch {
-            let cancelled = error is CancellationError || Task.isCancelled
-            return cancelled
-                ? .ended(.stopped(PlannerMessages.cancelled), .cancelled)
-                : .ended(.failed(PlannerMessages.captureFailed), .failed)
+            let (outcome, ending) = Self.ended(by: error)
+            return .ended(outcome, ending)
         }
     }
 
@@ -761,8 +820,8 @@ struct PlannerBatch {
         .toolResult(toolUseID: call.id, toolset: call.toolset, content: [.text(text)], isError: isError)
     }
 
-    private static func appending(_ image: PlannerBlock, to block: PlannerBlock) -> PlannerBlock {
+    private static func appending(_ image: [PlannerBlock], to block: PlannerBlock) -> PlannerBlock {
         guard case .toolResult(let id, let toolset, let content, let isError) = block else { return block }
-        return .toolResult(toolUseID: id, toolset: toolset, content: content + [image], isError: isError)
+        return .toolResult(toolUseID: id, toolset: toolset, content: content + image, isError: isError)
     }
 }

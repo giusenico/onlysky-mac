@@ -64,9 +64,10 @@ struct RouterTests {
 
     @Test("stop wins over everything, grammar wins over element matching")
     func precedence() {
-        let screen = snapshot(fillerButtons(20) + [OnlySkyCoreTests.element(7, "Invio"), OnlySkyCoreTests.element(8, "Stop")])
+        let screen = snapshot(fillerButtons(20) + [OnlySkyCoreTests.element(7, "Copia"), OnlySkyCoreTests.element(8, "Stop")])
         #expect(router.route("stop", snapshot: screen) == .stop)
-        #expect(router.route("premi invio", snapshot: screen) == .instant([.key(chord([], "return"))]))
+        // A key by its name is the exception (`KeyPhrasesTests`).
+        #expect(router.route("copia", snapshot: screen) == .instant([.key(chord([.cmd], "c"))]))
     }
 
     @Test("background payload keeps the original text, trimmed of punctuation")
@@ -76,8 +77,8 @@ struct RouterTests {
         #expect(router.route("in sottofondo riordina i download", snapshot: nil) == .background("riordina i download"))
     }
 
-    @Test("Background markers count only as a prefix", arguments: [
-        "metti un po' di musica in sottofondo", "scorri giù con calma", "riordina i download in background",
+    @Test("At the end, «in sottofondo» and «con calma» say how, not where", arguments: [
+        "metti un po' di musica in sottofondo", "scorri giù con calma", "cerca un ristorante in sottofondo",
         "Riordina i download con calma.",
     ])
     func backgroundSuffixIgnored(_ utterance: String) {

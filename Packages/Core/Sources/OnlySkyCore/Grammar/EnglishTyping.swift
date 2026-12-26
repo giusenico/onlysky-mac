@@ -1,7 +1,8 @@
 // OnlySkyCore — "type hello", "write see you soon": what to write is said there, as it is.
 //
 // "Type" is also a noun ("type 2 diabetes") and "write" mostly asks to compose ("write unit tests"). So "type" takes any text but what
-// only describes one ("my password", "what I say"), and "write" only a text that starts the way people talk or greet.
+// only describes one ("my password", "what I say"), and "write" only a text that starts the way people talk or greet, or that has a verb of its own
+// ("the meeting is at nine").
 import Foundation
 
 enum EnglishTyping {
@@ -25,18 +26,62 @@ enum EnglishTyping {
         let words = TextNormalizer.words(text)
         guard let first = words.first, text.count <= InstantGrammar.maxTypedLength else { return nil }
         if isQuoted { return chains(text, words) ? nil : text }
-        guard !chains(text, words), !endsWithPlace(words), !(words.count > 2 && words[words.count - 2] == "in" && languages.contains(words[words.count - 1])) else { return nil }
+        guard !chains(text, words), !endsWithPlace(words), !endsWithLook(words), !namesText(words) else { return nil }
+        // "Write back soon" asks for a reply.
+        if sayings.contains(words.joined(separator: " ")) || OpenMicFilter.starts(words[...], withAnyOf: sayingStarts), !isWrite || !["about", "back", "up", "to"].contains(first) && !isForSomeone(text) { return text }
         if isWrite {
-            guard OpenMicFilter.starts(words[...], withAnyOf: talkStarts), composed.isDisjoint(with: words.prefix(6)), !isForSomeone(text) else { return nil }
+            guard OpenMicFilter.starts(words[...], withAnyOf: talkStarts) || isSentence(words), composed.isDisjoint(with: words.prefix(6)), !isForSomeone(text) else { return nil }
             return text
         }
         let joined = words.joined(separator: " ")
-        if refusedFirst.contains(first) || refusedWhole.contains(joined) || refusedStarts.contains(where: { words.starts(with: $0) }) { return nil }
-        // "Type 2 diabetes", "type A personality".
-        if words.count > 1, first.count <= 2 || EnglishTables.numbers[first] != nil, kinds.contains(words[1]) { return nil }
+        if refusedWhole.contains(joined) || refusedFirst.contains(first) && !isSentence(words) { return nil }
+        // "The text I wrote"; "the text is too long" is one.
+        if let start = refusedStarts.first(where: { words.starts(with: $0) }), ["what", "whatever", "everything", "exactly", "all", "as", "while", "it"].contains(first) || !words.dropFirst(start.count).prefix(1).contains(where: verbsOfIts.contains) { return nil }
+        // "Type 2 diabetes", "type A personality"; "type we are late" is a text.
+        if words.count > 1, first.count <= 2 && !["we", "he", "it"].contains(first) || EnglishTables.numbers[first] != nil, kinds.contains(words[1]) { return nil }
         // "Type my email address": it names a text. "Type the quick brown fox" is one.
-        if ["my", "your", "his", "her", "our", "their", "the"].contains(first), words.count <= 3 { return nil }
+        if ["my", "your", "his", "her", "our", "their", "the"].contains(first), words.count <= 3, !isSentence(words) { return nil }
         return text
+    }
+
+    /// It has a verb of its own near the start: "something came up", "my phone died", "are you there". "Something I like", "that I'm late" only tell of one.
+    private static func isSentence(_ words: [String]) -> Bool {
+        guard words.count > 1 else { return false }
+        switch words[0] {
+        case "is", "are", "was", "were", "can", "could", "do", "did", "will", "have": return words.count > 2 && subjects.contains(words[1])
+        case "what", "where", "when", "why", "who":
+            let verb = words[0] == "what" && words[1] == "time" ? 2 : 1
+            guard words.count > verb + 1, asking.contains(words[verb]), subjects.contains(words[verb + 1]) else { return false }
+            // "What is the capital of France" may well want the answer.
+            return !(verb == 1 && ["what", "who"].contains(words[0]) && ["the", "my", "your"].contains(words[2]))
+        case "this", "that", "there", "something", "anything", "everything", "nothing", "everyone", "nobody": return verbsOfIts.contains(words[1])
+        case "he", "she", "they", "it": return words[1...].prefix(2).contains(where: verbsOfIts.contains)
+        case "my", "your", "our", "his", "her", "their", "the":
+            guard let verb = words.indices.dropFirst(2).first(where: { verbsOfIts.contains(words[$0]) }), verb <= 3 else { return false }
+            // "My last will and testament".
+            if words[verb] == "will", ["and", "of", "for", nil].contains(words.dropFirst(verb + 1).first) { return false }
+            return words[1..<verb].allSatisfy { !["that", "which", "who", "of", "for", "about", "to", "i", "you", "we", "he", "she", "they"].contains($0) }
+        default: return false
+        }
+    }
+    /// "The message to Marta dinner starts at eight": what to write comes after the name of it. "The email is late" is a text.
+    private static func namesText(_ words: [String]) -> Bool {
+        guard words.count > 2, ["my", "your", "our", "his", "her", "their", "the", "this", "that", "a", "an"].contains(words[0]) else { return false }
+        return ["message", "email", "mail", "note", "letter", "reply", "reminder", "sms"].contains(words[1]) && !verbsOfIts.contains(words[2])
+    }
+    private static let subjects: Set<String> = ["you", "it", "he", "she", "they", "we", "i", "this", "that", "there", "the", "my", "your", "everyone", "everything", "anyone", "anybody"]
+    private static let asking: Set<String> = ["is", "are", "was", "were", "do", "does", "did", "can", "could", "will", "should", "have", "has", "s"]
+    private static let verbsOfIts: Set<String> = [
+        "is", "are", "was", "were", "has", "had", "will", "would", "can", "could", "should", "might", "must", "isn", "aren", "wasn", "didn", "doesn", "don", "won", "s", "re", "ll", "goes", "comes", "came", "went", "happened", "happens", "works", "worked",
+        "looks", "seems", "sounds", "feels", "wants", "starts", "started", "ended", "died", "broke", "landed", "arrived", "failed", "crashed", "left",
+    ]
+    private static let sayings: Set<String> = ["to be continued", "back soon", "up to you", "about time", "about to leave", "me too", "me neither", "my bad", "my pleasure", "the same to you", "the same here"]
+    private static let sayingStarts = EnglishSpeech.phrases(["of course", "to be honest", "to be fair", "back in a", "back in five", "back in ten", "better late than never", "better luck next time", "better safe than sorry"])
+
+    /// "Hello in French", "the title in red"; "we are in red" is a text.
+    private static func endsWithLook(_ words: [String]) -> Bool {
+        guard words.count > 2, words[words.count - 2] == "in", languages.contains(words[words.count - 1]) else { return false }
+        return !["is", "are", "am", "was", "were", "m", "re", "s", "written", "speak", "talk"].contains(words[words.count - 3])
     }
 
     /// "Write thank you to Anna": a message to send, not only words.
@@ -85,6 +130,7 @@ enum EnglishTyping {
     private static let refusedWhole: Set<String> = [
         "it", "this", "that", "these", "those", "them", "it here", "this here", "that here", "it in", "it out", "it up", "it again", "it for me", "it there", "it now", "this for me", "that for me", "this again", "that again", "it down",
         "today s date", "todays date", "tomorrow s date", "the date and time", "the time and date", "everything", "all of it", "it all",
+        "a comma", "a period", "a full stop", "a colon", "a semicolon", "a question mark", "an exclamation mark", "an exclamation point", "a dash", "a hyphen", "a space", "an at sign", "comma", "period", "full stop", "question mark", "exclamation mark",
     ]
     private static let refusedStarts = EnglishSpeech.phrases([
         "it in", "it into", "it on", "it as", "it out", "it exactly", "this in", "this into", "this on", "this out", "that in", "that into", "that on", "that out", "this word", "this sentence", "this text", "what I", "what I'm", "what I've",
@@ -120,8 +166,13 @@ enum EnglishTyping {
 
     /// "Type shoes in the search bar": the text is only a part of it, and a model has to find the place.
     private static func endsWithPlace(_ words: [String]) -> Bool {
+        // "Type best regards at the bottom"
+        if (4...8).contains(words.count), words[words.count - 3] == "at", words[words.count - 2] == "the", ["bottom", "top", "end", "beginning", "start"].contains(words[words.count - 1]) { return true }
         guard let noun = words.last, placeNouns.contains(noun), let start = words.lastIndex(where: { ["in", "into", "on"].contains($0) }), start > 0 else { return false }
-        return words.count - start <= 6 && words[(start + 1)...].first.map { ["the", "this", "that", "my", "a"].contains($0) } == true
+        guard words.count - start <= 6, words[(start + 1)...].first.map({ ["the", "this", "that", "my", "a"].contains($0) }) == true else { return false }
+        // "It's all in the document", "I put it in the chat", "see you in the chat": where something is, not where to write.
+        let before = words[..<start].reversed().first { !["all", "it", "them", "you", "already", "everything", "also", "still"].contains($0) }
+        return !(before.map { ["is", "are", "s", "re", "m", "was", "were", "put", "left", "posted", "wrote", "shared", "found", "see", "look"].contains($0) } ?? false)
     }
     private static let placeNouns: Set<String> = [
         "bar", "box", "field", "form", "cell", "document", "doc", "chat", "window", "tab", "page", "note", "app", "body", "subject", "line", "title", "browser", "terminal", "editor", "comment", "comments", "search", "textbox", "column", "row",

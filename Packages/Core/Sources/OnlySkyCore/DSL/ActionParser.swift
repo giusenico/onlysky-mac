@@ -11,6 +11,8 @@
 // Pointer forms: `click X Y [left|right|middle] [double|triple] [modifiers]` (options in any order, each at
 // most once; modifiers joined with "+" as in `key`), `drag X1 Y1 to X2 Y2 [modifiers]`, `move X Y`. An unknown,
 // repeated or invalid option is malformed, never a silent default.
+//
+// `stroke`, `hold` and the modifiers of a `scroll` are only rendered, for the journal: the vision planner has them as tools.
 import Foundation
 import OnlySkyContract
 
@@ -195,11 +197,19 @@ public enum ActionParser {
         case .drag(let fromX, let fromY, let toX, let toY, let modifiers):
             let line = "drag \(fromX) \(fromY) to \(toX) \(toY)"
             return modifiers.isEmpty ? line : "\(line) \(renderModifiers(modifiers))"
+        case .stroke(let points, let holdMs, let smooth, let modifiers):
+            var parts = ["stroke " + points.map { "\($0.x) \($0.y)" }.joined(separator: ", ")]
+            if holdMs > 0 { parts.append("hold \(holdMs)") }
+            if smooth { parts.append("smooth") }
+            if !modifiers.isEmpty { parts.append(renderModifiers(modifiers)) }
+            return parts.joined(separator: " ")
         case .movePointer(let x, let y): return "move \(x) \(y)"
         case .type(let element?, let text): return "type #\(element) \(quote(text))"
         case .type(nil, let text): return "type \(quote(text))"
         case .key(let chord): return "key \(renderChord(chord))"
-        case .scroll(let direction, let amount): return "scroll \(direction.rawValue) \(amount)"
+        case .holdKey(let chord, let ms): return "hold \(renderChord(chord)) \(ms)"
+        case .scroll(let direction, let amount, let modifiers):
+            return "scroll \(direction.rawValue) \(amount)" + (modifiers.isEmpty ? "" : " \(renderModifiers(modifiers))")
         case .open(let app): return "open \(quote(app))"
         case .wait(let ms): return "wait \(ms)"
         case .say(let text): return "say \(quote(text))"

@@ -15,6 +15,7 @@ struct EnglishPlatformTextsTests {
         let runner = [
             RunnerMessages.notInstalled, RunnerMessages.folderFailed, RunnerMessages.launchFailed, RunnerMessages.cancelled, RunnerMessages.timeLimit,
             RunnerMessages.exitedWithoutResult(3), ClaudeCodeInvocation.systemAppendix, ClaudeCodeInvocation.framedTask("x"), SecureInputProbe.refusalMessage,
+            RunnerMessages.noPlan, RunnerMessages.planTooLong, RunnerMessages.planLeaves, RunnerMessages.planTouches("x"), RunnerMessages.planChangesKind, ClaudeCodeInvocation.folderAppendix,
         ]
         let lines = [
             #"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"}]}}"#,
@@ -22,14 +23,14 @@ struct EnglishPlatformTextsTests {
             #"{"type":"result","subtype":"error_during_execution"}"#, #"{"type":"result","subtype":"error_during_execution","errors":["x"]}"#,
             #"{"type":"system","subtype":"init","apiKeySource":"x"}"#, #"{"type":"system","subtype":"api_retry"}"#,
             #"{"type":"system","subtype":"permission_denied","tool_name":"Bash"}"#,
-        ].flatMap(ClaudeStreamParser.updates).map(\.text)
+        ].flatMap { ClaudeStreamParser.updates(for: $0) }.map(\.text)
         let interrupted = [ActionPerformer.otherAppInterrupted(sent: 1, of: 2), ActionPerformer.secureInputInterrupted(sent: 1, of: 2)].map { "\($0)" }
         return errors.compactMap(\.errorDescription) + runner + lines + interrupted
     }
 
     @Test("no Italian word is left; and the check sees the Italian ones")
     func nothingItalian() {
-        #expect(Self.texts().count == 28)
+        #expect(Self.texts().count == 34)
         AppLanguage.$forced.withValue(.english) {
             for text in Self.texts() { #expect(ItalianLeft.found(in: text).isEmpty, "\(text)") }
         }

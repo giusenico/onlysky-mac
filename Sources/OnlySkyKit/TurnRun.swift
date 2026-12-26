@@ -55,7 +55,8 @@ final class TurnRun: @unchecked Sendable {
     /// whose age is unknown. Gating needs a table at most `gateSnapshotMaxAgeMs` old (`snapshotIsFresh`).
     var snapshotReadAt: Date?
     /// The table the current executor stream's `#N` refer to (nil outside the executor route).
-    var modelSnapshot: UISnapshot?
+    var modelSnapshot: UISnapshot? { didSet { stepsBeforeModelSnapshot = performedSteps.count } }
+    private(set) var stepsBeforeModelSnapshot = 0
     /// Rendered actions done in this turn, for a re-plan.
     var recentActions: [String] = []
 
@@ -80,6 +81,9 @@ final class TurnRun: @unchecked Sendable {
     /// ending the turn: on the routes that can hand it over (`mayLeaveRest`). `handOverNote` says what it was.
     var mayLeaveRest = false
     var leavesRest = false
+    /// The instant command may open a website when no app has its name (`KnownSites`), and the one it then named.
+    var mayOpenSite = false
+    var siteInstead: String?
     /// Set when the last action stopped because the gate denied it or the user did not confirm it (the
     /// reason, already shown): a session escalation handler is told "denied" and may go on.
     var lastDenial: String?
@@ -94,10 +98,14 @@ final class TurnRun: @unchecked Sendable {
     var hasOpenedApp = false
     /// The app opened while the sentence was still being said, until it was waited for (`takeHeadStart`), and what was in front before it.
     var openedAhead: (app: String, before: String?)?
+    /// The step taken while the sentence was still being said, an app's opening included.
+    var doneAhead: Action?
     /// The last `.stale` came from that comparison (not from a changed `#N` or the actor).
     var staleFromScreenChange = false
     /// The last action did not wait for the screen to settle, or not yet (`TurnRun+Settle`).
     var owedSettle: OwedSettle?
+    /// The table of the action being written now (`TurnRun+TableAhead`).
+    var tableAhead: TableAhead?
     /// The owner used mouse or keyboard during a `wait`, and the plan has not seen the screen since (`OwnerHands`).
     var ownerTouchedScreen = OwnerTouch.no
     /// The last `.stale` came from that, for the first time.
@@ -117,6 +125,10 @@ final class TurnRun: @unchecked Sendable {
     /// The texts this turn left in apps and pages, in the order they were written (`GateContext.holdsDraft`): what an approved send would send
     /// (`TurnRun+Confirmation`).
     var drafts: [Draft] = []
+    /// The plan's words are the owner's own («scrivi …»), one sentence after the other (`spaced`).
+    var typesAsSaid = false
+    /// The text being typed takes the place of the owner's own (`TurnRun+SelectedText`).
+    var replacing: TextReplacement?
     /// The app this turn selected everything in, until anything else is clicked or typed (`GateContext.selectsAll`).
     var allSelectedIn: String?
     /// The table the user approved a `#N` action on: the action is performed against it, so the platform
@@ -211,8 +223,12 @@ final class TurnRun: @unchecked Sendable {
     var wasTurnedDown = false
     /// The app that plan opened: the rest of it is for that app and stops when another one is in front.
     var opensForMoreIn: (name: String, bundleID: String)?
+    /// What an alert has the Mac do by itself, while it does it (`AlertPlace`).
+    var alertOrder: AlertOrder?
     /// The planner only answered (replied, no action performed): journaled as `pureAnswer`.
     var pureAnswer = false
+    /// The background task it launched, for the journal.
+    var backgroundTask: JournalTask?
     /// The API's text when it rejected the screen sent with the planner's first request: journaled once.
     var observationRejection: String?
     /// Guide mode («Guida», `TurnRun+Guidance`): the planner runs in `PlannerMode.guide` this turn.
@@ -236,6 +252,8 @@ final class TurnRun: @unchecked Sendable {
 
     /// The owner's lasting preferences when the turn started: a change is for the next one.
     let preferences: [String]
+    /// What «annulla» would have put back when the turn started.
+    let folderUndoBefore: Set<UUID>
 
     var deps: SessionDependencies { session.deps }
     var mode: ExecutionMode { session.mode }
@@ -250,6 +268,7 @@ final class TurnRun: @unchecked Sendable {
     ) {
         self.session = session
         preferences = session.preferences
+        folderUndoBefore = session.folderUndoIDs
         self.prepared = prepared
         self.admission = admission
         self.standing = standing
@@ -268,10 +287,14 @@ final class TurnRun: @unchecked Sendable {
         // Spend made to admit the utterance (the addressee judge) is this turn's too: record and limits.
         costBaseline = session.deps.costMeter.totalUSD - max(0, priorSpendUSD)
         snapshot = UISnapshot(appName: "", bundleID: "", windowTitle: nil, elements: [], takenAt: now)
-        watchdog = TurnWatchdog(clock: session.timing.now, startedAt: now)
+        watchdog = TurnWatchdog(clock: session.timing.now, startedAt: now, asleep: session.timing.asleep)
     }
 
     func execute() async {
+        // What an alert starts is nobody at the Mac: it only needs a screen to work on.
+        if control.firedAlert == nil { session.somebodyIsHere() } else { session.lightScreen() }
+        let letDisplaySleep = deps.keepDisplayOn?()
+        defer { letDisplaySleep?() }
         // The time limit holds during model requests too: the whole turn is cancelled when it falls.
         let control = self.control
         let limits = session.limits
@@ -279,7 +302,8 @@ final class TurnRun: @unchecked Sendable {
         control.onHeardMore { [watchdog] in watchdog.renew() }
         watchdog.start(from: startedAt, limitSeconds: session.limits.maxSeconds, pollMs: timing.watchdogPollMs) {
             // Says how far the task got when the limit falls.
-            let message = Messages.limit(.time, limits, performed: progress.withLock { $0.performed })
+            let (performed, isModelAway) = progress.withLock { ($0.performed, $0.isModelAway) }
+            let message = Messages.limit(.time, limits, performed: performed, modelAway: isModelAway)
             control.cancel(reason: message)
             if control.cancelReason == message {
                 progress.withLock { progress in
@@ -297,14 +321,28 @@ final class TurnRun: @unchecked Sendable {
         await takeHeadStart()
         await route()
         finalize()
+        // The last click may be long ago: once let go, the display would go off before the answer is read.
+        if completion != .ownerStop, shownReply != nil || failure != nil, timing.now().timeIntervalSince(startedAt) >= Self.longTurnSeconds {
+            session.somebodyIsHere()
+        }
     }
+
+    private static let longTurnSeconds: TimeInterval = 60
 
     private func route() async {
         guard !isCancelled else { return }
+        let again = session.takeRepeated(utterance, now: timing.now())
+        if let alert = control.firedAlert {
+            await carryOut(alert)
+            return
+        }
         if let order = boardOrder {
             await takeToBoard(order)
             return
         }
+        if await takesDictation() { return }
+        let hasTable = SelectedTextPhrases.order(in: utterance) != nil
+        if hasTable, await worksOnSelection() { return }
         // Admitted only as conversation: words, or a look at the screen, before and instead of any route.
         switch admission {
         case .talk:
@@ -317,53 +355,55 @@ final class TurnRun: @unchecked Sendable {
         case .look:
             await look()
             return
+        case .numbered(let order):
+            await pressNumbered(order)
+            return
         case .request, .declined:
             break
         }
         // A stop needs no screen: answer it before reading anything.
         if deps.router.route(utterance, snapshot: nil, whileRunning: wasRunning) == .stop {
             record(.stop)
-            session.stopSpeech()
             // A stop word ends the task too: the next utterance starts afresh.
             forgetTurns()
-            // With no turn to stop, an always-stop word («ferma», «stop»…) stops the background task.
-            // «annulla»/«cancel» never get here then: without a running turn they are Undo.
-            if !wasRunning, session.hasBackgroundTask {
-                session.cancelBackground()
-                speak(Messages.backgroundCancelled)
-            } else if wasRunning, session.hasBackgroundTask {
-                // The running turn is stopped; the background task is not: say how to stop it too.
-                speak(Messages.backgroundContinues)
-            }
+            // «Annulla»/«cancel» never get here without a running turn: they are Undo.
+            if let line = session.stopWhatGoesOn(utterance, turnStopped: wasRunning) { speak(line) }
             return
         }
         if admission == .declined {
             declineOffer()
             return
         }
+        // «Aprilo», right after a background task ended.
+        if await showsTaskResult() { return }
         // The answer to the last turn's question («Amazon» after «Dove vuoi cercare?»), or «continua» after a
         // limit: the planner carries on with the session's note, whatever the grammar or a label would match.
-        let continues = session.continuesLastTurn(utterance, now: timing.now())
+        let continues = again == nil && session.continuesLastTurn(utterance, now: timing.now())
+        if !continues, await undoesFolderWork() { return }
         // Only words are wanted: no screen is read for them. An instruction passed on goes to the planner (what only
         // wants words was answered beside the task it was said during).
         var needsMac = false
         let trailing = continues ? nil : trailingCommand()
         // «Sì» to what the last reply asked or offered: whoever wrote it knows what it is about.
         let takesUp = continues || followsInstruction ? nil : session.takesUpReply(utterance, now: timing.now())
-        if trailing == nil, !continues, !followsInstruction, takesUp != .byTask,
+        if again == nil, trailing == nil, !continues, !followsInstruction, takesUp != .byTask,
            takesUp == .byTalk || session.takesTalkRoute(utterance, whileRunning: wasRunning) {
             if await converse() { return }
             needsMac = true
         }
-        await loadSnapshot()
+        if !hasTable || snapshotReadAt == nil { await loadSnapshot() }
         guard !isCancelled else { return }
         if snapshotIsLive, isExcludedApp(snapshot) {
             // Nothing of the earlier turns goes to a model from here on either.
             if panelStillOver == nil { forgetTurns() }
-            await runInExcludedApp(trailing: trailing)
+            await runInExcludedApp(trailing: trailing, again: again?.actions)
             return
         }
-        var route = session.route(
+        if let again, snapshotIsLive, !again.isFor(snapshot.bundleID) {
+            refuseToRepeat()
+            return
+        }
+        var route = again.map { Route.instant($0.actions) } ?? session.route(
             for: utterance, snapshot: snapshotIsLive ? snapshot : nil, whileRunning: wasRunning, preferences: preferences, continues: continues,
             takesUp: takesUp != nil, now: timing.now()
         )
@@ -381,8 +421,16 @@ final class TurnRun: @unchecked Sendable {
             session.stopSpeech()
             forgetTurns()
         case .instant(let actions):
-            await runInstant(actions)
-            if leavesRest || takesCorrection() { await goOnWithPlanner() }
+            if let scroll = again?.scroll ?? SteadyScroll.start(utterance), actions == [scroll.step], await runSteadyScroll(scroll) { break }
+            if mode == .act, let words = FindInPage.words(of: actions) {
+                // ⌘F pressed while the sentence was still being said: where the cursor was before is not known.
+                if doneAhead == actions[0] { await runPlannerRoute() } else if await !runFind(words) { await goOnWithPlanner() }
+                break
+            }
+            mayOpenSite = mode == .act
+            await runInstant(withoutDoneAhead(actions))
+            if let site = siteInstead { await runSite(site) } else if leavesRest || takesCorrection() { await goOnWithPlanner() }
+            if failure == nil, !isCancelled, performedSteps.map(\.action) == actions { session.noteRepeatable(actions, in: snapshot.bundleID) }
         case .element(let match):
             await runElement(match)
             if leavesRest || takesCorrection() { await goOnWithPlanner() }
@@ -395,6 +443,15 @@ final class TurnRun: @unchecked Sendable {
         case .background:
             await runEscalation(route: route)
         }
+    }
+
+    /// «Ancora», but not where the last step was done.
+    private func refuseToRepeat() {
+        recorder.record.route = Route.instant([]).name
+        recorder.mark(.routed)
+        noteSpeechToRoute()
+        shownReply = Messages.nothingToRepeatHere
+        speak(Messages.nothingToRepeatHere)
     }
 
     /// A yes to «Vuoi che guardi lo schermo?»: the planner answers the sentence the offer was about. Whatever that
@@ -411,7 +468,7 @@ final class TurnRun: @unchecked Sendable {
         await runPlannerRoute()
     }
 
-    private func runPlannerRoute() async {
+    func runPlannerRoute() async {
         if deps.escalation == nil, let snapshotError {
             fail(Messages.snapshotUnavailable(snapshotError))
         } else {
@@ -420,7 +477,7 @@ final class TurnRun: @unchecked Sendable {
     }
 
     /// Clears the session's memory; this turn is not remembered either.
-    private func forgetTurns() {
+    func forgetTurns() {
         session.forgetTurns()
         remembersTurn = false
     }
@@ -429,11 +486,12 @@ final class TurnRun: @unchecked Sendable {
     /// acts on it — no model request (executor, planner, risk scorer), no screenshot, no background task,
     /// and no local action either. Its table was read here, locally, only to learn which app is in front;
     /// it is not routed, matched, sent or journaled. Stop words were answered before reading anything; the
-    /// only thing that still runs is the instant `open <app>` («apri Safari»), which switches away without
+    /// only things that still run are the Mac's sound and the instant `open <app>` («apri Safari»), which switches away without
     /// reading or touching the excluded app. Anything else ends the turn with one readable message.
-    private func runInExcludedApp(trailing: [Action]?) async {
-        let route = trailing.map(Route.instant) ?? deps.router.route(utterance, snapshot: nil, whileRunning: wasRunning)
-        if case .instant(let actions) = route, !actions.isEmpty, actions.allSatisfy(Self.isOpen) {
+    private func runInExcludedApp(trailing: [Action]?, again: [Action]?) async {
+        let previous = session.previousApp(utterance, inFront: snapshot.bundleID).map { [Action.open(app: $0.name)] }
+        let route = (trailing ?? previous ?? again).map(Route.instant) ?? deps.router.route(utterance, snapshot: nil, whileRunning: wasRunning)
+        if case .instant(let actions) = route, !actions.isEmpty, actions.allSatisfy({ Self.isOpen($0) || SoundKey($0) != nil }), !AlertPhrases.isForLater(utterance) {
             if trailing != nil { _ = takeTrailing(actions) }
             record(route)
             await runInstant(actions)
@@ -446,7 +504,7 @@ final class TurnRun: @unchecked Sendable {
     /// runs alone and at once. Only for a sentence known to be OnlySky's (`Standing`), never for one that nobody could judge;
     /// nil when the whole sentence has a route that needs no model. The gate and the journal keep the whole sentence.
     private func trailingCommand() -> [Action]? {
-        guard admission == .request, standing != .unsure, !followsInstruction else { return nil }
+        guard admission == .request, standing != .unsure, !followsInstruction, !AlertPhrases.isForLater(utterance) else { return nil }
         return deps.router.grammar.trailingCommand(utterance)
     }
 
@@ -456,7 +514,7 @@ final class TurnRun: @unchecked Sendable {
         return .instant(actions)
     }
 
-    private var excludedAppMessage: String {
+    var excludedAppMessage: String {
         panelStillOver.map(Messages.notBackAfterPanel) ?? Messages.excludedApp
     }
 
@@ -488,7 +546,7 @@ final class TurnRun: @unchecked Sendable {
         return false
     }
 
-    private func record(_ route: Route) {
+    func record(_ route: Route) {
         recorder.record.route = route.name
         recorder.mark(.routed)
         noteSpeechToRoute()
@@ -500,7 +558,7 @@ final class TurnRun: @unchecked Sendable {
     /// still work, routes that need elements fail readably. When this turn's sentence, or a stop just before it, closed
     /// an approval panel, OnlySky's own panel may still be in front: the app under it is waited for, as after an answer
     /// (`waitForAppAfterPanel`).
-    private func loadSnapshot() async {
+    func loadSnapshot() async {
         let panelApp = session.takeClosedPanel()
         // Read at talk-down: good for routing and the executor's prompt, too old for the gate.
         if let prefetched, panelApp == nil || !Self.showsOnlySky(prefetched) {
@@ -551,7 +609,10 @@ final class TurnRun: @unchecked Sendable {
     // MARK: - Routes without a model
 
     func runInstant(_ actions: [Action]) async {
+        if await undoesReplacement(actions) { return }
+        typesAsSaid = true
         await runSteps(actions)
+        typesAsSaid = false
         opensForMoreIn = nil
     }
 
@@ -682,6 +743,7 @@ final class TurnRun: @unchecked Sendable {
     private func finalize() {
         watchdog.stop()
         dropSettling()
+        dropTableAhead()
         guidanceCap?.stop()
         var goesOn = false
         if Messages.says(control.cancelReason, Messages.changedByOwner) {

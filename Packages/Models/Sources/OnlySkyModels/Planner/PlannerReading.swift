@@ -27,7 +27,11 @@ extension PlannerPrompt {
     static let readTextTool: JSONValue = .object([
         "name": .string(readTextToolName),
         "description": """
-        Read all the text of the window in front at once, what is scrolled out of view included: a page, a chat, a         document, a list. It scrolls and changes nothing, needs no screenshot, and is much quicker and more exact than         scrolling through it. A long text comes in parts: the first one unless you ask for another. Some apps give         only what they have loaded, and some none of what they draw (pictures, canvases): the result says so when         there is no text.
+        Read all the text of the window in front at once, what is scrolled out of view included: a page, a chat, a \
+        document, a list. It scrolls and changes nothing, needs no screenshot, and is much quicker and more exact than \
+        scrolling through it. A long text comes in parts: the first one unless you ask for another. Some apps give \
+        only what they have loaded, and some none of what they draw (pictures, canvases): the result says so when \
+        there is no text.
         """,
         "input_schema": [
             "type": "object",
@@ -35,7 +39,8 @@ extension PlannerPrompt {
                 "part": [
                     "type": "integer",
                     "description": """
-                    Optional. Which part of a long text: 1 is the first, 2 the second, -1 the last (the newest                     messages of a chat).
+                    Optional. Which part of a long text: 1 is the first, 2 the second, -1 the last (the newest \
+                    messages of a chat).
                     """,
                 ],
             ],

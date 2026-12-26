@@ -18,7 +18,7 @@ enum ClickTarget {
     static let leafRoles: Set<String> = [
         "button", "link", "checkbox", "radiobutton", "menuitem", "menubutton", "popupbutton",
         "textfield", "textarea", "securetextfield", "searchfield", "statictext", "image", "tab",
-        "slider", "disclosuretriangle", "combobox",
+        "slider", "disclosuretriangle", "combobox", "dockitem",
     ]
 
     static func canonical(_ role: String) -> String {

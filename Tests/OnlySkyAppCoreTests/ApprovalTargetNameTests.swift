@@ -50,7 +50,8 @@ struct ApprovalTargetNameTests {
         let actions: [Action] = [
             .press(41), .clickElement(42), .clickPoint(x: 1234, y: 987), .type(element: 43, text: "a"),
             .pointerClick(x: 1234, y: 987, button: .left, count: 2, modifiers: [.shift]), .drag(fromX: 1234, fromY: 987, toX: 1111, toY: 999, modifiers: []),
-            .movePointer(x: 1234, y: 987),
+            .movePointer(x: 1234, y: 987), .stroke(points: [StrokePoint(x: 1234, y: 987)], holdMs: 500, smooth: false, modifiers: []),
+            .stroke(points: [StrokePoint(x: 1234, y: 987), StrokePoint(x: 1111, y: 999)], holdMs: 0, smooth: false, modifiers: []),
         ]
         for action in actions {
             for role in [nil, "AXButton"] as [String?] {

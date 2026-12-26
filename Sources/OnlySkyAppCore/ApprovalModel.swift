@@ -4,12 +4,9 @@
 // (`ApprovalKeyClassifier.isTrusted`), and only if it was pressed — by the event's own timestamp — at least
 // `armingDelay` after the panel appeared. A `type` action shows its whole text; when it does not fit, the button is
 // refused (with a visible hint) until the text's end has been shown once, and the arming delay then counts
-// from that moment. Trusted ↓ / Page Down / End scroll the text. While such a text is read, every trusted
-// scroll of its box (those keys, or a wheel/trackpad event from the HID system) restarts the 30 s countdown,
-// never past `maxReadingTime` from the panel's appearance (Kit's own backstop is 120 s); scrolls posted by
-// OnlySky or any other process never do. Everything else keeps the plain 30 s. So a click already on its way to the user's app cannot approve an
-// action they have not seen. Esc denies at once, no other key answers, 30 s without an answer is
-// "denied". The presenter is told to dismiss — order the panel out and give focus back to the app that was
+// from that moment. Trusted ↓ / Page Down / End scroll the text. So a click already on its way to the user's app cannot approve an
+// action they have not seen. Esc and a click on «Annulla» deny at once, no other key answers, `timeout` without an answer closes the panel and is
+// "unanswered". The presenter is told to dismiss — order the panel out and give focus back to the app that was
 // frontmost — *before* `request` returns, because the session then waits for that app to be frontmost again.
 //
 // One request at a time: a request that arrives while another is on screen is denied at once (never
@@ -35,8 +32,7 @@ import OnlySkyKit
 public struct ApprovalPrompt: Equatable, Sendable {
     public let id: Int
     public let request: ConfirmationRequest
-    /// When the request becomes "denied" if unanswered, as first set (`ApprovalModel.deadline` has the
-    /// current one: it moves while a long typed text is scrolled).
+    /// When the panel closes if nobody answers.
     public let deadline: Date
 
     public init(id: Int, request: ConfirmationRequest, deadline: Date) {
@@ -55,10 +51,15 @@ public struct ApprovalPrompt: Equatable, Sendable {
         case unboundPlanner
         /// What to remember, or forget, for good, said by a voice that is not surely the owner's: the lines, whole.
         case memory
+        /// A background task that would work in a folder of the owner's: which one, and what it does there.
+        case folder
     }
 
     public var kind: Kind {
-        guard PlannerConfirmationText.summary(in: request) != nil else { return MemoryQuestion.summary(in: request) == nil ? .action : .memory }
+        guard PlannerConfirmationText.summary(in: request) != nil else {
+            if MemoryQuestion.summary(in: request) != nil { return .memory }
+            return folderTerms == nil ? .action : .folder
+        }
         return PlannerConfirmationText.isBound(request) ? .boundPlanner : .unboundPlanner
     }
 
@@ -92,22 +93,26 @@ public struct ApprovalPrompt: Equatable, Sendable {
     /// The text that must be read before approving: what a `type` would write, what an approved send would send, the lines to remember.
     private var boxedText: String? {
         switch kind {
-        case .action: if case .type(_, let text) = request.action { text } else { nil }
+        case .action: if case .type(_, let text) = request.action { text } else { request.sentText }
         case .boundPlanner, .unboundPlanner: request.sentText
         case .memory: MemoryQuestion.summary(in: request)
+        case .folder: nil
         }
     }
 
+    /// What a background task does in the folder asked about; nil for the other requests.
+    public var folderTerms: String? { FolderQuestion.parts(in: request)?.terms }
+
     /// It whole, made visible (`DisplayText.typedForApproval`); nil when there is none.
     public var typedText: String? {
-        boxedText.map { DisplayText.typedForApproval($0, cap: Self.typedTextCap) }
+        boxedText.map { DisplayText.typedForApproval($0, cap: Self.typedTextCap, breaksLines: true) }
     }
 
     /// What the text is; `typedHeader` for a `type`.
     public var boxHeader: String {
         switch kind {
-        case .action: Self.typedHeader
-        case .boundPlanner, .unboundPlanner: tr("Testo che verrà inviato", "Text that will be sent")
+        case .action where request.sentText == nil, .folder: Self.typedHeader
+        case .action, .boundPlanner, .unboundPlanner: tr("Testo che verrà inviato", "Text that will be sent")
         case .memory: tr("Quello che ho sentito", "What I heard")
         }
     }
@@ -120,9 +125,10 @@ public struct ApprovalPrompt: Equatable, Sendable {
         return tr("\(count) caratteri", "\(count) characters")
     }
 
-    /// "Elemento: «Invia»"; nil without a label.
+    /// "Elemento: «Messaggio»", where what is pressed or typed is not already said to be in it; nil without a label too.
     public var targetText: String? {
-        quotedLabel.map { tr("Elemento: \($0)", "Item: \($0)") }
+        guard let quotedLabel, !actionText.contains(quotedLabel) else { return nil }
+        return tr("Elemento: \(quotedLabel)", "Item: \(quotedLabel)")
     }
 
     public var reasonText: String {
@@ -133,7 +139,7 @@ public struct ApprovalPrompt: Equatable, Sendable {
     // MARK: - The planner's own confirmation (`request_confirmation`)
 
     /// The title of an action's confirmation.
-    public static var actionHeading: String { tr("Confermi questa azione?", "Confirm this action?") }
+    public static var actionHeading: String { tr("Confermi questa azione?", "Approve this action?") }
     /// Kit keeps the summary to one line of at most 200 characters; past that the cut is visible.
     public static let plannerSummaryCap = 200
     public static var plannerEmptySummary: String { tr("Nessun dettaglio.", "No details.") }
@@ -170,10 +176,15 @@ public struct ApprovalPrompt: Equatable, Sendable {
         return tr("Attenzione: \(shown)", "Note: \(shown)")
     }
 
-    /// Unbound planner request: nothing is approved beyond going on; nil for the other requests, and where the text to send is shown: it covers that.
+    /// Unbound planner request: nothing is approved beyond going on; nil for the other requests, and where the yes covers a send.
     public var askedAgainText: String? {
-        kind == .unboundPlanner && request.sentText == nil ? Self.askedAgain : nil
+        kind == .unboundPlanner && request.sentText == nil && request.sentRead == nil ? Self.askedAgain : nil
     }
+
+    /// A yes that sends: that it does, where nothing else on the panel says it, or what of the text OnlySky could not see.
+    public var sendNote: String? { PlannerConfirmationText.sendNote(in: request) }
+    /// Something is for the owner to check.
+    public var isSentUnseen: Bool { request.sentRead == .beginning || request.sentRead == .nothing }
 
     /// The planner's summary when it asks for a confirmation itself (Kit's `PlannerConfirmationText`), made
     /// visible like typed text (nothing hidden, no direction tricks), each run of spaces as one, and shown as
@@ -185,17 +196,18 @@ public struct ApprovalPrompt: Equatable, Sendable {
         return shown.isEmpty ? Self.plannerEmptySummary : shown
     }
 
-    /// The panel's title: Kit's own for the planner's request and for what to remember, `actionHeading` otherwise.
+    /// The panel's title: Kit's own for the planner's request, for what to remember and for a folder, `actionHeading` otherwise.
     public var headingText: String {
         switch kind {
         case .action: Self.actionHeading
         case .boundPlanner, .unboundPlanner: PlannerConfirmationText.heading
         case .memory: request.reason
+        case .folder: DisplayText.clean(FolderQuestion.parts(in: request)?.title ?? request.reason, maxLength: 300)
         }
     }
 
     public static var sendTitle: String { tr("Invia", "Send") }
-    public static var confirmTitle: String { tr("Conferma", "Confirm") }
+    public static var confirmTitle: String { tr("Conferma", "Approve") }
 
     /// The button's title: «Invia» when what is approved sends something, else «Conferma». One of two fixed words, never text from the
     /// screen or the model. It only names what is approved: whether it is asked at all is Core's.
@@ -208,7 +220,7 @@ public struct ApprovalPrompt: Equatable, Sendable {
             said = saysSending ? request.reason : quoted.map(String.init) ?? request.targetLabel ?? ""
         case .boundPlanner: said = request.targetLabel ?? ""
         case .unboundPlanner: said = plannerSummary ?? ""
-        case .memory: said = ""
+        case .memory, .folder: said = ""
         }
         let first = TextNormalizer.normalize(said).split(separator: " ").first { !Self.wordsBeforeTheVerb.contains(String($0)) }
         return first.map { Self.sendWords.contains(String($0)) } == true ? Self.sendTitle : Self.confirmTitle
@@ -240,6 +252,7 @@ public struct ApprovalPrompt: Equatable, Sendable {
             gateText,
             "\(Self.descriptionCaption): \(plannerSummary)",
             askedAgainText,
+            sendNote,
         ].compactMap { $0.map(Self.sentence) }.joined(separator: " ")
     }
 
@@ -272,12 +285,11 @@ public protocol ApprovalPresenting: AnyObject {
 
 @MainActor
 public final class ApprovalModel: ObservableObject {
-    public static let timeout: TimeInterval = 30
-    /// The hard ceiling, from the panel's appearance, for countdowns restarted by scrolling a long typed
-    /// text. Kit denies on its own after 120 s: stay under it.
-    public static let maxReadingTime: TimeInterval = 110
+    /// Long enough to come back to the Mac, or to read a long text. Kit gives up on its own after 120 s: stay under it.
+    public static let timeout: TimeInterval = 110
     /// A click begun less than this after the panel appeared (by the event's timestamp) is ignored; Esc works at once.
     public static let armingDelay: TimeInterval = 0.7
+    public static var cancelTitle: String { tr("Annulla", "Cancel") }
     public static var clickToFocusText: String { tr("Clicca qui per usare Esc", "Click here to use Esc") }
     public static var untrustedKeyText: String {
         tr("Tasto non accettato: l'input non risulta dalla tastiera fisica", "Key not accepted: it didn’t come from the physical keyboard")
@@ -300,7 +312,7 @@ public final class ApprovalModel: ObservableObject {
     /// A click on the button or an Esc arrived but failed the trust check: what the panel says about it, instead of waiting
     /// silently for the timeout.
     @Published public private(set) var untrustedNotice: String?
-    /// The button counts now: the panel has been up for `armingDelay` and a long text was read to its end.
+    /// The approve button counts now: the panel has been up for `armingDelay` and a long text was read to its end.
     @Published public private(set) var isArmed = false
     /// The typed text does not fit and its end has not been shown yet: the button is refused.
     @Published public private(set) var needsScrollToEnd = false
@@ -308,14 +320,16 @@ public final class ApprovalModel: ObservableObject {
     @Published public private(set) var mustScrollNotice = false
     /// The latest scroll asked for from the keyboard (the panel's text box performs it).
     @Published public private(set) var scrollRequest: ApprovalScrollRequest?
-    /// When the pending request is denied if unanswered: what the panel's countdown shows. Nil with no panel.
-    @Published public private(set) var deadline: Date?
     /// What the owner said for the task while the panel is up: shown as heard. It never approves; a correction closes the panel (Kit
     /// withdraws the request).
     @Published public private(set) var heard: String?
     public weak var presenter: ApprovalPresenting?
     /// Called with every refused click / Esc (after it is logged), for tests and diagnostics.
     public var onUntrustedKey: ((ApprovalKeyDiagnostic) -> Void)?
+    /// Whether OnlySky hears the owner without a key (the host knows).
+    public var hearsOwner: () -> Bool = { false }
+    /// Called once per request, when its panel is up: the host's sound for an owner who is not looking.
+    public var onPresented: (() -> Void)?
     /// Called once per request, right after the panel was dismissed (any outcome), before `request` returns:
     /// the host retries hiding itself, which it skips while an approval is pending.
     public var onFinished: (() -> Void)?
@@ -326,17 +340,13 @@ public final class ApprovalModel: ObservableObject {
     private let scheduler: Scheduling
     private let uptime: @MainActor () -> TimeInterval
     private var nextID = 1
-    private var continuation: CheckedContinuation<Bool, Never>?
+    private var continuation: CheckedContinuation<ConfirmationReply, Never>?
     private var presentedAt: TimeInterval?
     /// When the typed text's end was first shown (arming counts from there when it overflowed).
     private var endShownAt: TimeInterval?
     private var nextScrollID = 1
-    /// The typed text's box overflows (as last reported): only then do scrolls restart the countdown.
-    private var textOverflows = false
-    /// `scheduler.now` when the panel appeared: the ceiling counts from here.
-    private var presentedDate: Date?
-    /// The button was pressed by a click that counts, and not released yet.
-    private var isPressed = false
+    /// The button pressed by a click that counts, and not released yet.
+    private var pressed: ApprovalButton?
     private var timeoutWork: ScheduledWork?
     private var armingWork: ScheduledWork?
 
@@ -350,20 +360,20 @@ public final class ApprovalModel: ObservableObject {
     }
 
     /// Shows the panel and returns the user's answer. The panel is dismissed before this returns.
-    public func request(_ request: ConfirmationRequest) async -> Bool {
-        guard prompt == nil else { return false }
+    public func request(_ request: ConfirmationRequest) async -> ConfirmationReply {
+        guard prompt == nil else { return .denied }
         let id = nextID
         nextID += 1
         return await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            await withCheckedContinuation { (continuation: CheckedContinuation<ConfirmationReply, Never>) in
                 guard !Task.isCancelled else {
-                    continuation.resume(returning: false)
+                    continuation.resume(returning: .denied)
                     return
                 }
                 begin(id: id, request: request, continuation: continuation)
             }
         } onCancel: {
-            Task { @MainActor [weak self] in self?.resolve(id: id, approved: false) }
+            Task { @MainActor [weak self] in self?.resolve(id: id, .denied) }
         }
     }
 
@@ -375,7 +385,6 @@ public final class ApprovalModel: ObservableObject {
             if ApprovalKeyClassifier.isTrusted(event) {
                 scrollRequest = ApprovalScrollRequest(id: nextScrollID, kind: kind)
                 nextScrollID += 1
-                restartCountdown()
             }
             return false
         }
@@ -384,32 +393,37 @@ public final class ApprovalModel: ObservableObject {
             return false
         }
         guard ApprovalKeyClassifier.classify(event) == .deny else { return false }
-        resolve(id: prompt.id, approved: false)
+        resolve(id: prompt.id, .denied)
         return true
     }
 
-    /// The mouse went down on the button: it counts only from the mouse or the trackpad, not too early, the text read.
-    public func buttonPressed(_ event: ApprovalKeyEvent) {
-        isPressed = false
+    /// The mouse went down on a button: it counts only from the mouse or the trackpad. To approve, also not too early and the text read; a no
+    /// always counts, like Esc.
+    public func buttonPressed(_ event: ApprovalKeyEvent, on button: ApprovalButton = .approve) {
+        pressed = nil
         guard prompt != nil else { return }
         guard ApprovalKeyClassifier.isTrusted(event) else {
             reportUntrusted(event, Self.untrustedClickText)
+            return
+        }
+        guard button == .approve else {
+            pressed = button
             return
         }
         guard !needsScrollToEnd else {
             mustScrollNotice = true
             return
         }
-        isPressed = isArmed(for: event)
+        if isArmed(for: event) { pressed = .approve }
     }
 
-    /// The mouse went up after `buttonPressed`. Approves when it did so on the button (`inside`). Returns true when it answered.
+    /// The mouse went up after `buttonPressed`. Answers when it did so on the same button (`inside`). Returns true when it answered.
     @discardableResult
-    public func buttonReleased(_ event: ApprovalKeyEvent, inside: Bool) -> Bool {
-        guard let prompt, isPressed else { return false }
-        isPressed = false
+    public func buttonReleased(_ event: ApprovalKeyEvent, on button: ApprovalButton = .approve, inside: Bool) -> Bool {
+        guard let prompt, pressed == button else { return false }
+        pressed = nil
         guard inside, ApprovalKeyClassifier.isTrusted(event) else { return false }
-        resolve(id: prompt.id, approved: true)
+        resolve(id: prompt.id, button == .approve ? .approved : .denied)
         return true
     }
 
@@ -423,15 +437,7 @@ public final class ApprovalModel: ObservableObject {
     /// been shown, the button is refused.
     public func typedTextOverflows(_ overflows: Bool) {
         guard prompt != nil else { return }
-        textOverflows = overflows
         needsScrollToEnd = overflows && endShownAt == nil
-    }
-
-    /// A wheel or trackpad event over the typed-text box, its CGEvent read like a key event: when trusted
-    /// (HID system, no process, no marker), it restarts the countdown of an overflowing text.
-    public func userScrolledTypedText(_ event: ApprovalKeyEvent) {
-        guard prompt != nil, ApprovalKeyClassifier.isTrusted(event) else { return }
-        restartCountdown()
     }
 
     /// The typed text's end is visible: the arming delay starts again from now (once per request).
@@ -443,9 +449,15 @@ public final class ApprovalModel: ObservableObject {
         arm()
     }
 
-    /// The panel's last line.
+    /// The panel's last line: what the owner said meanwhile, else what counts here.
+    public var footText: String { heard.map(Self.heardText) ?? (hearsOwner() ? Self.sayStopText : Self.onlyClickText) }
+
     public static var onlyClickText: String {
         tr("Vale solo il tuo clic: la voce non approva mai.", "Only your click counts: your voice never approves.")
+    }
+    /// With the open microphone on: a stop word ends the turn that asks, and the panel with it.
+    public static var sayStopText: String {
+        tr("Approva solo il tuo clic, mai la voce. Di' «ferma» per annullare.", "Only your click approves, never a voice. Say “stop” to cancel.")
     }
     public static func heardText(_ said: String) -> String {
         let words = DisplayText.clean(said, maxLength: DisplayText.maxLabelLength)
@@ -464,7 +476,7 @@ public final class ApprovalModel: ObservableObject {
     /// Answers a pending request "denied" and dismisses the panel (the session is being replaced).
     public func denyPending() {
         guard let prompt else { return }
-        resolve(id: prompt.id, approved: false)
+        resolve(id: prompt.id, .denied)
     }
 
     /// Logged publicly (ids and a flag only, nothing typed) so a live test can tell why keys are refused.
@@ -477,21 +489,6 @@ public final class ApprovalModel: ObservableObject {
         )
         untrustedNotice = notice
         onUntrustedKey?(diagnostic)
-    }
-
-    /// 30 s from now, capped at `maxReadingTime` after the panel appeared; never earlier than the current
-    /// deadline. Only while the typed text overflows its box.
-    private func restartCountdown() {
-        guard let prompt, textOverflows, let presentedDate, let current = deadline else { return }
-        let now = scheduler.now
-        let restarted = min(now.addingTimeInterval(Self.timeout), presentedDate.addingTimeInterval(Self.maxReadingTime))
-        guard restarted > current else { return }
-        deadline = restarted
-        timeoutWork?.cancel()
-        let id = prompt.id
-        timeoutWork = scheduler.schedule(after: restarted.timeIntervalSince(now)) { [weak self] in
-            self?.resolve(id: id, approved: false)
-        }
     }
 
     private func isArmed(for event: ApprovalKeyEvent) -> Bool {
@@ -515,51 +512,46 @@ public final class ApprovalModel: ObservableObject {
         return event.keyCode == endKey ? .end : nil
     }
 
-    private func begin(id: Int, request: ConfirmationRequest, continuation: CheckedContinuation<Bool, Never>) {
+    private func begin(id: Int, request: ConfirmationRequest, continuation: CheckedContinuation<ConfirmationReply, Never>) {
         guard prompt == nil else {
-            continuation.resume(returning: false)
+            continuation.resume(returning: .denied)
             return
         }
-        let now = scheduler.now
-        let newPrompt = ApprovalPrompt(id: id, request: request, deadline: now.addingTimeInterval(Self.timeout))
+        let newPrompt = ApprovalPrompt(id: id, request: request, deadline: scheduler.now.addingTimeInterval(Self.timeout))
         self.continuation = continuation
         presentedAt = uptime()
-        presentedDate = now
-        deadline = newPrompt.deadline
-        isPressed = false
+        pressed = nil
         needsClickToFocus = false
         untrustedNotice = nil
         heard = nil
         resetTypedTextState()
         prompt = newPrompt
         timeoutWork = scheduler.schedule(after: Self.timeout) { [weak self] in
-            self?.resolve(id: id, approved: false)
+            self?.resolve(id: id, .unanswered)
         }
         arm()
         presenter?.present(newPrompt)
+        onPresented?()
     }
 
     private func resetTypedTextState() {
         endShownAt = nil
-        textOverflows = false
         needsScrollToEnd = false
         mustScrollNotice = false
         scrollRequest = nil
     }
 
     /// Ends request `id` (no-op if it is not the current one): dismiss first, then answer.
-    private func resolve(id: Int, approved: Bool) {
+    private func resolve(id: Int, _ reply: ConfirmationReply) {
         guard let current = prompt, current.id == id, let continuation else { return }
         timeoutWork?.cancel()
         timeoutWork = nil
         self.continuation = nil
         presentedAt = nil
-        presentedDate = nil
-        deadline = nil
         armingWork?.cancel()
         armingWork = nil
         isArmed = false
-        isPressed = false
+        pressed = nil
         needsClickToFocus = false
         untrustedNotice = nil
         heard = nil
@@ -567,8 +559,13 @@ public final class ApprovalModel: ObservableObject {
         prompt = nil
         presenter?.dismiss()
         onFinished?()
-        continuation.resume(returning: approved)
+        continuation.resume(returning: reply)
     }
+}
+
+/// The panel's two buttons. `cancel` can only ever be a no.
+public enum ApprovalButton: Equatable, Sendable {
+    case approve, cancel
 }
 
 /// A scroll of the typed-text box asked for from the keyboard; `id` tells two equal requests apart.

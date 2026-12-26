@@ -246,6 +246,34 @@ struct RollingTranscriberTests {
         await #expect(throws: FlakyTranscriber.Failure.self) { _ = try await rolling.finish() }
     }
 
+    @Test("a final cut by a restart of the recogniser is read by the new one, once")
+    func finishAfterRestart() async throws {
+        let once = CutTranscriber(cuts: 1)
+        let rolling = RollingTranscriber(transcriber: once, intervalMs: 250, sleep: nil)
+        rolling.append(silence(seconds: 0.1))
+        #expect(try await rolling.finish().text == "ok")
+
+        let always = CutTranscriber(cuts: 9)
+        let again = RollingTranscriber(transcriber: always, intervalMs: 250, sleep: nil)
+        again.append(silence(seconds: 0.1))
+        await #expect(throws: SpeechModelError.replaced) { _ = try await again.finish() }
+        #expect(always.calls.count == 2)
+    }
+
+    @Test("a final nobody waits for any more is not read again")
+    func givenUp() async throws {
+        let gate = Gate()
+        let cut = CutTranscriber(cuts: 9, gate: gate)
+        let rolling = RollingTranscriber(transcriber: cut, intervalMs: 250, sleep: nil)
+        rolling.append(silence(seconds: 0.1))
+        let finishing = Task { try await rolling.finish() }
+        #expect(await eventually { cut.calls.count == 1 })
+        rolling.giveUp()
+        gate.open()
+        await #expect(throws: SpeechModelError.replaced) { _ = try await finishing.value }
+        #expect(cut.calls.count == 1)
+    }
+
     @Test("the public initializer drives partials from its own timer")
     func timerDrivesPartials() async throws {
         let fake = FakeTranscriber()
@@ -306,5 +334,21 @@ final class Counter: Sendable {
             defer { value += 1 }
             return value
         }
+    }
+}
+
+/// Its first `cuts` decodes are cut by a restart, once `gate` opens.
+private struct CutTranscriber: SpeechTranscribing {
+    let cuts: Int
+    var gate: Gate?
+    let calls = CallCounter()
+
+    func prepare() async throws {}
+    func transcribe(samples: [Float]) async throws -> Transcript {
+        calls.increment()
+        let number = calls.count
+        await gate?.wait()
+        if number <= cuts { throw SpeechModelError.replaced }
+        return Transcript(text: "ok", language: nil, isFinal: false)
     }
 }

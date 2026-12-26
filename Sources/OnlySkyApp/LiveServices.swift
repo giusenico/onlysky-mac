@@ -57,7 +57,7 @@ final class LiveConfirmer: ConfirmationAsking, @unchecked Sendable {
         self.model = model
     }
 
-    func confirm(_ request: ConfirmationRequest) async -> Bool {
+    func confirm(_ request: ConfirmationRequest) async -> ConfirmationReply {
         await model.request(request)
     }
 }
@@ -65,8 +65,8 @@ final class LiveConfirmer: ConfirmationAsking, @unchecked Sendable {
 /// A live `Session` with its own event tap. Built from Kit's `LiveComposition` (which reads the API key
 /// only if the Keychain says one exists, and keeps the monthly spend ledger), with the app's long-lived
 /// transcriber and speaker, an event tap for the chosen talk key (a short tap on it calls `onTalkTap`
-/// instead of talking: `TalkTapInputMonitor`; user activity held back around a confirmation), a silent
-/// speaker unless the owner asked for spoken replies (replies are written on screen), the confirmation
+/// instead of talking: `TalkTapInputMonitor`; user activity held back around a confirmation), replies
+/// only written on screen unless the owner asked for spoken ones, the confirmation
 /// profile (in the policy), the user's monthly cap, and the app's overlays, which Kit clears from every point
 /// before it hit-tests it.
 @MainActor
@@ -77,8 +77,8 @@ final class LiveSessionHandle: SessionDriving {
     init(
         configuration: SessionConfiguration, confirmer: ConfirmationAsking, transcriber: BlendedTranscriber,
         speaker: SpeechSynthesizing, quiet: ConfirmationQuietWindow, overlays: any OverlayClearing,
-        workArea: @escaping @Sendable (WorkArea) -> Void, ownerPreferences: OwnerPreferences, ownMenu: OwnMenu, pace: PaceInUse,
-        onTalkTap: @escaping @Sendable () -> Void
+        workArea: @escaping @Sendable (WorkArea) -> Void, ownerPreferences: OwnerPreferences, ownMenu: OwnMenu, cutReply: CutReply, helpOnScreen: HelpOnScreen,
+        pace: PaceInUse, alertChoices: AlertChoices, onTalkTap: @escaping @Sendable () -> Void
     ) {
         var composition = LiveComposition.makeDependencies(
             confirmer: confirmer, policy: configuration.policy, pointerMotion: { pace.motion }
@@ -87,16 +87,23 @@ final class LiveSessionHandle: SessionDriving {
             inner: EventTapMonitor(talkKeyCode: configuration.talkKeyCode), quiet: quiet, onTap: onTalkTap
         )
         composition.dependencies.transcriber = transcriber
-        // Off (the default): replies are only written; Kit then never speaks, mutes the microphone or waits
-        // for its own echo. The silent speaker is a second line.
+        // Off (the default): replies are only written; Kit then speaks, mutes the microphone and waits for its
+        // own echo only for an alert, if those are spoken, or a text the owner asked to hear.
         composition.dependencies.spokenReplies = configuration.spokenReplies
-        composition.dependencies.speaker = configuration.spokenReplies ? speaker : SilentSpeaker()
+        composition.dependencies.speaker = speaker
         composition.dependencies.monthlyCapUSD = configuration.monthlyCapUSD
         composition.dependencies.quickReaction = configuration.quickReaction
         composition.dependencies.overlays = overlays
         composition.dependencies.workArea = workArea
         composition.dependencies.ownerPreferences = ownerPreferences
         composition.dependencies.ownMenuIsInUse = { ownMenu.isInUse }
+        composition.dependencies.replyIsCut = { cutReply.isOnBar }
+        composition.dependencies.helpIsUp = { helpOnScreen.isUp }
+        composition.dependencies.keepsAlerts = true
+        // The same as for a click that is needed, and the same switch.
+        composition.dependencies.alertSound = { if alertChoices.isSoundOn { Task { @MainActor in AlertSound.play() } } }
+        composition.dependencies.alertRing = AlertRing(milliseconds: AlertSound.ringMs, isOn: { alertChoices.isSoundOn }) { Task { @MainActor in AlertSound.playRing() } }
+        composition.dependencies.speaksAlerts = { alertChoices.isVoiceOn }
         // Tells the owner's voice from the others: one for the process, so its model stays loaded when the session is rebuilt.
         composition.dependencies.speakerIdentifier = LiveComposition.speakerIdentifier
         keyStatus = composition.keyStatus
@@ -105,7 +112,11 @@ final class LiveSessionHandle: SessionDriving {
 
     var events: AsyncStream<SessionEvent> { session.events }
 
-    var hasBackgroundTask: Bool { session.hasBackgroundTask }
+    var backgroundTaskCount: Int { session.backgroundTaskCount }
+
+    var backgroundTasks: [BackgroundTaskSummary] { session.backgroundTasks }
+
+    func stopBackgroundTask(_ id: UUID) { session.stopBackgroundTask(id) }
 
     var monthlySpend: MonthlySpend? { session.monthlySpend }
 
@@ -153,6 +164,20 @@ final class LiveSessionHandle: SessionDriving {
     var openBoard: BoardStatus? { session.openBoard }
 
     func keepBoard(_ board: BoardStatus) { session.keepBoard(board) }
+
+    func handOver(to mode: ExecutionMode) -> KeptWork { session.handOver(to: mode) }
+
+    func keep(_ work: KeptWork) { session.keep(work) }
+
+    // The standing alerts (Kit's `Session+Alerts`).
+
+    var alerts: [AlertSummary] { session.alerts }
+
+    func removeAlert(_ id: Int) { session.removeAlert(id) }
+
+    func showHelp() { session.showHelp() }
+
+    func removeAllAlerts() { session.removeAllAlerts() }
 
     // Who is speaking (Kit's `Session+Speaker`). The download is asked for by `OwnerVoiceModel.startDownload()` only.
 

@@ -9,6 +9,8 @@
 // 30 s timeout. `pause()` when the panel opens, `resume()` when it closes; the budget checks between
 // actions read the same paused-aware clock (`now()`), so they agree with the watchdog.
 //
+// Nor does the time the Mac slept count: on waking the task goes on with what it had left.
+//
 // The limit is for a task left to itself: what the owner says to it while it runs starts the time again (`renew()`).
 //
 // It polls every `watchdogPollMs` of real time (not through `SessionTiming.sleep`), so tests decide by
@@ -25,15 +27,23 @@ final class TurnWatchdog: @unchecked Sendable {
         var stopped = false
     }
 
+    /// The session clock with the time asleep taken out.
     private let clock: @Sendable () -> Date
     private let state = LockedState(State())
 
     private let startedAt: Date
 
-    /// `startedAt`: nil is now.
-    init(clock: @escaping @Sendable () -> Date, startedAt: Date? = nil) {
-        self.clock = clock
+    /// `startedAt`: nil is now. `asleep`: the seconds the Mac has slept so far, since any moment.
+    init(clock: @escaping @Sendable () -> Date, startedAt: Date? = nil, asleep: @escaping @Sendable () -> TimeInterval = { 0 }) {
+        let before = asleep()
+        self.clock = { clock().addingTimeInterval(before - asleep()) }
         self.startedAt = startedAt ?? clock()
+    }
+
+    /// The seconds the Mac has slept since it was started: one of these clocks stops meanwhile, the other does not.
+    static let secondsAsleep: @Sendable () -> TimeInterval = {
+        let (all, awake) = (clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW), clock_gettime_nsec_np(CLOCK_UPTIME_RAW))
+        return Double(all > awake ? all - awake : 0) / 1_000_000_000
     }
 
     /// From now on `now()` counts as if the turn had just started.

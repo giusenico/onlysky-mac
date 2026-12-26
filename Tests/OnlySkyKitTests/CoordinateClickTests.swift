@@ -138,6 +138,17 @@ struct LivePointClickTests {
         }
     }
 
+    @Test("In a pane of System Settings where nothing can be lost, an unidentified point runs", arguments: [("Aspetto", 0), ("Privacy e sicurezza", 1)])
+    func harmlessPane(_ title: String, asked: Int) async {
+        let actor = WebSample.actor(live: [])
+        let table = WebSample.snapshot(bundleID: "com.apple.systempreferences", app: "Impostazioni di Sistema")
+        let pane = UISnapshot(appName: table.appName, bundleID: table.bundleID, windowTitle: title, elements: table.elements, takenAt: table.takenAt)
+        let harness = visionHarness(planner: FakePlanner([.perform(WebSample.point)]), reader: FakeReader(pane), actor: actor, profile: .relaxed)
+        await harness.run(Sample.modelUtterance)
+        #expect(harness.confirmer.asked.count == asked)
+        #expect(actor.performed == (asked == 0 ? [WebSample.point] : []))
+    }
+
     @Test("A point the table identifies needs no hit-test and keeps the platform's row check")
     func tableIdentified() async {
         let actor = WebSample.actor(live: [WebSample.search])
@@ -376,7 +387,7 @@ struct PlannerEndingTests {
 
     @Test("Every ending leaves a visible line", arguments: [
         PlannerEnding.endedWithoutReply, .truncated, .paused, .refused, .contextFull, .unexpectedStop, .idleTurns, .screenshotLoop,
-        .stillWaiting, .twoDenials,
+        .stillWaiting, .twoDenials, .unreachable,
     ])
     func everyEndingVisible(_ ending: PlannerEnding) async {
         let outcome: PlannerOutcome = ending == .endedWithoutReply ? .done(summary: nil) : .stopped("Mi sono fermato.")

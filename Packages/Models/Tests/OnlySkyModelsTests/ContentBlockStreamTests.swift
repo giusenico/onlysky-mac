@@ -42,6 +42,7 @@ struct ContentBlockStreamTests {
             switch event {
             case .event(let inner): plain.append(inner)
             case .contentBlock(let block): blocks.append(block)
+            case .callStarted: break
             }
         }
         return (plain, blocks)
@@ -75,6 +76,21 @@ struct ContentBlockStreamTests {
         let firstTool = try #require(events.firstIndex(of: .event(.toolUse(id: "toolu_1", name: "key", inputJSON: Self.keyInput))))
         #expect(events[firstTool + 1] == .contentBlock(Self.expectedBlocks[2]))
         #expect(events.first == .contentBlock(Self.expectedBlocks[0]))
+    }
+
+    @Test("a tool call is announced by its name as soon as it begins, before its input; other blocks are not")
+    func callStarted() async throws {
+        let http = FakeHTTP([.open(SSE.messageStart(model: "claude-sonnet-5-5") + SSE.thinkingBlock(index: 0) + SSE.textBlockStart(index: 1)
+            + SSE.textDelta("Apro.", index: 1) + SSE.blockStop(index: 1)
+            + SSE.toolsetToolUse(id: "toolu_1", name: "key", input: Self.keyInput, index: 2) + SSE.toolUseStart(id: "toolu_2", name: "ask_user", index: 3))])
+        var events: [ResponseStreamEvent] = []
+        for try await event in makeClient(http).streamWithContentBlocks(request()) {
+            events.append(event)
+            if event == .callStarted(name: "ask_user", toolset: nil) { http.finish(SSE.blockStop(index: 3) + SSE.messageDelta(stop: "tool_use", output: 1) + SSE.messageStop) }
+        }
+        let first = try #require(events.firstIndex(of: .callStarted(name: "key", toolset: "computer")))
+        #expect(events[first + 1] == .event(.toolUse(id: "toolu_1", name: "key", inputJSON: Self.keyInput)))
+        #expect(events.count { if case .callStarted = $0 { true } else { false } } == 2)
     }
 
     @Test("the same blocks however the bytes are chunked", arguments: [1, 5, 17, 64])

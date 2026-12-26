@@ -20,24 +20,16 @@ public enum MicrophoneSignals {
         inputDevice: (@escaping @Sendable () -> Void) -> @Sendable () -> Void
     ) -> AsyncStream<Void> {
         let (stream, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
-        let signals = [
+        let observer = SignalObserver([
             (workspace, NSWorkspace.didWakeNotification), (workspace, NSWorkspace.sessionDidBecomeActiveNotification),
             (distributed, Notification.Name("com.apple.screenIsUnlocked")),
-        ]
-        let observers = signals.map { center, name in
-            Observer(center: center, token: center.addObserver(forName: name, object: nil, queue: nil) { _ in continuation.yield() })
-        }
+        ]) { continuation.yield() }
         let stopWatching = inputDevice { continuation.yield() }
         continuation.onTermination = { _ in
-            observers.forEach { $0.center.removeObserver($0.token) }
+            observer.stop()
             stopWatching()
         }
         return stream
-    }
-
-    private struct Observer: @unchecked Sendable {
-        let center: NotificationCenter
-        let token: any NSObjectProtocol
     }
 }
 

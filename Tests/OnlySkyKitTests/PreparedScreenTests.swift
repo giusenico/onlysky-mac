@@ -18,10 +18,12 @@ private let captureMs = 120
 private final class TimedCapturer: FakeCapturer, @unchecked Sendable {
     private let clock: Locked<Date>
     private let hold: Latch?
+    private let displays: Locked<DisplayLayout>
     let cancelled = Locked(0)
 
-    init(clock: Locked<Date>, hold: Latch?, fails: Bool) {
+    init(clock: Locked<Date>, hold: Latch?, fails: Bool, displays: Locked<DisplayLayout>) {
         self.clock = clock
+        self.displays = displays
         self.hold = hold
         super.init(frame: fails ? nil : PlannerSample.frame)
     }
@@ -31,7 +33,11 @@ private final class TimedCapturer: FakeCapturer, @unchecked Sendable {
         if captures == 1, let hold { await hold.wait() }
         if Task.isCancelled { cancelled.withLock { $0 += 1 } }
         clock.withLock { $0 = $0.addingTimeInterval(Double(captureMs) / 1_000) }
-        return frame
+        // Always of the main display: where the window goes afterwards is up to the test.
+        return CapturedFrame(
+            jpeg: frame.jpeg, pixelWidth: frame.pixelWidth, pixelHeight: frame.pixelHeight, pointsPerPixel: frame.pointsPerPixel,
+            takenAt: frame.takenAt, displays: displays.current
+        )
     }
 }
 
@@ -66,12 +72,15 @@ struct PreparedScreenTests {
         let front = Locked(PlannerSample.snapshot())
         let secure = Locked(false)
         let startedAt = Locked<Date?>(nil)
+        let displays = Locked(DisplayLayout([PlannerSample.mainDisplay]))
+        let window = Locked(CGRect(x: 0, y: 0, width: 520, height: 320))
     }
 
     private struct FrontOf: FrontWindowLocating {
         let front: Locked<UISnapshot>
+        let window: Locked<CGRect>
         func frontWindow() async -> FrontWindow? {
-            FrontWindow(bundleID: front.current.bundleID, appName: front.current.appName, frame: CGRect(x: 0, y: 0, width: 520, height: 320))
+            FrontWindow(bundleID: front.current.bundleID, appName: front.current.appName, frame: window.current)
         }
     }
 
@@ -94,7 +103,7 @@ struct PreparedScreenTests {
         responder: FakeResponder? = FakeResponder([.text("Bene.")]), thinking: @escaping @Sendable (Mac, FakeCapturer) async -> Void = { _, _ in }
     ) async throws -> Setup {
         let clock = mac.clock
-        let capturer = TimedCapturer(clock: clock, hold: hold, fails: fails)
+        let capturer = TimedCapturer(clock: clock, hold: hold, fails: fails, displays: mac.displays)
         let judge = TimedJudge(verdict, clock: clock) { await thinking(mac, capturer) }
         let planner = FakePlanner([.call { mac.startedAt.withLock { $0 = clock.current } }] + steps, outcome: .done(summary: "Ecco."))
         let ledger = MonthlyLedger(
@@ -107,10 +116,11 @@ struct PreparedScreenTests {
                 clock.withLock { $0 = $0.addingTimeInterval(Double(tableMs) / 1_000) }
                 return mac.front.current
             },
-            escalation: testEscalation(planner, runner: testRunner(TestLauncher(), tasksRoot: makeTasksRoot())), clock: clock,
+            escalation: testEscalation(planner, runner: testRunner(TestLauncher(), tasksRoot: makeTasksRoot()), displays: { mac.displays.current }),
+            clock: clock,
             monthlyLedger: capped ? ledger : nil, monthlyCapUSD: capped ? 0 : nil, spokenReplies: false, capturer: capturer, responder: responder,
             secureInput: SecureInputProbe { mac.secure.current }, plannerObservations: observations,
-            frontWindow: knowsFront ? FrontOf(front: mac.front) : nil
+            frontWindow: knowsFront ? FrontOf(front: mac.front, window: mac.window) : nil
         )
         return Setup(rig: rig, capturer: capturer, planner: planner, judge: judge, mac: mac)
     }
@@ -199,7 +209,30 @@ struct PreparedScreenTests {
         #expect(screen.screenText == ObservationText.render(what == "app" ? other : PlannerSample.snapshot()))
     }
 
-    @Test("Never made ready: an excluded app, a window off the main display, secure input, an empty table", arguments: ["excluded", "display", "secure", "empty"])
+    @Test("The window went to another display, or a display came or went: that picture is not of where the window is, or its place is unknown", arguments: [
+        "moved", "plugged", "unplugged", "stayed",
+    ])
+    func otherDisplay(what: String) async throws {
+        let (main, right) = (PlannerSample.mainDisplay, CGRect(x: 1_280, y: 0, width: 1_920, height: 1_080))
+        let mac = Mac()
+        if what != "plugged" { mac.displays.withLock { $0 = DisplayLayout([main, right]) } }
+        let setup = try await setup(mac: mac) { mac, capturer in
+            await Self.ready()(mac, capturer)
+            switch what {
+            case "moved": mac.window.withLock { $0 = CGRect(x: 1_500, y: 100, width: 520, height: 320) }
+            case "plugged": mac.displays.withLock { $0 = DisplayLayout([main, right]) }
+            case "unplugged": mac.displays.withLock { $0 = DisplayLayout([main]) }
+            default: mac.window.withLock { $0 = CGRect(x: 100, y: 100, width: 520, height: 320) } // moved, on the same one
+            }
+        }
+        await setup.rig.hear(0)
+        #expect(await finished(setup))
+        #expect(setup.capturer.captures == (what == "stayed" ? 1 : 2))
+        let screen = try #require(setup.planner.observations.first ?? nil)
+        #expect(screen.frame.displays == mac.displays.current)
+    }
+
+    @Test("Never made ready: an excluded app, a window off the screen, secure input, an empty table", arguments: ["excluded", "display", "secure", "empty"])
     func never(what: String) async throws {
         let mac = Mac()
         switch what {

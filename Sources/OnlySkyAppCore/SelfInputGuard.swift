@@ -6,6 +6,7 @@
 // top-level command), or flip the mode. So the host checks the event behind every menu opening, menu
 // action and command submit (`NSApp.currentEvent?.cgEvent`): an event carrying Platform's synthetic marker
 // or posted by OnlySky's own process is refused. Guarded actions also refuse when no event can be read.
+// The press on the icon itself is judged apart (`iconVerdict`): its event tells nothing of who pressed.
 //
 // Deliberately NOT the approval panel's HID allowlist: events from other programs (automation tools,
 // remote control, accessibility devices) stay accepted here, so the menu is usable with any input device.
@@ -61,24 +62,50 @@ public enum SelfInputGuard {
         if origin.sourcePID == ownPID { return .ownProcess }
         return .accepted
     }
+
+    /// How long OnlySky's own press on the icon can take to come back to it.
+    static let ownPressSeconds: TimeInterval = 2
+
+    /// Room around the icon: its place is the one macOS last told.
+    static let iconMargin: CGFloat = 8
+
+    /// A press on the icon in the menu bar. macOS draws the bar in a process of its own and hands the press over as an event made inside
+    /// OnlySky: its pid is always OnlySky's, whoever pressed, and the marker is gone. So the question is whether OnlySky has just pressed there.
+    /// `icon` as `OwnPress.point`; nil: not known, and any press of OnlySky's counts.
+    public static func iconVerdict(_ origin: InputOrigin?, icon: CGRect?, lastOwnPress: OwnPress?, now: TimeInterval) -> SelfInputVerdict {
+        if origin?.sourceUserData == SyntheticEventMarker.userData { return .synthetic }
+        guard let lastOwnPress, now - lastOwnPress.at < ownPressSeconds else { return .accepted }
+        guard let icon else { return .ownProcess }
+        return icon.insetBy(dx: -iconMargin, dy: -iconMargin).contains(lastOwnPress.point) ? .ownProcess : .accepted
+    }
 }
 
-/// What the status-bar menu can do, and how strictly each is checked.
+/// What the panel under the menu-bar icon can do, and how strictly each is checked.
 public enum StatusMenuAction: String, CaseIterable, Sendable {
     case open, submit, stop, chooseDryRun, chooseAct, onboarding, settings, journal, quit
     /// «Ascolto continuo»: can open the microphone for good.
     case continuousListening
     /// «Ascolta solo me»: changes who may command.
     case onlyOwner
+    /// «Avvisi»: takes away what the owner asked to be told, or done.
+    case removeAlert
     /// «Ultima risposta»: only shows the last reply's text.
     case lastReply
+    /// «Cosa dire»: only shows sentences.
+    case help
+    /// «Lavagna»: it listens from then on.
+    case board
+    /// The end of one background task.
+    case stopTask
+    /// The settings, for the missing API key.
+    case apiKey
 
     /// Guarded: anything that starts a command, changes the mode, stops or quits OnlySky, or opens the
     /// settings. Opening the menu, the permissions window and the journal folder are standard.
     public var sensitivity: InputSensitivity {
         switch self {
-        case .submit, .stop, .chooseDryRun, .chooseAct, .settings, .quit, .continuousListening, .onlyOwner: return .guarded
-        case .open, .onboarding, .journal, .lastReply: return .standard
+        case .submit, .stop, .chooseDryRun, .chooseAct, .settings, .quit, .continuousListening, .onlyOwner, .removeAlert, .board, .stopTask, .apiKey: return .guarded
+        case .open, .onboarding, .journal, .lastReply, .help: return .standard
         }
     }
 }

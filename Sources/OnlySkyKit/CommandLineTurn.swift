@@ -130,10 +130,10 @@ public enum CommandLineTurn {
         }
     }
 
-    /// `stop()`, then waits until a background task it cancelled has ended (its process terminated).
+    /// `stop()`, then waits until the background tasks it cancelled have ended (their processes terminated).
     static func stopWaitingForBackground(_ session: Session) async {
-        let job = session.shared.withLock { $0.background }
+        let jobs = session.shared.withLock { $0.background }
         session.stop()
-        await job?.ended()
+        for job in jobs { await job.ended() }
     }
 }

@@ -15,9 +15,12 @@ public enum StreamEvent: Equatable, Sendable {
 }
 
 /// One event of `ClaudeClient.streamWithContentBlocks(_:)`: every `StreamEvent` of `stream(_:)`, in the
-/// same order, plus each content block of the response once it is complete.
+/// same order, plus the start of each tool call and each content block of the response once it is complete.
 public enum ResponseStreamEvent: Equatable, Sendable {
     case event(StreamEvent)
+    /// The model has begun to write a client tool call: its name and `toolset_name`, before any of its input. Only a hint of what
+    /// is coming: the call is there with its `contentBlock`, or never if the stream is cut.
+    case callStarted(name: String, toolset: String?)
     /// A complete assistant content block exactly as the API built it: `text`, `tool_use` (full `input`,
     /// `toolset_name` and any other field it carries), `thinking` with its `signature`,
     /// `redacted_thinking`, or a block type this code does not know. Emitted right after the events of
@@ -35,6 +38,7 @@ struct StreamAssembler {
     private var inputTokens = 0
     private var cacheReadTokens = 0
     private var cacheWriteTokens = 0
+    private var cacheWriteHourTokens = 0
     private var outputTokens = 0
     private var stopReason: String?
     private var toolBlocks: [Int: ToolBlock] = [:]
@@ -43,6 +47,7 @@ struct StreamAssembler {
     private let capturesBlocks: Bool
     private var openBlocks: [Int: RawBlock] = [:]
     private var completedBlocks: [JSONValue] = []
+    private var startedCalls: [(name: String, toolset: String?)] = []
 
     private struct ToolBlock {
         let id: String
@@ -62,12 +67,19 @@ struct StreamAssembler {
         return completedBlocks
     }
 
+    /// Tool calls begun since the last call (always empty unless `capturesBlocks`).
+    mutating func takeStartedCalls() -> [(name: String, toolset: String?)] {
+        defer { startedCalls = [] }
+        return startedCalls
+    }
+
     var usage: Usage {
         Usage(
             model: model,
             inputTokens: inputTokens,
             cacheReadTokens: cacheReadTokens,
             cacheWriteTokens: cacheWriteTokens,
+            cacheWriteHourTokens: cacheWriteHourTokens,
             outputTokens: outputTokens
         )
     }
@@ -96,6 +108,7 @@ struct StreamAssembler {
             }
             if capturesBlocks, case .object(let fields) = try decode(RawBlockStartPayload.self, data).contentBlock {
                 openBlocks[payload.index] = RawBlock(fields: fields)
+                if let name = toolBlocks[payload.index]?.name { startedCalls.append((name, fields["toolset_name"]?.stringValue)) }
             }
             return []
         case "content_block_delta":
@@ -143,6 +156,7 @@ struct StreamAssembler {
         if let value = usage.inputTokens { inputTokens = max(0, value) }
         if let value = usage.cacheReadInputTokens { cacheReadTokens = max(0, value) }
         if let value = usage.cacheCreationInputTokens { cacheWriteTokens = max(0, value) }
+        if let value = usage.cacheCreation?.hourTokens { cacheWriteHourTokens = max(0, value) }
         if let value = usage.outputTokens { outputTokens = max(0, value) }
     }
 
@@ -229,12 +243,20 @@ struct UsagePayload: Decodable {
     let outputTokens: Int?
     let cacheCreationInputTokens: Int?
     let cacheReadInputTokens: Int?
+    let cacheCreation: CacheCreation?
+
+    /// How long what was written lasts.
+    struct CacheCreation: Decodable {
+        let hourTokens: Int?
+        private enum CodingKeys: String, CodingKey { case hourTokens = "ephemeral_1h_input_tokens" }
+    }
 
     private enum CodingKeys: String, CodingKey {
         case inputTokens = "input_tokens"
         case outputTokens = "output_tokens"
         case cacheCreationInputTokens = "cache_creation_input_tokens"
         case cacheReadInputTokens = "cache_read_input_tokens"
+        case cacheCreation = "cache_creation"
     }
 }
 

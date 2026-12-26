@@ -87,7 +87,7 @@ struct PlannerEscalationTests {
         let harness = plannerHarness(planner: planner, confirm: approved, scorer: scorer)
         await harness.run(Sample.modelUtterance)
 
-        #expect(harness.confirmer.asked.map(\.reason) == ["elemento sconosciuto alle coordinate"])
+        #expect(harness.confirmer.asked.map(\.reason) == ["clic in un punto che non riconosco"])
         #expect(scorer.received.isEmpty)
         if approved {
             #expect(harness.actor.performed == [PlannerSample.nowhere])
@@ -196,7 +196,7 @@ struct PlannerEscalationTests {
         #expect(harness.actor.performed.count == 2)
         #expect(planner.results.prefix(2).allSatisfy { $0 == .performed(.ok) })
         #expect(planner.results.dropFirst(2).allSatisfy(isStopped))
-        #expect(harness.events.spoken.last == "Limite di spesa di $0.50 per esecuzione raggiunto: mi fermo dopo 2 azioni eseguite. Di' «continua» per riprendere.")
+        #expect(harness.events.spoken.last == "Raggiunta la spesa massima per un compito ($0,50): mi fermo dopo 2 azioni eseguite. Di' «continua» per riprendere.")
         #expect(harness.events.spoken.first == plannerStart && harness.events.spoken.count == 2)
         #expect(harness.events.failures.isEmpty)
     }
@@ -214,7 +214,7 @@ struct PlannerEscalationTests {
         await harness.run(Sample.modelUtterance)
 
         #expect(capturer.captures == 1)
-        #expect(harness.events.spoken.last == "Limite di 300 s per esecuzione raggiunto: mi fermo, nessuna azione eseguita. Di' «continua» per riprendere.")
+        #expect(harness.events.spoken.last == "Il tempo per un compito è finito (5 minuti): mi fermo, nessuna azione eseguita. Di' «continua» per riprendere.")
         #expect(harness.events.failures.isEmpty)
     }
 
@@ -459,8 +459,8 @@ struct PlannerEscalationTests {
         #expect(harness.events.spoken == [plannerStart])
     }
 
-    @Test("Frontmost window wholly on another display → nothing captured, the planner never starts")
-    func windowOnOtherDisplayRefused() async {
+    @Test("Frontmost window on no display → nothing captured, the planner never starts")
+    func windowOffScreenRefused() async {
         let capturer = FakeCapturer(frame: PlannerSample.frame)
         let planner = FakePlanner([.capture])
         let elsewhere = PlannerSample.elements.map { item in
@@ -472,18 +472,18 @@ struct PlannerEscalationTests {
 
         #expect(capturer.captures == 0)
         #expect(planner.runs.isEmpty)
-        #expect(harness.events.failures == [Messages.windowOffMainDisplay])
+        #expect(harness.events.failures == [Messages.windowOffScreen])
     }
 
     @Test("A window across two displays, or an empty table, passes the display check (empty tables are refused separately)")
     func displayCheckEdges() {
-        let display = PlannerSample.mainDisplay
+        let display = DisplayLayout([PlannerSample.mainDisplay])
         let across = PlannerSample.snapshot(elements: [element(1, "AXButton", "A", x: 1_250, y: 10, width: 100, height: 30)])
         let empty = PlannerSample.snapshot(elements: [])
         let away = PlannerSample.snapshot(elements: [element(1, "AXButton", "A", x: -900, y: 10, width: 100, height: 30)])
-        #expect(!CaptureGuard.isOffDisplay(across, display))
-        #expect(!CaptureGuard.isOffDisplay(empty, display))
-        #expect(CaptureGuard.isOffDisplay(away, display))
+        #expect(!CaptureGuard.isOffScreen(across, display))
+        #expect(!CaptureGuard.isOffScreen(empty, display))
+        #expect(CaptureGuard.isOffScreen(away, display))
     }
 
     @Test("Model text is only spoken: a summary that looks like commands is never run, routed or parsed")

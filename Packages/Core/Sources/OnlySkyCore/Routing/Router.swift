@@ -45,7 +45,7 @@ public struct Router: Sendable {
         self.minActionableElements = minActionableElements
     }
 
-    /// Order: stop → background request → instant grammar → web search → unique element → executor (enough enabled,
+    /// Order: stop → background request → instant grammar → web search → a browser's tab by number → the app in front to close → unique element → what is certain only in the app in front (its window, a call, words to find) → executor (enough enabled,
     /// interactive elements) → planner. An utterance with no words routes to `.stop`: nothing to do, and
     /// no model is called for it. Pass `whileRunning: true` while a task runs: "annulla"/"cancel" then stop
     /// it instead of being Undo. `opensByItself`: false when a model is to pick the app (`PreferencePhrases.mayPickApp`): no instant
@@ -55,14 +55,40 @@ public struct Router: Sendable {
             return .stop
         }
         if let task = Self.backgroundTask(utterance) { return .background(task) }
-        if let actions = grammar.match(utterance), opensByItself || !actions.contains(where: { if case .open = $0 { true } else { false } }) {
-            return .instant(actions)
+        if let actions = grammar.match(utterance), opensByItself || !actions.contains(where: { if case .open = $0 { true } else { false } }),
+           let fitting = Self.fitting(actions, to: utterance, in: snapshot) {
+            return .instant(fitting)
         }
         if opensByItself, let query = grammar.webSearch(utterance) { return .webSearch(query) }
         guard let snapshot else { return .planner }
+        if SafetyPolicy.matches(snapshot.bundleID, anyOf: SafetyPolicy.defaultBrowserBundleIDs), let tab = grammar.numberedTab(utterance) { return .instant([tab]) }
+        if QuitRequest.isWhole(utterance, front: snapshot) { return .instant([.key(KeyChord(modifiers: [.cmd], key: "q"))]) }
         if let match = matcher.match(utterance, in: snapshot) { return .element(match) }
+        if let actions = FrontAppPhrases.actions(utterance, in: snapshot) ?? FindInPage.actions(utterance, in: snapshot) { return .instant(actions) }
+        if let route = CallPhrases.route(utterance, in: snapshot) { return route }
         let actionable = snapshot.elements.lazy.filter(ElementRoles.isActionable).count
         return actionable >= minActionableElements ? .executor : .planner
+    }
+
+    /// What `actions` come to on the screen in front, or nil when they are not for it: a control has the very name of the key («premi
+    /// Spazio»), or there is no text around the cursor to write in or correct (`EditPhrases`).
+    private static func fitting(_ actions: [Action], to utterance: String, in snapshot: UISnapshot?) -> [Action]? {
+        guard let snapshot, case .key(let chord)? = actions.first else { return actions }
+        if KeyPhrases.namesKeys(TextNormalizer.words(utterance)) {
+            guard actions.count == 1, chord.modifiers.isEmpty else { return actions }
+            let names = EnglishLabel.queries(utterance) ?? ElementMatcher.labelQuery(utterance).map { [$0] } ?? []
+            let isControl = snapshot.elements.contains { ElementRoles.isActionable($0) && names.contains(TextNormalizer.normalize($0.label)) }
+            return isControl ? nil : actions
+        }
+        if actions == PagePhrases.printing, SafetyPolicy.matches(snapshot.bundleID, anyOf: SafetyLexicon.editorBundleIDs.union(["com.apple.finder"])) { return nil }
+        if actions == PagePhrases.top || actions == PagePhrases.bottom { return PagePhrases.ends(actions, in: snapshot) }
+        guard EditPhrases.needText(actions) else { return actions }
+        guard let focused = snapshot.elements.first(where: \.focused), SafetyLexicon.isTextInput(focused), !focused.secure else { return nil }
+        guard actions.allSatisfy({ $0 == EditPhrases.lineBreak[0] }) else { return actions }
+        if SafetyPolicy.matches(snapshot.bundleID, anyOf: EditPhrases.chatsWithLineBreak) { return actions.flatMap { _ in EditPhrases.chatLineBreak } }
+        // The key a dictation would press there: ⇧↩ runs the cell of a notebook, and ↩ sends the only line of a form.
+        let context = GateContext(utterance: "", appName: snapshot.appName, bundleID: snapshot.bundleID, pageHost: snapshot.pageHost, windowTitle: snapshot.windowTitle)
+        return SafetyGate().lineBreak(in: focused, context: context).map { key in actions.map { _ in .key(key) } }
     }
 
     // MARK: - Background requests
@@ -75,11 +101,13 @@ public struct Router: Sendable {
     private static let tellingPattern = #"^(there|it|that|this|you can (hear|see)|i (can )?(hear|see)|we (can )?(hear|see))\b(?![’']?s? go\b)"#
 
     /// "in background riordina i download", "con calma …", "in the background …" → the task text, as
-    /// spoken, without trailing sentence punctuation. Only a leading marker counts: "metti musica in
-    /// sottofondo" or "scorri giù con calma" are ordinary requests. Nil if nothing follows the marker.
+    /// spoken, without trailing sentence punctuation. At the end of the sentence a marker counts less (`trailingBackgroundTask`): "metti
+    /// musica in sottofondo" or "scorri giù con calma" are ordinary requests. Nil if nothing follows the marker.
     static func backgroundTask(_ utterance: String) -> String? {
         let options: String.CompareOptions = [.regularExpression, .caseInsensitive]
-        guard let marker = utterance.range(of: prefixPattern, options: options) ?? utterance.range(of: noRushPattern, options: options) else { return nil }
+        guard let marker = utterance.range(of: prefixPattern, options: options) ?? utterance.range(of: noRushPattern, options: options) else {
+            return trailingBackgroundTask(utterance)
+        }
         var text = String(utterance[marker.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
         // "In the background there is a dog": it tells, it asks for nothing.
         guard text.range(of: tellingPattern, options: options) == nil else { return nil }

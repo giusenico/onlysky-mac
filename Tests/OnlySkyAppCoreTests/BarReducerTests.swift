@@ -48,6 +48,14 @@ struct BarMomentTests {
         #expect(content == BarContent(mark: .thinking, utterance: "«scorri giù»", text: "Ci penso…", emphasis: .quiet, detail: "Chiedo al modello…"))
     }
 
+    @Test("What it thinks with is said while it thinks, not under everything that follows")
+    func routeNoteOnlyThinking() {
+        let thinking: [SessionEvent] = [.heard("prenota il volo"), .state(.thinking), .routed(.planner)]
+        #expect(barContent(thinking)?.detail == "Guardo lo schermo")
+        #expect(barContent(thinking + [.state(.acting), .willPerform(.open(app: "Safari"), frame: nil)], mode: .act)?.detail == nil)
+        #expect(barContent(thinking + [.state(.awaitingConfirmation)])?.detail == nil)
+    }
+
     @Test("Acting in agisci: the sentence and the action line, replacing itself; ✓ when it went through")
     func actingAct() {
         let events: [SessionEvent] = [.heard("apri Firefox"), .state(.acting), .willPerform(.open(app: "Firefox"), frame: nil)]
@@ -156,7 +164,7 @@ struct BarMessageTests {
         for phase in [VoicePreparationModel.Phase.notPrepared, .failed("rete assente")] {
             let state = reduceBar([.voice(.preparing)], phase: phase)
             #expect(state.message == BarMessage(kind: .warning, text: "Voce non scaricata",
-                                                detail: "Scaricala da «Altro › Permessi e voce…»; intanto scrivi i comandi dal menu."))
+                                                detail: "Scaricala da «⋯ › Permessi e voce…»; intanto scrivi i comandi dal menu."))
             #expect(state.voice == .preparing)
         }
         for phase in [VoicePreparationModel.Phase.preparing, .ready, nil] {
@@ -186,7 +194,7 @@ struct BarMessageTests {
         let thinking = reduceBar([.heard("apri"), .state(.thinking)])
         func noted(_ state: BarState) -> BarState {
             var next = state
-            next.queuedNote = "Ignorato: bla"
+            next.overheard = "bla"
             return next
         }
         #expect(reduceBar([.ignoredSpeech("bla")], from: thinking) == noted(thinking))
@@ -196,7 +204,7 @@ struct BarMessageTests {
         #expect(reduceBar([.ignoredSpeech("bla")], from: lingering) == noted(lingering))
         let replying = reduceBar([.spoke("Fatto.")])
         #expect(reduceBar([.ignoredSpeech("bla")], from: replying) == noted(replying))
-        let kitLongest = "«\(String(repeating: "x", count: 80))…» — troppe frasi dubbie nell'ultimo minuto, non chiedo al modello"
+        let kitLongest = "«\(String(repeating: "x", count: 80))…» — troppe frasi dubbie nell'ultimo minuto, lascio stare questa"
         #expect(reduceBar([.ignoredSpeech(kitLongest)]).message?.text == "Ignorato: " + kitLongest)
         let long = reduceBar([.ignoredSpeech(String(repeating: "x", count: 600))]).message?.text ?? ""
         #expect(long.count <= "Ignorato: ".count + BarReducer.maxIgnored + 1)
@@ -217,7 +225,7 @@ struct BarHoldEscapeTests {
 
     @Test("Cancelled during a background task: back to the task's line")
     func cancelledDuringBackground() {
-        #expect(barContent([.state(.listening), .state(.background)])?.text == "Compito in background")
+        #expect(barContent([.state(.listening), .state(.background)])?.text == "Al lavoro in background")
         #expect(barContent([.state(.listening), .heard("x"), .state(.background)])?.text == "In background")
     }
 

@@ -29,7 +29,7 @@ final class HangingExecutor: ActionLineStreaming, @unchecked Sendable {
 
 @Suite("Turn watchdog")
 struct TurnWatchdogTests {
-    static let limitMessage = "Limite di 300 s per esecuzione raggiunto: mi fermo, nessuna azione eseguita. Di' «continua» per riprendere."
+    static let limitMessage = "Il tempo per un compito è finito (5 minuti): mi fermo, nessuna azione eseguita. Di' «continua» per riprendere."
 
     @Test("A planner request hanging past 300 s → the turn is cancelled with the limit message; nothing runs afterwards")
     func plannerRequestHangs() async {
@@ -98,6 +98,37 @@ struct TurnWatchdogTests {
         #expect(harness.actor.performed == [PlannerSample.onElimina, .scroll(.down, amount: 2)])
         #expect(harness.events.failures.isEmpty)
         #expect(harness.events.spoken == [plannerStart, "Fatto."])
+    }
+
+    @Test("The time the Mac slept does not count, with the panel up or not; the rest does")
+    func asleep() async {
+        let (clock, slept) = (Locked(Date(timeIntervalSince1970: 1_000_000)), Locked(500.0))
+        let watchdog = TurnWatchdog(clock: { clock.current }, asleep: { slept.current })
+        let start = watchdog.now()
+        let expired = Latch()
+        watchdog.start(from: start, limitSeconds: 300, pollMs: 1) { expired.signal() }
+        defer { watchdog.stop() }
+        func pass(_ seconds: Double, asleep: Bool = false) {
+            if asleep { slept.withLock { $0 += seconds } }
+            clock.withLock { $0 += seconds }
+        }
+        pass(10)
+        pass(3_600, asleep: true)
+        #expect(watchdog.now().timeIntervalSince(start) == 10)
+        watchdog.pause()
+        pass(20)
+        pass(3_600, asleep: true)
+        watchdog.resume()
+        #expect(watchdog.now().timeIntervalSince(start) == 10 && !expired.isOpen)
+        pass(291)
+        #expect(await eventually { expired.isOpen })
+    }
+
+    @Test("The Mac's own count of the time asleep stands still while it is awake")
+    func secondsAsleep() {
+        // Two clocks, read one after the other: on a busy Mac they differ by that much.
+        let first = TurnWatchdog.secondsAsleep()
+        #expect(first >= 0 && abs(TurnWatchdog.secondsAsleep() - first) < 1)
     }
 
     @Test("The watchdog ends with its turn: later clock moves cancel nothing")

@@ -24,7 +24,9 @@ struct BarGuidanceTests {
         #expect(BarContent.Mark.yourTurn.tint == .teal)
         #expect(BarContent.Mark.yourTurn.name == "tocca a te")
         let others = BarContent.Mark.allCases.filter { $0 != .yourTurn }
-        #expect(!others.contains { $0.symbolName == "hand.point.up.left" || $0.tint == .teal })
+        #expect(!others.contains { $0.symbolName == "hand.point.up.left" })
+        // Its colour only with the other state in which OnlySky waits for the owner.
+        #expect(others.filter { $0.tint == .teal } == [.paused])
     }
 
     @Test("Waiting: «Tocca a te», the step sentence, the note under it")

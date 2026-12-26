@@ -126,6 +126,8 @@ public struct FrameSettler: ScreenSettling, ScreenChangeWaiting {
 
     private func sample(fine: Bool) async -> LumaFrame? {
         guard let frame = try? await capturer.captureFrame(maxLongEdge: fine ? Self.watchedLongEdge : sampleLongEdge) else { return nil }
-        return fine ? LumaFrame(jpeg: frame.jpeg, width: Self.watchedWidth, height: Self.watchedHeight) : LumaFrame(jpeg: frame.jpeg)
+        return fine
+            ? LumaFrame(jpeg: frame.jpeg, width: Self.watchedWidth, height: Self.watchedHeight, origin: frame.origin)
+            : LumaFrame(jpeg: frame.jpeg, origin: frame.origin)
     }
 }

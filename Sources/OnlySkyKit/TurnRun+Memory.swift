@@ -17,28 +17,35 @@ struct TurnProgress: Sendable {
     /// The planner stopped before finishing on its own (no reply, idle turns, a cut-off response…):
     /// «continua» picks the task up again, as after a limit. Carries what the note says about it.
     var incomplete: String?
+    /// The planner waits for Claude to answer again (`Messages.modelAway`): a limit that falls meanwhile says so.
+    var isModelAway = false
 
     var lines: [String] { entries.map(\.line) }
 }
 
 extension TurnRun {
     /// One action performed on the Mac: counted for the limit messages, summarized for the note.
-    func noteProgress(_ action: Action, target: UIElement?, dropTarget: UIElement? = nil) {
-        let entry = ActionSummary.entry(for: action, target: target, dropTarget: dropTarget)
+    func noteProgress(_ action: Action, target: UIElement?, dropTarget: UIElement? = nil, dropApp: String? = nil) {
+        let entry = ActionSummary.entry(for: action, target: target, dropTarget: dropTarget, dropApp: dropApp)
         progress.withLock { progress in
             progress.performed += 1
             if let entry { ActionSummary.append(entry, to: &progress.entries) }
+        }
+        // These leave nothing to undo: opening or scrolling something is how one looks at what a task did to a folder.
+        switch action {
+        case .open, .scroll, .wait, .say, .ask, .movePointer: break
+        default: session.forgetFolderUndo(folderUndoBefore)
         }
     }
 
     /// The limit's message with how far the turn got; the turn is then remembered as stopped by a limit.
     func limitMessage(_ breach: LimitBreach) -> String {
-        let performed = progress.withLock { progress -> Int in
+        let (performed, isModelAway) = progress.withLock { progress in
             progress.limitReached = true
             if progress.limit == nil { progress.limit = Self.limitName(breach) }
-            return progress.performed
+            return (progress.performed, progress.isModelAway)
         }
-        return Messages.limit(breach, session.limits, performed: performed)
+        return Messages.limit(breach, session.limits, performed: performed, modelAway: isModelAway)
     }
 
     /// How the turn ended, for the note. A refusal (the gate, or the owner at a confirmation) that ended
@@ -76,7 +83,7 @@ extension TurnRun {
             stoppedByLimit: resumable, endedAt: timing.now(),
             reply: memoryReply(ending), instructions: instructions.map(\.text), isRequest: !admission.isOnlyTalk,
             look: offersToLook || (admission == .look && resumable) ? utterance : nil,
-            closing: ending == .done && !offersToLook ? shownReply.flatMap(ReplyClosing.init(of:)) : nil
+            closing: ending == .done && !offersToLook ? shownReply.flatMap(ReplyClosing.init(of:)) : nil, isFromAlert: control.firedAlert != nil
         ))
     }
 

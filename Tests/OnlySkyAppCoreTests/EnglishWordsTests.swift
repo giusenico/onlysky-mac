@@ -55,6 +55,13 @@ struct EnglishActionTests {
         #expect(phrase(.drag(fromX: 1, fromY: 2, toX: 3, toY: 4, modifiers: []), Self.none) == "drag with the pointer")
         #expect(phrase(.type(element: 2, text: "hello"), field) == "type “hello” in “Search”")
         #expect(phrase(.scroll(.left, amount: 2), Self.none) == "scroll left by 2")
+        let press = Action.stroke(points: [StrokePoint(x: 1, y: 2)], holdMs: 900, smooth: false, modifiers: [])
+        let stroke = Action.stroke(points: [StrokePoint(x: 1, y: 2), StrokePoint(x: 30, y: 2)], holdMs: 0, smooth: false, modifiers: [])
+        #expect([line(press, Self.none), phrase(press, Self.none)] == ["Pressing and holding", "press and hold"])
+        #expect([line(stroke, Self.none), phrase(stroke, Self.none)] == ["Drawing a stroke", "draw a stroke"])
+        let hold = Action.holdKey(KeyChord(modifiers: [], key: "right"), ms: 900)
+        #expect([line(hold, Self.none), phrase(hold, Self.none)] == ["Holding down →", "hold down →"])
+        #expect(line(.scroll(.up, amount: 2, modifiers: [.cmd]), Self.none) == "Scrolling up while holding ⌘")
         let would = inEnglish { BarReducer.dryRunPrefix }
         #expect(would + phrase(.clickElement(1), Self.label) == "I would click “Bluetooth”")
     }
@@ -90,7 +97,7 @@ struct EnglishApprovalTests {
     @Test("«Send» when what is approved sends, whichever language the reason or the button is in", arguments: AppLanguage.allCases)
     func sends(interface: AppLanguage) {
         let send = interface == .italian ? "Invia" : "Send"
-        let confirm = interface == .italian ? "Conferma" : "Confirm"
+        let confirm = interface == .italian ? "Conferma" : "Approve"
         AppLanguage.$forced.withValue(interface) {
             #expect(prompt(label: "Send", reason: "the label says “send”").approveTitle == send)
             #expect(prompt(label: "Invia", reason: "l'etichetta contiene «invia»").approveTitle == send)
@@ -113,7 +120,8 @@ struct EnglishApprovalTests {
             #expect(typed.reasonText == "Reason: pasted text")
             let press = prompt(label: "Send", reason: "x")
             #expect(press.actionText == "Press “Send”")
-            #expect(press.targetText == "Item: “Send”")
+            #expect(press.targetText == nil)
+            #expect(prompt(.key(KeyChord(modifiers: [], key: "return")), label: "Message", reason: "x").targetText == "Item: “Message”")
             #expect(prompt(label: nil, reason: "x").actionText == "Press this item")
         }
     }

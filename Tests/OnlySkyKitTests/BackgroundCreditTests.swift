@@ -70,9 +70,9 @@ struct BackgroundCreditTests {
         process.emit(#"{"type":"result","subtype":"error_max_budget_usd","is_error":true,"session_id":"s1","total_cost_usd":10.02}"#)
         process.exit(1)
 
-        let budget = "Claude Code si è fermato: raggiunto il limite di spesa dell'attività."
-        #expect(await eventually { harness.events.spoken.contains(Messages.backgroundFailed(budget)) })
-        #expect(Messages.backgroundFailed(budget).hasSuffix(budget))
+        let budget = "Claude Code si è fermato: raggiunto il limite di spesa del compito."
+        #expect(await eventually { harness.events.spoken.contains(Messages.backgroundFailed("riordina i download", budget)) })
+        #expect(Messages.backgroundFailed("riordina i download", budget).hasSuffix(budget))
         #expect(harness.events.spoken.filter { $0.contains(budget) }.count == 1)
     }
 

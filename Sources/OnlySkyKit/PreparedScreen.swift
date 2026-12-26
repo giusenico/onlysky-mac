@@ -10,10 +10,10 @@
 // still running included, with the sentence that goes on, is dropped or turns out to be talk.
 //
 // Nothing is made ready for a sentence that is `.unsure`, while secure keyboard input is on, for an excluded app, for a window off the
-// main display or without elements (`CaptureGuard`), or when it cannot be told later whether the same app is in front. No model is
+// screen or without elements (`CaptureGuard`), or when it cannot be told later whether the same app is in front. No model is
 // asked ahead at the monthly cap, or more than `aheadRequestsPerMinute` times a minute.
 // The turn uses it only while it is at most `preparedScreenMaxAgeMs` old (`askedScreenMaxAgeMs` once the planner was asked), the same app
-// is in front and secure input is off; otherwise it looks again, as always. Actions are never judged on it: each has its own fresh table,
+// is in front, on the display it shows, and secure input is off; otherwise it looks again, as always. Actions are never judged on it: each has its own fresh table,
 // compared with what the model saw (`TurnRun+Act`).
 import Foundation
 import OnlySkyContract
@@ -89,13 +89,13 @@ struct PreparedObservation: Sendable {
 }
 
 extension Session {
-    /// `look` is what the screen shows as `text`, a certain or likely order, is over or nearly so. `opened`: the app already opened for it.
-    func prepareScreen(for text: String, look: ScreenLook, asksPlanner: Bool = false, opened: String? = nil) -> PreparedScreen? {
+    /// `look` is what the screen shows as `text`, a certain or likely order, is over or nearly so. `opened`: the step already taken for it.
+    func prepareScreen(for text: String, look: ScreenLook, asksPlanner: Bool = false, opened: Action? = nil) -> PreparedScreen? {
         let table = look.table
         let takesUp = plannerTakesUp(text, now: timing.now())
         guard let locator = deps.frontWindow, !deps.secureInput.isEnabled, !table.elements.isEmpty,
               !CaptureGuard.isExcluded(table.bundleID, by: neverLookedAt),
-              takesUp || !takesTalkRoute(text, whileRunning: false),
+              takesUp || !takesTalkRoute(text, whileRunning: false), DictationPhrases.opening(text) == nil,
               continuesLastTurn(text, now: timing.now()) || deps.router.grammar.trailingCommand(text) == nil
         else { return nil }
         let (now, limit) = (timing.now(), timing.aheadRequestsPerMinute)
@@ -112,12 +112,12 @@ extension Session {
         let asks = mayAsk()
         let (capturer, secureInput) = (deps.capturer, deps.secureInput)
         return PreparedScreen(look: look) { [weak self] in
-            guard await Self.isInFront(table, locator), !secureInput.isEnabled, !Task.isCancelled else { return nil }
+            guard await Self.isInFront(table, look.frame, locator), !secureInput.isEnabled, !Task.isCancelled else { return nil }
             var frame = look.frame
             if frame == nil {
                 frame = try? await capturer.captureFrame(maxLongEdge: edge)
                 // Another app, or a password field, may have come in front while it was captured.
-                guard await Self.isInFront(table, locator), !secureInput.isEnabled else { return nil }
+                guard await Self.isInFront(table, frame, locator), !secureInput.isEnabled else { return nil }
             }
             guard let frame, !Task.isCancelled else { return nil }
             return self?.observe(table, frame, for: text, asksPlanner: asks, opened: opened)
@@ -125,14 +125,14 @@ extension Session {
     }
 
     /// The planner's first look, and with `asksPlanner` its first request, sent now: what the turn of `text` will say (`runPlanner`).
-    private func observe(_ table: UISnapshot, _ frame: CapturedFrame, for text: String, asksPlanner: Bool, opened: String?) -> PreparedObservation {
+    private func observe(_ table: UISnapshot, _ frame: CapturedFrame, for text: String, asksPlanner: Bool, opened: Action?) -> PreparedObservation {
         let screenText = ObservationText.render(table, openApps: openAppNames())
         var ready = PreparedObservation(table: table, observation: PlannerObservation(frame: frame, screenText: screenText))
         guard asksPlanner, let handler = deps.escalation else { return ready }
         let now = timing.now()
-        let done = opened.flatMap { ActionSummary.entry(for: .open(app: $0), target: nil) }.map { TurnMemory.actionsLine([$0.line]) }
+        let done = opened.flatMap { ActionSummary.entry(for: $0, target: nil) }.map { TurnMemory.actionsLine([$0.line]) }
         ready.observation.ahead = handler.askAhead(AheadQuestion(
-            goal: text, mode: mode, memoryNote: plannerContext(now: now), alreadyDone: done, observation: ready.observation,
+            goal: text, mode: mode, memoryNote: plannerContext(for: text, now: now), alreadyDone: done, observation: ready.observation,
             preferences: preferences
         ))
         if ready.observation.ahead != nil { ready.askedAt = now }
@@ -158,15 +158,16 @@ extension Session {
         (deps.openApps?() ?? []).filter { !$0.bundleID.isEmpty && !CaptureGuard.isExcluded($0.bundleID, by: neverLookedAt) }.map(\.name)
     }
 
-    /// Still what the screen shows, as far as can be told without reading it.
-    func isStillGood(_ prepared: PreparedScreen) async -> Bool {
-        guard let locator = deps.frontWindow, await Self.isInFront(prepared.look.table, locator) else { return false }
+    /// Still what the screen shows, as far as can be told without reading it. `frame`: the picture of it, once there is one.
+    func isStillGood(_ prepared: PreparedScreen, frame: CapturedFrame? = nil) async -> Bool {
+        guard let locator = deps.frontWindow, await Self.isInFront(prepared.look.table, frame ?? prepared.look.frame, locator) else { return false }
         let maxAgeMs = prepared.isAsked ? timing.askedScreenMaxAgeMs : timing.preparedScreenMaxAgeMs
         return !deps.secureInput.isEnabled && timing.now().timeIntervalSince(prepared.look.readAt) * 1_000 <= Double(maxAgeMs)
     }
 
-    private static func isInFront(_ table: UISnapshot, _ locator: any FrontWindowLocating) async -> Bool {
-        guard let front = await locator.frontWindow(), !front.bundleID.isEmpty else { return false }
+    /// The app of `table` is in front, and on the display `frame` shows.
+    private static func isInFront(_ table: UISnapshot, _ frame: CapturedFrame?, _ locator: any FrontWindowLocating) async -> Bool {
+        guard let front = await locator.frontWindow(), !front.bundleID.isEmpty, frame?.showsDisplay(of: front.frame) ?? true else { return false }
         return front.bundleID.caseInsensitiveCompare(table.bundleID) == .orderedSame
     }
 }
@@ -189,9 +190,9 @@ extension TurnRun {
     func takePreparedScreen() async -> PreparedObservation? {
         guard let prepared else { return nil }
         self.prepared = nil
-        guard !ended, !isCancelled, progress.withLock({ $0.performed == (hasOpenedApp ? 1 : 0) }), spendCapReached() == nil,
+        guard !ended, !isCancelled, progress.withLock({ $0.performed == (doneAhead == nil ? 0 : 1) }), spendCapReached() == nil,
               budget.breach(now: watchdog.now()) == nil,
-              let ready = await prepared.observation(), !isCancelled, await session.isStillGood(prepared) else { return nil }
+              let ready = await prepared.observation(), !isCancelled, await session.isStillGood(prepared, frame: ready.observation.frame) else { return nil }
         let look = prepared.look
         snapshot = look.table
         snapshotReadAt = look.readAt

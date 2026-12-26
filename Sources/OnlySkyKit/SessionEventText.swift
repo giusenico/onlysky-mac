@@ -62,6 +62,9 @@ public enum SessionEventText {
             return tr("Esc due volte: tutto fermo", "Esc twice: everything stopped")
         case .escapePressed:
             return tr("tasto Esc premuto", "Esc key pressed")
+        case .taskPaused(let secondsLeft):
+            return secondsLeft == nil ? tr("compito non più in pausa", "task no longer paused")
+                : tr("compito in pausa: di' «continua» per riprendere", "task paused: say “continue” to go on")
         case .instructionQueued(let text):
             return tr("aggiunto: «\(text)»", "added: “\(text)”")
         case .guidancePoint(_, let note):
@@ -78,6 +81,14 @@ public enum SessionEventText {
             let marks = count == 0 ? nil : count == 1 ? tr("1 segno", "1 mark") : tr("\(count) segni", "\(count) marks")
             let up = [marks, drawing.card == nil ? nil : tr("una scheda", "a card")].compactMap(\.self)
             return tr("disegni: ", "drawings: ") + (up.isEmpty ? tr("tolti", "removed") : up.joined(separator: tr(" e ", " and ")))
+        case .numbers(let shown):
+            return shown.controls.isEmpty ? tr("numeri: tolti", "numbers: removed") : tr("numeri: \(shown.controls.count)", "numbers: \(shown.controls.count)")
+        case .help(let step):
+            return switch step {
+            case .open: tr("comandi: mostrati", "commands: shown")
+            case .turn: tr("comandi: pagina seguente", "commands: next page")
+            case .close, .ownerActs: tr("comandi: tolti", "commands: removed")
+            }
         case .failed(let message):
             return tr("errore: \(message)", "error: \(message)")
         case .finished(let record):
@@ -113,6 +124,8 @@ public enum SessionEventText {
             return tr("voce: \(text)", "voice: \(text)")
         case .bar:
             return tr("barra: posto o grandezza", "bar: place or size")
+        case .readOn:
+            return tr("il resto della risposta", "the rest of the reply")
         case .pace:
             return tr("velocità", "speed")
         case .board(nil):
@@ -124,6 +137,9 @@ public enum SessionEventText {
         case .boardHearing:
             // What was said is for the board only: a log-like line never repeats it.
             return tr("lavagna: ascolta", "board: listening")
+        case .dictation(let words):
+            // Nor of what is dictated.
+            return words == nil ? tr("dettatura: finita", "dictation: over") : tr("dettatura: ascolta", "dictation: listening")
         case .boardCopyAsked:
             return tr("lavagna: copia", "board: copy")
         }
@@ -135,7 +151,7 @@ public enum SessionEventText {
         case .listening: return tr("ascolto", "listening")
         case .thinking: return tr("penso", "thinking")
         case .acting: return tr("agisco", "acting")
-        case .awaitingConfirmation: return tr("in attesa di conferma", "waiting for approval")
+        case .awaitingConfirmation: return tr("in attesa di conferma", "waiting for your approval")
         case .background: return tr("in background", "in the background")
         }
     }

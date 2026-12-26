@@ -4,46 +4,52 @@ import Foundation
 import OnlySkyContract
 import ScreenCaptureKit
 
-/// `ScreenCapturing` with ScreenCaptureKit: the main display, JPEG quality 0.7, long edge ≤
-/// `maxLongEdge` pixels, cursor hidden. Left out of every capture: OnlySky's own
+/// `ScreenCapturing` with ScreenCaptureKit: the display of the window in front (`displayInUse`), JPEG quality 0.7,
+/// long edge ≤ `maxLongEdge` pixels, cursor hidden. Left out of every capture: OnlySky's own
 /// windows (HUD, ring), and the windows of every running app whose bundle ID is in
 /// `excludedBundleIDs` — case-insensitive, helper processes included (see `CaptureExclusion`).
 ///
-/// The application list is resolved again at least every 2 s, whenever the excluded set or the main
-/// display changes, and as soon as an application is launched (NSWorkspace notification, delivered
-/// while the host's main run loop runs). `FrameSettler`s made with `makeSettler()` capture through
+/// The application list is resolved again at least every 2 s for each display, whenever the excluded set
+/// changes, and as soon as an application is launched (NSWorkspace notification, delivered
+/// while the host's main run loop runs). An action about to be performed has it resolved ahead (`prepareToCapture`). `FrameSettler`s made with `makeSettler()` capture through
 /// this instance, so they apply the same exclusions. An excluded app in front does not stop capturing:
 /// that policy belongs to the session.
 ///
 /// Checks `CGPreflightScreenCaptureAccess` first and throws `PlatformError.permissionMissing` instead of
-/// letting ScreenCaptureKit show a prompt. `pointsPerPixel` converts image pixels to screen points;
-/// the main display's origin is the global origin, so `x * pointsPerPixel` is already a global point.
-public final class ScreenCapturer: ScreenCapturing, RegionCapturing, @unchecked Sendable {
+/// letting ScreenCaptureKit show a prompt. A pixel of the frame is the global point `origin + pixel * pointsPerPixel`.
+public final class ScreenCapturer: ScreenCapturing, RegionCapturing, DisplayCapturing, CapturePreparing, @unchecked Sendable {
     public static let defaultJPEGQuality = 0.7
     /// `captureRegion`'s long-edge limit when none is given: the planner's screenshot long edge.
     public static let defaultRegionLongEdge = 1280
 
     public let jpegQuality: Double
     public let excludesOwnWindows: Bool
+    /// They say which display to capture when there are several.
+    private let frontWindow: any FrontWindowLocating
+    private let pointer: @Sendable () -> CGPoint?
 
-    private let lock = NSLock()
-    private var excluded: Set<String>
-    private var cache = ExclusionFilterCache<SCContentFilter>()
+    private let filters: ExclusionFilterSource<SCContentFilter>
     private var launchObserver: NSObjectProtocol?
 
     /// `excludedBundleIDs`: apps whose windows must never be captured (normalized: trimmed, lowercased).
     public init(
         jpegQuality: Double = ScreenCapturer.defaultJPEGQuality,
         excludesOwnWindows: Bool = true,
-        excludedBundleIDs: Set<String> = []
+        excludedBundleIDs: Set<String> = [],
+        frontWindow: any FrontWindowLocating = SystemFrontWindow(),
+        pointer: @escaping @Sendable () -> CGPoint? = { CGEvent(source: nil)?.location }
     ) {
         self.jpegQuality = jpegQuality
+        self.frontWindow = frontWindow
+        self.pointer = pointer
         self.excludesOwnWindows = excludesOwnWindows
-        self.excluded = CaptureExclusion.normalize(excludedBundleIDs)
+        filters = ExclusionFilterSource(excluded: CaptureExclusion.normalize(excludedBundleIDs)) { display, excluded in
+            try await Self.filter(for: display, excluding: excluded, ownWindows: excludesOwnWindows)
+        }
         launchObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: nil
         ) { [weak self] _ in
-            self?.invalidateFilter()
+            self?.filters.invalidate()
         }
     }
 
@@ -52,19 +58,12 @@ public final class ScreenCapturer: ScreenCapturing, RegionCapturing, @unchecked 
     }
 
     /// The bundle IDs currently excluded, normalized.
-    public var excludedBundleIDs: Set<String> {
-        lock.withLock { excluded }
-    }
+    public var excludedBundleIDs: Set<String> { filters.excluded }
 
     /// Replaces the excluded bundle IDs (for example when settings change). The next capture builds a
     /// new filter.
     public func setExcludedBundleIDs(_ bundleIDs: Set<String>) {
-        let normalized = CaptureExclusion.normalize(bundleIDs)
-        lock.withLock {
-            guard normalized != excluded else { return }
-            excluded = normalized
-            cache.invalidate()
-        }
+        filters.setExcluded(CaptureExclusion.normalize(bundleIDs))
     }
 
     /// A `FrameSettler` that captures through this capturer, with the same exclusions.
@@ -72,48 +71,57 @@ public final class ScreenCapturer: ScreenCapturing, RegionCapturing, @unchecked 
         FrameSettler(capturer: self)
     }
 
-    private func invalidateFilter() {
-        lock.withLock { cache.invalidate() }
+    public func prepareToCapture() {
+        Task {
+            guard let displays = try? connected(), let index = await displayInUse(of: displays) else { return }
+            filters.prepare(displays[index].id)
+        }
     }
 
     public func captureFrame(maxLongEdge: Int) async throws -> CapturedFrame {
-        let (displayID, bounds, scale) = try mainDisplay()
-        let size = CaptureGeometry.outputSize(pointSize: bounds.size, backingScale: scale, maxLongEdge: maxLongEdge)
-        return try await limitedScreenshot(display: displayID, sourceRect: nil, pointWidth: Double(bounds.width), size: size)
+        let displays = try connected()
+        guard let index = await displayInUse(of: displays) else { throw PlatformError.noDisplay }
+        return try await limitedScreenshot(.whole(index, of: displays, maxLongEdge: maxLongEdge))
     }
 
-    /// A rectangle of the main display at its native resolution (points × backing scale), for zooming
+    /// The display to look at now: the front window's, wherever it has moved to (`DisplayLayout.index(window:pointer:)`).
+    /// With only one nothing is asked.
+    func displayInUse(of displays: [ConnectedDisplay]) async -> Int? {
+        guard displays.count > 1 else { return displays.isEmpty ? nil : 0 }
+        return DisplayLayout(displays.map(\.bounds)).index(window: await frontWindow.frontWindow()?.frame, pointer: pointer())
+    }
+
+    public func captureDisplay(named name: String, maxLongEdge: Int) async throws -> CapturedFrame? {
+        let displays = try connected()
+        guard let index = DisplayLayout(displays.map(\.bounds)).index(named: name) else { return nil }
+        return try await limitedScreenshot(.whole(index, of: displays, maxLongEdge: maxLongEdge))
+    }
+
+    /// A rectangle of a display at its native resolution (points × backing scale), for zooming
     /// in: `region` in global screen points, as `click x y` and the planner's coordinates, clipped to
-    /// the main display; long edge ≤ `maxLongEdge` (pass the planner's screenshot long edge: the zoom
+    /// the display that holds most of it; long edge ≤ `maxLongEdge` (pass the planner's screenshot long edge: the zoom
     /// then fits the usual screenshot size, scaled down only when the region is that large). Same rules
     /// as `captureFrame`: the permission is checked, never prompted for; OnlySky's own windows and the
     /// excluded apps' windows are left out (the same cached filter); cursor hidden; JPEG in memory,
     /// never written to disk. Secure input, like an excluded app in front, is the session's policy, as
     /// for frames: check it before calling. `pointsPerPixel` is the region's points per image pixel.
-    /// Nil when nothing of the region (at least 1×1 point) lies on the main display.
+    /// Nil when nothing of the region (at least 1×1 point) lies on a display.
     public func captureRegion(_ region: CGRect, maxLongEdge: Int = ScreenCapturer.defaultRegionLongEdge) async throws -> CapturedFrame? {
-        let (displayID, bounds, scale) = try mainDisplay()
-        guard let source = CaptureGeometry.regionSource(region, display: bounds) else { return nil }
-        let size = CaptureGeometry.outputSize(pointSize: source.size, backingScale: scale, maxLongEdge: maxLongEdge)
-        return try await limitedScreenshot(display: displayID, sourceRect: source, pointWidth: Double(source.width), size: size)
+        guard let target = CaptureTarget.region(region, of: try connected(), maxLongEdge: maxLongEdge) else { return nil }
+        return try await limitedScreenshot(target)
     }
 
-    /// The main display, its bounds (global points) and its backing scale; throws without the Screen
-    /// Recording permission (checked, never prompted for) or a usable display.
-    private func mainDisplay() throws -> (CGDirectDisplayID, CGRect, Double) {
+    /// The displays there are; throws without the Screen Recording permission (checked, never prompted for).
+    private func connected() throws -> [ConnectedDisplay] {
         guard CGPreflightScreenCaptureAccess() else { throw PlatformError.permissionMissing(.screenRecording) }
-        let displayID = CGMainDisplayID()
-        let bounds = CGDisplayBounds(displayID)
-        guard bounds.width > 0, bounds.height > 0 else { throw PlatformError.noDisplay }
-        let nativeWidth = CGDisplayCopyDisplayMode(displayID)?.pixelWidth ?? Int(bounds.width)
-        return (displayID, bounds, Double(nativeWidth) / Double(bounds.width))
+        return ConnectedDisplays.current()
     }
 
     /// `screenshot`, but ScreenCaptureKit is not waited for without end (`TimeLimit.captureMs`), nor by a cancelled caller.
-    private func limitedScreenshot(display: CGDirectDisplayID, sourceRect: CGRect?, pointWidth: Double, size: (width: Int, height: Int)) async throws -> CapturedFrame {
+    private func limitedScreenshot(_ target: CaptureTarget) async throws -> CapturedFrame {
         let result = await TimeLimit.within(milliseconds: TimeLimit.captureMs) { () -> Result<CapturedFrame, any Error> in
             do {
-                return .success(try await self.screenshot(display: display, sourceRect: sourceRect, pointWidth: pointWidth, size: size))
+                return .success(try await self.screenshot(target))
             } catch {
                 return .failure(error)
             }
@@ -125,20 +133,19 @@ public final class ScreenCapturer: ScreenCapturing, RegionCapturing, @unchecked 
         return try result.get()
     }
 
-    /// One screenshot through the exclusion filter, encoded as JPEG in memory. `sourceRect`: display
-    /// points relative to the display's origin (nil = the whole display); `pointWidth`: its width in points.
-    private func screenshot(display displayID: CGDirectDisplayID, sourceRect: CGRect?, pointWidth: Double, size: (width: Int, height: Int)) async throws -> CapturedFrame {
+    /// One screenshot through the exclusion filter, encoded as JPEG in memory.
+    private func screenshot(_ target: CaptureTarget) async throws -> CapturedFrame {
         let configuration = SCScreenshotConfiguration()
-        configuration.width = size.width
-        configuration.height = size.height
-        if let sourceRect { configuration.sourceRect = sourceRect }
+        configuration.width = target.pixelWidth
+        configuration.height = target.pixelHeight
+        if let source = target.source { configuration.sourceRect = source }
         configuration.showsCursor = false
         configuration.dynamicRange = .sdr
         configuration.fileURL = nil
 
         let output: SCScreenshotOutput
         do {
-            output = try await SCScreenshotManager.captureScreenshot(contentFilter: try await filter(for: displayID), configuration: configuration)
+            output = try await SCScreenshotManager.captureScreenshot(contentFilter: try await filters.filter(for: target.display.id), configuration: configuration)
         } catch let error as PlatformError {
             throw error
         } catch {
@@ -148,25 +155,12 @@ public final class ScreenCapturer: ScreenCapturing, RegionCapturing, @unchecked 
         guard let jpeg = JPEGEncoder.encode(image, quality: jpegQuality) else {
             throw PlatformError.captureFailed(tr("codifica JPEG non riuscita", "JPEG encoding failed"))
         }
-        return CapturedFrame(
-            jpeg: jpeg,
-            pixelWidth: image.width,
-            pixelHeight: image.height,
-            pointsPerPixel: CaptureGeometry.pointsPerPixel(pointWidth: pointWidth, pixelWidth: image.width),
-            takenAt: Date()
-        )
+        return target.frame(jpeg: jpeg, pixelWidth: image.width, pixelHeight: image.height, takenAt: Date())
     }
 
-    /// The display filter without OnlySky's and the excluded apps' windows. Cached (see
-    /// `ExclusionFilterCache`): enumerating windows takes tens of ms, too slow to repeat on every
-    /// settler poll.
-    private func filter(for displayID: CGDirectDisplayID) async throws -> SCContentFilter {
-        let now = ProcessInfo.processInfo.systemUptime
-        let (exclusions, cached, generation) = lock.withLock {
-            (excluded, cache.filter(display: displayID, exclusions: excluded, now: now), cache.generation)
-        }
-        if let cached { return cached }
-
+    /// The display filter without OnlySky's and the excluded apps' windows. Kept (`ExclusionFilterSource`): enumerating windows
+    /// takes tens of ms, too slow to repeat on every settler poll.
+    private static func filter(for displayID: CGDirectDisplayID, excluding excluded: Set<String>, ownWindows: Bool) async throws -> SCContentFilter {
         let content: SCShareableContent
         do {
             // Off-screen windows too: an excluded app is listed (and so excludable) even while its
@@ -182,25 +176,33 @@ public final class ScreenCapturer: ScreenCapturing, RegionCapturing, @unchecked 
         let apps = content.applications.map { ShareableApp(bundleID: $0.bundleIdentifier, pid: $0.processID) }
         let pids = CaptureExclusion.excludedPIDs(
             apps,
-            excluding: exclusions,
-            ownPID: excludesOwnWindows ? ProcessInfo.processInfo.processIdentifier : nil
+            excluding: excluded,
+            ownPID: ownWindows ? ProcessInfo.processInfo.processIdentifier : nil
         )
-        let filter = SCContentFilter(
+        return SCContentFilter(
             display: display,
             excludingApplications: content.applications.filter { pids.contains($0.processID) },
             exceptingWindows: []
         )
-        lock.withLock {
-            _ = cache.store(filter, display: displayID, exclusions: exclusions, now: ProcessInfo.processInfo.systemUptime, resolvedAt: generation)
-        }
-        return filter
     }
+}
+
+/// Makes ready what a capture needs (`ScreenCapturer.prepareToCapture`), for one that is about to come.
+public protocol CapturePreparing: Sendable {
+    /// Returns at once; captures nothing.
+    func prepareToCapture()
 }
 
 /// Captures a rectangle of the screen at native resolution (`ScreenCapturer.captureRegion`), for a host's
 /// zoom (`PlannerHost.captureZoom(region:)`): a capturer typed as `ScreenCapturing` offers it when it
 /// also conforms to this.
 public protocol RegionCapturing: Sendable {
-    /// `region` in global screen points; nil when nothing of it lies on the captured display.
+    /// `region` in global screen points; nil when nothing of it lies on a display.
     func captureRegion(_ region: CGRect, maxLongEdge: Int) async throws -> CapturedFrame?
+}
+
+/// Captures a display chosen by its name (`DisplayLayout.names`), whatever window is in front.
+public protocol DisplayCapturing: Sendable {
+    /// Nil when no display has that name.
+    func captureDisplay(named name: String, maxLongEdge: Int) async throws -> CapturedFrame?
 }

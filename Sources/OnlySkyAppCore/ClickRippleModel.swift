@@ -123,7 +123,10 @@ public final class ClickRippleModel: ObservableObject, HitTestClearing {
             return (1, .left)
         case .pointerClick(_, _, let button, let count, _):
             return (min(3, max(1, count)), button)
-        case .movePointer, .type, .key, .scroll, .open, .wait, .say, .ask, .escalate, .done:
+        // Of a stroke, what it drew is there to see.
+        case .stroke(let points, _, _, _):
+            return points.count == 1 ? (1, .left) : nil
+        case .movePointer, .type, .key, .holdKey, .scroll, .open, .wait, .say, .ask, .escalate, .done:
             return nil
         }
     }
@@ -133,6 +136,7 @@ public final class ClickRippleModel: ObservableObject, HitTestClearing {
         switch action {
         case .clickPoint(let x, let y), .pointerClick(let x, let y, _, _, _): return CGPoint(x: x, y: y)
         case .drag: return CursorGeometry.dragEnds(of: action)?.to
+        case .stroke(let points, _, _, _): return points.last.map { CGPoint(x: $0.x, y: $0.y) }
         default: return nil
         }
     }

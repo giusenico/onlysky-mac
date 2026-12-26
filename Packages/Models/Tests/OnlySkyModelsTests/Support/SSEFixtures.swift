@@ -17,12 +17,16 @@ enum SSE {
         input: Int = 25,
         cacheRead: Int = 0,
         cacheWrite: Int = 0,
+        cacheWriteHour: Int? = nil,
         output: Int = 1
     ) -> String {
-        event("message_start", """
+        let creation = cacheWriteHour.map {
+            #""cache_creation":{"ephemeral_5m_input_tokens":\#(cacheWrite - $0),"ephemeral_1h_input_tokens":\#($0)},"#
+        } ?? ""
+        return event("message_start", """
         {"type":"message_start","message":{"id":"msg_test","type":"message","role":"assistant","content":[],\
         "model":"\(model)","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":\(input),\
-        "cache_creation_input_tokens":\(cacheWrite),"cache_read_input_tokens":\(cacheRead),"output_tokens":\(output)}}}
+        "cache_creation_input_tokens":\(cacheWrite),"cache_read_input_tokens":\(cacheRead),\(creation)"output_tokens":\(output)}}}
         """)
     }
 

@@ -58,15 +58,18 @@ struct LumaFrame: Equatable {
     let width: Int
     let height: Int
     let pixels: [UInt8]
+    /// Where the frame lies (`CapturedFrame.origin`): two displays may well look the same.
+    let origin: CGPoint
 
-    init(width: Int, height: Int, pixels: [UInt8]) {
+    init(width: Int, height: Int, pixels: [UInt8], origin: CGPoint = .zero) {
         self.width = width
         self.height = height
         self.pixels = pixels
+        self.origin = origin
     }
 
     /// Decodes `jpeg` and draws it into a `width`×`height` 8-bit grayscale grid.
-    init?(jpeg: Data, width: Int = LumaFrame.defaultWidth, height: Int = LumaFrame.defaultHeight) {
+    init?(jpeg: Data, width: Int = LumaFrame.defaultWidth, height: Int = LumaFrame.defaultHeight, origin: CGPoint = .zero) {
         guard width > 0, height > 0,
               let source = CGImageSourceCreateWithData(jpeg as CFData, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
@@ -78,12 +81,12 @@ struct LumaFrame: Equatable {
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         guard let data = context.data else { return nil }
         let bytes = data.bindMemory(to: UInt8.self, capacity: width * height)
-        self.init(width: width, height: height, pixels: Array(UnsafeBufferPointer(start: bytes, count: width * height)))
+        self.init(width: width, height: height, pixels: Array(UnsafeBufferPointer(start: bytes, count: width * height)), origin: origin)
     }
 
-    /// Fraction (0…1) of pixels whose luma differs by more than `pixelTolerance`; 1 if sizes differ.
+    /// Fraction (0…1) of pixels whose luma differs by more than `pixelTolerance`; 1 if sizes or displays differ.
     func changedFraction(comparedTo other: LumaFrame, pixelTolerance: Int = LumaFrame.defaultPixelTolerance) -> Double {
-        guard width == other.width, height == other.height, pixels.count == other.pixels.count, !pixels.isEmpty else {
+        guard origin == other.origin, width == other.width, height == other.height, pixels.count == other.pixels.count, !pixels.isEmpty else {
             return 1
         }
         var changed = 0

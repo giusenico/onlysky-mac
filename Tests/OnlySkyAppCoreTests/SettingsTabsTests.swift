@@ -24,6 +24,13 @@ private final class FakeAppResolver: AppResolving {
 @Suite("Settings: tabs and captions")
 @MainActor
 struct SettingsTabTests {
+    @Test("How long a task may take, as people say it")
+    func taskTime() {
+        #expect([10.0, 60, 70, 121, 300].map(SettingsTexts.seconds) == [
+            "Tempo: 10 secondi", "Tempo: 1 minuto", "Tempo: 1 minuto e 10 secondi", "Tempo: 2 minuti e 1 secondo", "Tempo: 5 minuti",
+        ])
+    }
+
     @Test("Five tabs, in order: Generale, Voce, Sicurezza, Limiti, Chiave API; each with its own symbol")
     func tabs() {
         #expect(SettingsTab.allCases.map(\.title) == ["Generale", "Voce", "Sicurezza", "Limiti", "Chiave API"])
@@ -48,9 +55,9 @@ struct SettingsTabTests {
     func captions() {
         let captions = [
             SettingsTexts.rememberCaption, SettingsTexts.preferencesCaption, SettingsTexts.talkKeyCaption, SettingsTexts.limitsCaption, SettingsTexts.paceCaption,
-            SettingsTexts.excludedCaption, SettingsTexts.sensitiveCaption, SettingsTexts.apiKeyCaption,
+            SettingsTexts.excludedCaption, SettingsTexts.sensitiveCaption, SettingsTexts.logCaption, SettingsTexts.apiKeyCaption, SettingsTexts.apiKeyWithout,
             ContinuousListeningModel.settingsCaption, SettingsModel.monthlyCapHint,
-            RepliesTexts.status(spoken: true), RepliesTexts.status(spoken: false),
+            RepliesTexts.status(spoken: true, alerts: true), RepliesTexts.status(spoken: false, alerts: true), RepliesTexts.status(spoken: false, alerts: false),
             OwnerVoiceTexts.purpose, OwnerVoiceTexts.learnCaption, OwnerVoiceTexts.learnedCaption, OwnerVoiceTexts.convenience,
             OwnerVoiceTexts.onlyOwnerCaption(available: true), OwnerVoiceTexts.onlyOwnerCaption(available: false),
         ] + SafetyProfile.allCases.map(\.explanation)
@@ -58,19 +65,15 @@ struct SettingsTabTests {
             #expect(caption.count <= 120, "\(caption)")
             #expect(!caption.contains("\n"), "\(caption)")
         }
-        #expect(SettingsModel.monthlyCapRaiseNote == "Alzarlo durante un compito in background vale al termine del compito.")
         #expect(ContinuousListeningModel.settingsCaption
             == "All'avvio OnlySky torna subito in ascolto. Le azioni importanti aspettano sempre il tuo clic.")
-        #expect(RepliesTexts.status(spoken: false) == "Le risposte compaiono scritte in basso sullo schermo.")
     }
 
     @Test("«compito», never «task», in what the owner reads")
     func compito() {
         let visible = [
-            SettingsTexts.talkKeyCaption, SettingsTexts.limitsCaption, SettingsModel.monthlyCapRaiseNote,
-            BarReducer.backgroundAfterHoldText, SessionCoordinator.backgroundInterruptedNotice,
-            SessionCoordinator.rebuildDeferredNotice, ModeDisplay.waitingSuffix,
-            ModeDisplay(running: .dryRun, desired: .act, waitingForBackgroundTask: true).pendingTitle(for: .act) ?? "",
+            SettingsTexts.talkKeyCaption, SettingsTexts.limitsCaption,
+            BarReducer.backgroundAfterHoldText, SessionCoordinator.backgroundInterruptedNotice(tasks: 1), SessionCoordinator.backgroundInterruptedNotice(tasks: 2),
         ]
         for text in visible {
             #expect(text.range(of: "task", options: .caseInsensitive) == nil, "\(text)")
@@ -78,7 +81,7 @@ struct SettingsTabTests {
         #expect(SettingsTexts.limitsCaption == "Dopo questo tempo dalla tua ultima indicazione il compito si ferma; con «continua» riprende.")
         #expect(SettingsTexts.talkKeyCaption
             == "Esc due volte ferma tutto. Un tuo clic o tasto sospende un compito in corso; muovere il puntatore no.")
-        #expect(BarReducer.backgroundAfterHoldText == "Compito in background")
+        #expect(BarReducer.backgroundAfterHoldText == "Al lavoro in background")
     }
 }
 

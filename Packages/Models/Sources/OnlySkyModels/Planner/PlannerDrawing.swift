@@ -281,8 +281,7 @@ extension PlannerPrompt {
         // Under the region, or over it when there is no room below.
         let gap: CGFloat = name == "circle" ? 30 : 22
         let below = region.maxY + gap
-        let bottom = CGFloat(Double(geometry.pixelHeight) * geometry.pointsPerPixel)
-        let label = CGPoint(x: region.midX, y: below + 14 <= bottom ? below : region.minY - gap)
+        let label = CGPoint(x: region.midX, y: below + 14 <= geometry.area.maxY ? below : region.minY - gap)
         return [.init(shape, colour: colour), .init(.label(words, at: label), colour: colour)]
     }
 

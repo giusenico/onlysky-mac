@@ -31,6 +31,9 @@ extension TurnRun {
     /// The latest table shows OnlySky itself in front.
     var isBehindOwnWindow: Bool { snapshotIsLive && Self.isOwnWindow(snapshot) }
 
+    /// The owner writes in OnlySky's field or menu, which leave the other app in front: what is typed now would land there.
+    var ownFieldIsOpen: Bool { mode == .act && deps.ownMenuIsInUse?() == true }
+
     func waitForAnotherApp() async -> OwnWindowWait {
         guard !isCancelled else { return .over }
         guard !deps.secureInput.isEnabled else { return .secureInput }
@@ -49,7 +52,7 @@ extension TurnRun {
             guard !deps.secureInput.isEnabled else { return .secureInput }
             let table = try? await deps.ui.snapshot(maxElements: timing.maxElements)
             guard !isCancelled else { return .over }
-            guard let table, Self.isOwnWindow(table) else { return .anotherApp }
+            guard let table, Self.isOwnWindow(table) || ownFieldIsOpen else { return .anotherApp }
         }
     }
 
@@ -72,7 +75,7 @@ extension TurnRun {
             if chosenBeforeHands(action) { return .stale }
             if await heldForWords(action, waitedForHands: true, approved: approved) { return .ownerSpoke }
             guard !isCancelled(for: action), await refreshSnapshot(), !isCancelled(for: action) else { return .stop }
-        } while isBehindOwnWindow
+        } while isBehindOwnWindow || ownFieldIsOpen
         guard let app, snapshot.bundleID != app, !isExcludedApp(snapshot) else { return nil }
         session.emit(.skipped(Messages.screenChangedSinceScreenshot))
         recorder.append(action, outcome: .staleTarget)

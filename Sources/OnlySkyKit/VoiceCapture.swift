@@ -16,6 +16,10 @@ final class VoiceCapture: @unchecked Sendable {
     private let partials: Task<Void, Never>
     private let prefetch: Task<Result<UISnapshot, Error>, Never>
     private let recording = LockedState(true)
+    private let samplesTaken = LockedState(0)
+
+    /// How long the audio taken so far lasts.
+    var seconds: TimeInterval { Double(samplesTaken.withLock { $0 }) / 16_000 }
 
     /// Starts the microphone (throws if it cannot), the rolling transcription and the snapshot read-ahead.
     init(
@@ -31,9 +35,10 @@ final class VoiceCapture: @unchecked Sendable {
         self.startedWhileRunning = startedWhileRunning
         self.audio = audio
         self.rolling = rolling
-        pump = Task {
+        pump = Task { [samplesTaken] in
             for await chunk in samples {
                 rolling.append(chunk)
+                samplesTaken.withLock { $0 += chunk.count }
             }
         }
         partials = Task {
@@ -73,6 +78,12 @@ final class VoiceCapture: @unchecked Sendable {
             group.cancelAll()
         }
         return try await rolling.finish()
+    }
+
+    /// Nobody waits for its words any more: the recogniser never answered.
+    func giveUp() {
+        prefetch.cancel()
+        rolling.giveUp()
     }
 
     /// The snapshot read while the user was speaking.

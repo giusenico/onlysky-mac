@@ -37,6 +37,9 @@ public enum LiveComposition {
         return base.appendingPathComponent("OnlySky/journal", isDirectory: true)
     }
 
+    /// The owner forgets what they asked on past days: the activity log goes to the Trash. Whether all of it went.
+    public static func eraseJournal() -> Bool { EarlierRequests.forget(directory: journalDirectory) }
+
     /// What depends on the API key. "Without a key" means the store holds none: that is checked by presence
     /// only, and the key itself is read at the first request.
     public struct ModelServices: Sendable {
@@ -59,6 +62,10 @@ public enum LiveComposition {
         public var conversationResponder: (any ConversationResponding)? = nil
         /// The live board's pen, on the same client (same meter); nil without a key.
         public var boardDrafter: (any BoardDrafting)? = nil
+        /// What rewrites the text the owner has selected, on the same client (same meter); nil without a key.
+        public var textEditor: (any TextEditing)? = nil
+        /// Looks at the screen for the alerts nothing cheaper can tell; nil without a key.
+        var screenJudge: (any ScreenJudging)? = nil
         /// What each request of these clients was, in numbers (`JournalDetails.requests`).
         public var requestLog = RequestLog()
         /// What a model route says when a request found no key (missing, blank, or unreadable).
@@ -80,7 +87,8 @@ public enum LiveComposition {
         http: any HTTPStreaming = URLSessionStreaming(),
         costMeter: CostMeter,
         policy: SafetyPolicy = .default,
-        retryDelays: [TimeInterval] = []
+        retryDelays: [TimeInterval] = [],
+        outageDelays: [TimeInterval] = []
     ) -> ModelServices {
         let log = RequestLog()
         let apiKey = LazyAPIKey(name: apiKeyName, store: secrets)
@@ -107,10 +115,12 @@ public enum LiveComposition {
             executor: HaikuExecutor(client: client),
             gate: SafetyGate(policy: policy, scorer: ClaudeRiskScorer(client: client)),
             keyStatus: .present,
-            planner: ComputerUsePlanner(client: plannerClient),
+            planner: ComputerUsePlanner(client: plannerClient, outageDelays: outageDelays),
             addresseeJudge: judge,
             conversationResponder: ConversationResponder(client: client),
             boardDrafter: BoardDrafter(client: client),
+            textEditor: TextEditor(client: client),
+            screenJudge: HaikuScreenJudge(client: client),
             requestLog: log,
             keyUnavailableMessage: { apiKey.unavailableMessage }
         )
@@ -130,6 +140,8 @@ public enum LiveComposition {
         dependencies.addresseeJudge = models.addresseeJudge
         dependencies.conversationResponder = models.conversationResponder
         dependencies.boardDrafter = models.boardDrafter
+        dependencies.textEditor = models.textEditor
+        dependencies.screenJudge = models.screenJudge
         dependencies.requestLog = models.requestLog
     }
 
@@ -165,7 +177,10 @@ public enum LiveComposition {
         pointerMotion: @escaping @Sendable () -> PointerMotion = { .glide }
     ) -> Composition {
         let costMeter = CostMeter()
-        let models = modelServices(secrets: secrets, costMeter: costMeter, policy: policy, retryDelays: ClaudeClient.usualRetryDelays)
+        let models = modelServices(
+            secrets: secrets, costMeter: costMeter, policy: policy, retryDelays: ClaudeClient.usualRetryDelays,
+            outageDelays: ComputerUsePlanner.usualOutageDelays
+        )
         // One capturer for the planner's screenshots and the settler: exclusions are shared only within
         // one instance.
         let capturer = makeCapturer(policy: policy)
@@ -187,17 +202,19 @@ public enum LiveComposition {
             journal: ReasonedJSONLJournal(directory: journalDirectory),
             costMeter: costMeter,
             escalation: PlannerEscalation(
-                planner: models.planner, runner: makeBackgroundRunner(), mainDisplayBounds: CaptureGuard.liveMainDisplayBounds
+                planner: models.planner, runner: makeBackgroundRunner()
             )
         )
         applyModelServices(models, to: &dependencies)
         applySystemLookups(to: &dependencies)
+        dependencies.appWindows = AppWindows.reader(excludedBundleIDs: actorExclusions(policy: policy))
         // Built only: it takes the microphone when the owner switches it on, and never downloads its model
         // (`prepareContinuousListening()` does, on the owner's request).
         dependencies.continuousListener = VADContinuousListener(capture: microphone)
         // The monthly API spend cap: `~/Library/Application Support/OnlySky/usage/`, created
         // only when a turn has spent something.
         dependencies.monthlyLedger = MonthlyLedger.live
+        dependencies.earlierRequests = { EarlierRequests.load(directory: journalDirectory, $0) }
         return Composition(dependencies: dependencies, keyStatus: models.keyStatus)
     }
 
@@ -224,18 +241,36 @@ public enum LiveComposition {
         AXUIReader(excludedBundleIDs: actorExclusions(policy: policy))
     }
 
+    /// One for the process: a session built anew after a change of settings still knows the app of before.
+    private static let frontApps = FrontAppHistory()
+
     /// What the session asks the system without Accessibility: the window in front (no permission, no prompt) and the
     /// owner's web browser. Nothing is asked here.
     static func applySystemLookups(to dependencies: inout SessionDependencies) {
         dependencies.frontWindow = SystemFrontWindow()
         dependencies.defaultBrowser = { DefaultBrowser.appName() }
         dependencies.appNames = { AppNames.names(of: $0) }
+        dependencies.installedApp = { AppNames.app(called: $0).map { OpenApp(name: $0.name, bundleID: $0.bundleID) } }
         dependencies.openApps = OpenApp.running
+        dependencies.macFacts = .live
+        let history = Self.frontApps
+        dependencies.previousApp = { history.previous(to: $0).map { OpenApp(name: $0.name, bundleID: $0.bundleID) } }
+        dependencies.downloads = { DownloadsFolder.names() }
+        dependencies.downloadsAreUndecided = { DownloadsFolder.isUndecided }
+        dependencies.askForDownloads = { await DownloadsFolder.ask() }
+        dependencies.soundIsOff = { SoundOutput.isSilent }
+        dependencies.seemsInCall = { SoundOutput.seemsInCall }
         dependencies.watchesScreen = true
         dependencies.screenIsOn = { CGDisplayIsAsleep(CGMainDisplayID()) == 0 }
         dependencies.screenIsLocked = { ScreenLock.isLocked }
+        dependencies.ownerIsHere = { DisplayPower.ownerIsHere() }
+        dependencies.secondsSinceInput = { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: CGEventType(rawValue: ~0) ?? .null) }
+        dependencies.keepDisplayOn = { DisplayPower.keepOn() }
         dependencies.microphoneMayBeBack = { MicrophoneSignals.mayBeBack() }
+        dependencies.screenMayHaveChanged = { ScreenSignals.mayHaveChanged() }
+        dependencies.lidIsClosed = { DisplayPower.lidIsClosed }
         dependencies.pointerLocation = { CGEvent(source: nil)?.location }
+        dependencies.folders = .live
     }
 
     /// The actor, built with the policy's excluded apps (fixed at construction: a settings change rebuilds

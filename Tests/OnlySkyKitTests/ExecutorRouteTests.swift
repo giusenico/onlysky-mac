@@ -18,7 +18,7 @@ struct ExecutorRouteTests {
         #expect(harness.actor.performed == [.press(3)])
         #expect(harness.events.skips.count == 2)
         #expect(harness.events.skips.contains { $0.contains("fly") })
-        #expect(harness.events.skips.contains { $0.contains("#999") })
+        #expect(harness.events.skips.contains(Messages.missingElement(999)))
         #expect(harness.events.failures.isEmpty)
         #expect(executor.turns.first?.utterance == Sample.modelUtterance)
         #expect(executor.turns.first?.snapshot == Sample.snapshot())
@@ -34,7 +34,7 @@ struct ExecutorRouteTests {
         let record = harness.journal.records.first
         #expect(record?.actions == ["press #3"])
         #expect(record?.outcomes == ["ok"])
-        #expect(record?.error?.contains("401") == true)
+        #expect(record?.error == Messages.keyRejected)
         #expect(harness.events.failures.contains(Messages.keyRejected))
     }
 
@@ -223,7 +223,7 @@ struct ExecutorParseTests {
 
         #expect(harness.actor.performed == [.press(3)])
         #expect(harness.events.failures == [Messages.planInterrupted])
-        #expect(Messages.planInterrupted == "piano interrotto: riga non valida")
+        #expect(Messages.planInterrupted == "Mi fermo: un passo non era valido. Prova a dirlo in un altro modo.")
         let record = harness.journal.records.first
         #expect(record?.error == Messages.planInterrupted)
         #expect(record?.actions == ["press #3"])

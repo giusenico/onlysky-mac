@@ -46,6 +46,22 @@ struct PricingTests {
         #expect(close(Pricing.usd(for: usage("claude-fable-5-2", input: 10_000, read: 50_000, write: 2_000, output: 500)), 0.13))
     }
 
+    @Test("what is written to the cache for an hour costs twice the input; what is written for 5 minutes, 1.25 times")
+    func hourWrites() {
+        func cost(_ model: String, write: Int, hour: Int) -> Double {
+            Pricing.usd(for: Usage(model: model, inputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: write, cacheWriteHourTokens: hour, outputTokens: 0))
+        }
+        // 6,000 × $4 + 2,000 × $2.50 = 24,000 + 5,000
+        #expect(close(cost("claude-sonnet-5-6", write: 8_000, hour: 6_000), 0.029))
+        #expect(close(cost("claude-opus-5-6", write: 8_000, hour: 6_000), 0.058))
+        #expect(close(cost("claude-haiku-5-5", write: 10_000, hour: 10_000), 0.002))
+        #expect(close(cost("claude-haiku-5-5", write: 200_000, hour: 200_000), 0.2))
+        #expect(close(cost("claude-fable-5-2", write: 1_000, hour: 1_000), 0.016))
+        // Never more of them than were written.
+        #expect(cost("claude-sonnet-5-6", write: 1_000, hour: .max) == cost("claude-sonnet-5-6", write: 1_000, hour: 1_000))
+        #expect(cost("claude-sonnet-5-6", write: 1_000, hour: -5) == cost("claude-sonnet-5-6", write: 1_000, hour: 0))
+    }
+
     @Test("an unknown model is priced as the most expensive known model")
     func unknownModel() {
         let known = Pricing.usd(for: usage("claude-fable-5-2", input: 1_234, read: 5_678, write: 90, output: 321))

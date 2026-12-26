@@ -152,6 +152,21 @@ struct VoicePreparationTests {
         #expect(engine.prepareCalls == 1)
     }
 
+    @Test("The model is being loaded while the app is still making its windows on the main actor")
+    func loadsBesideTheLaunch() async {
+        let engine = FakeVoiceEngine()
+        let store = freshStore()
+        store.set(true, forKey: PreferenceKey.voicePrepared)
+        let model = VoicePreparationModel(engine: engine, store: store, isModelCached: { true })
+        model.launch()
+        // Nothing awaited: the main actor is as busy as at a launch.
+        let limit = ContinuousClock.now + .seconds(1)
+        while engine.prepareCalls == 0, ContinuousClock.now < limit { sched_yield() }
+        #expect(engine.prepareCalls == 1)
+        #expect(model.phase == .preparing)
+        #expect(await eventually { model.phase == .ready })
+    }
+
     @Test("Flag set but the model is no longer on disk: no download; the flag is cleared and the button is back")
     func flagWithoutCacheDoesNotDownload() async {
         let engine = FakeVoiceEngine()
@@ -223,87 +238,53 @@ struct SessionCoordinatorTests {
         return (coordinator, box, settings, voice, scheduler)
     }
 
-    @Test("A permissive change while a background task runs waits until the session is idle without it (one notice)")
-    func permissiveChangeWaitsForBackground() async throws {
+    @Test("The background task goes on in the next session, whatever changed: at once or after the debounce, and nothing is said")
+    func backgroundTaskGoesOn() async throws {
         let (coordinator, box, settings, _, scheduler) = makeCoordinator()
         var notices: [String] = []
+        var heard = false
         coordinator.onNotice = { notices.append($0) }
+        coordinator.onEvent = { if $0 == .heard("ciao") { heard = true } }
         coordinator.launch()
-        box.sessions[0].hasBackgroundTask = true
-        #expect(coordinator.isBackgroundTaskRunning)
-
-        settings.setSpokenReplies(true)
+        settings.confirmActAfterExplanation()
         scheduler.advance(by: SessionCoordinator.rebuildDelay)
+        try #require(box.sessions.count == 2)
+
+        box.sessions[1].backgroundTaskCount = 1
         settings.setMaxSeconds(480)
         scheduler.advance(by: SessionCoordinator.rebuildDelay)
-        #expect(box.sessions.count == 1)
-        #expect(box.sessions[0].settingsStops == 0)
-        #expect(coordinator.isWaitingForBackgroundTask)
-        #expect(notices == [SessionCoordinator.rebuildDeferredNotice])
-
-        box.sessions[0].emit(.state(.idle))   // idle, but the task still runs (Kit would not say idle; be safe)
-        box.sessions[0].emit(.state(.background))
-        try? await Task.sleep(for: .milliseconds(20))
-        #expect(box.sessions.count == 1)
-
-        box.sessions[0].hasBackgroundTask = false   // the task ended…
-        box.sessions[0].emit(.state(.idle))         // …and the session rests idle
-        #expect(await eventually { box.sessions.count == 2 })
-        #expect(box.sessions[0].settingsStops == 1)
-        #expect(box.sessions[1].configuration.spokenReplies == true)
-        #expect(box.sessions[1].configuration.limits.maxSeconds == 480)
-        #expect(!coordinator.isWaitingForBackgroundTask)
-        #expect(notices == [SessionCoordinator.rebuildDeferredNotice])
+        try #require(box.sessions.count == 3)
+        #expect(box.sessions[2].configuration.limits.maxSeconds == 480)
+        settings.setMaxSeconds(30)
+        try #require(box.sessions.count == 4)
+        coordinator.rebuild()   // key saved or removed
+        try #require(box.sessions.count == 5)
+        for index in 1...3 {
+            #expect(box.sessions[index].handedOverTo == .act && box.sessions[index].settingsStops == 1)
+            #expect(box.sessions[index + 1].keptWork)
+        }
+        box.sessions[4].emit(.heard("ciao"))
+        #expect(await eventually { heard })
+        #expect(notices.isEmpty)
     }
 
-    @Test("A background task under a running turn (state is not .background) is still seen: Kit's hasBackgroundTask decides")
-    func backgroundUnderATurn() async throws {
+    @Test("Guida ends the background tasks, at once, and the bar says so once the old session has finished", arguments: [
+        (1, "Compito in background interrotto dal cambio di impostazioni"), (2, "Compiti in background interrotti dal cambio di impostazioni"),
+    ])
+    func guideStopsBackground(_ tasks: Int, _ said: String) async throws {
         let (coordinator, box, settings, _, scheduler) = makeCoordinator()
         var notices: [String] = []
         coordinator.onNotice = { notices.append($0) }
         coordinator.launch()
-        box.sessions[0].emit(.state(.thinking))   // a new turn on top of the task
-        box.sessions[0].hasBackgroundTask = true
-
-        settings.setMaxSeconds(480)   // permissive: waits
+        settings.confirmActAfterExplanation()
         scheduler.advance(by: SessionCoordinator.rebuildDelay)
-        #expect(box.sessions.count == 1)
-        #expect(notices == [SessionCoordinator.rebuildDeferredNotice])
-
-        box.sessions[0].hasBackgroundTask = false   // the task ended while the turn still runs
-        box.sessions[0].emit(.state(.acting))
-        try? await Task.sleep(for: .milliseconds(20))
-        #expect(box.sessions.count == 1)           // the user's turn is not cut short
-        box.sessions[0].emit(.state(.idle))
-        #expect(await eventually { box.sessions.count == 2 })
-
-        box.sessions[1].emit(.state(.thinking))
-        box.sessions[1].hasBackgroundTask = true
-        settings.setMaxSeconds(30)     // restrictive: at once, and the bar says the task was stopped
-        try #require(box.sessions.count == 3)
-        // Said once the old session has finished, never under its last words.
-        #expect(await eventually { notices == [SessionCoordinator.rebuildDeferredNotice, SessionCoordinator.backgroundInterruptedNotice] })
-    }
-
-    @Test("A restrictive change or a key change while a background task runs rebuilds at once and says the task was stopped")
-    func immediateRebuildStopsBackground() async throws {
-        let (coordinator, box, settings, _, _) = makeCoordinator()
-        var notices: [String] = []
-        coordinator.onNotice = { notices.append($0) }
-        coordinator.launch()
-        box.sessions[0].hasBackgroundTask = true
-        settings.setMaxSeconds(30)
         try #require(box.sessions.count == 2)
-        #expect(await eventually { notices == [SessionCoordinator.backgroundInterruptedNotice] })
-        #expect(SessionCoordinator.backgroundInterruptedNotice == "Compito in background interrotto dal cambio di impostazioni")
-        #expect(!coordinator.isBackgroundTaskRunning)
-
-        box.sessions[1].hasBackgroundTask = true
-        coordinator.rebuild()   // key saved or removed
-        #expect(box.sessions.count == 3)
-        #expect(await eventually {
-            notices == [SessionCoordinator.backgroundInterruptedNotice, SessionCoordinator.backgroundInterruptedNotice]
-        })
+        box.sessions[1].emit(.state(.thinking))   // a turn on top of the task: the state is not `.background`
+        box.sessions[1].backgroundTaskCount = tasks
+        #expect(settings.requestMode(.dryRun) == .applied)
+        try #require(box.sessions.count == 3)
+        #expect(box.sessions[1].handedOverTo == .dryRun)
+        #expect(await eventually { notices == [said] })
     }
 
     @Test("Without a background task: no notice, debounced or immediate as usual")
@@ -320,7 +301,7 @@ struct SessionCoordinatorTests {
         #expect(notices.isEmpty)
     }
 
-    @Test("Exclusions: adding an app rebuilds at once (the capturer gets the new set); removing one is permissive and waits for a background task")
+    @Test("Exclusions: adding an app rebuilds at once (the capturer gets the new set); removing one is debounced")
     func exclusionsRebuild() async throws {
         let (coordinator, box, settings, _, scheduler) = makeCoordinator()
         coordinator.launch()
@@ -329,14 +310,10 @@ struct SessionCoordinatorTests {
         #expect(box.sessions[1].configuration.policy.excludedBundleIDs.contains("com.example.bank"))
         #expect(coordinator.configuration?.excludedBundleIDs.contains("com.example.bank") == true)
 
-        box.sessions[1].hasBackgroundTask = true
         settings.removeExcluded("com.example.bank")
-        scheduler.advance(by: SessionCoordinator.rebuildDelay)
         #expect(box.sessions.count == 2)
-        #expect(coordinator.isWaitingForBackgroundTask)
-        box.sessions[1].hasBackgroundTask = false
-        box.sessions[1].emit(.state(.idle))
-        #expect(await eventually { box.sessions.count == 3 })
+        scheduler.advance(by: SessionCoordinator.rebuildDelay)
+        try #require(box.sessions.count == 3)
         #expect(!box.sessions[2].configuration.policy.excludedBundleIDs.contains("com.example.bank"))
 
         settings.removeExcluded("com.example.bank")   // nothing to remove: no rebuild
@@ -344,46 +321,24 @@ struct SessionCoordinatorTests {
         #expect(box.sessions.count == 3)
     }
 
-    @Test("Mode shown = the running session's; a dry-run → agisci switch waiting for a background task is shown as pending")
-    func modeShownIsRunning() async throws {
+    @Test("Mode shown = the running session's; a dry-run → agisci switch is shown as pending until then; switched back, nothing is rebuilt")
+    func modeShownIsRunning() {
         let (coordinator, box, settings, _, scheduler) = makeCoordinator()
-        var statusChanges = 0
-        coordinator.onStatusChange = { statusChanges += 1 }
         coordinator.launch()
-        #expect(coordinator.modeStatus.display == ModeDisplay(running: .dryRun, desired: .dryRun, waitingForBackgroundTask: false))
-
-        box.sessions[0].hasBackgroundTask = true
+        #expect(coordinator.modeStatus.display == ModeDisplay(running: .dryRun, desired: .dryRun))
         settings.confirmActAfterExplanation()
         #expect(coordinator.modeStatus.display.selected == .dryRun)
         #expect(coordinator.modeStatus.display.pending == .act)
         #expect(coordinator.modeStatus.display.pendingTitle(for: .act) == "Azione — in attivazione…")
-        let before = statusChanges
+        _ = settings.requestMode(.dryRun)
         scheduler.advance(by: SessionCoordinator.rebuildDelay)
-        #expect(statusChanges > before)
-        #expect(coordinator.modeStatus.display.selected == .dryRun)
-        #expect(coordinator.modeStatus.display.pendingTitle(for: .act) == "Azione — attivo al termine del compito in background")
-        #expect(coordinator.modeStatus.display.pendingTitle(for: .dryRun) == nil)
-
-        box.sessions[0].hasBackgroundTask = false
-        box.sessions[0].emit(.state(.idle))
-        #expect(await eventually { coordinator.modeStatus.display.selected == .act })
         #expect(coordinator.modeStatus.display.pending == nil)
-        #expect(box.sessions.count == 2)
-    }
-
-    @Test("Switching back to the running mode while a switch waits cancels the wait")
-    func switchBackCancelsWait() {
-        let (coordinator, box, settings, _, scheduler) = makeCoordinator()
-        coordinator.launch()
-        box.sessions[0].hasBackgroundTask = true
+        #expect(box.sessions.count == 1 && box.sessions[0].settingsStops == 0)
         settings.confirmActAfterExplanation()
         scheduler.advance(by: SessionCoordinator.rebuildDelay)
-        #expect(coordinator.isWaitingForBackgroundTask)
-        _ = settings.requestMode(.dryRun)   // back to what is running: nothing to rebuild
-        #expect(!coordinator.isWaitingForBackgroundTask)
+        #expect(coordinator.modeStatus.display.selected == .act)
         #expect(coordinator.modeStatus.display.pending == nil)
-        #expect(box.sessions.count == 1)
-        #expect(box.sessions[0].settingsStops == 0)
+        #expect(box.sessions.count == 2)
     }
 
     @Test("A less permissive change (agisci → dry-run, lower limit, new exclusion) applies at once and stops the turn")
@@ -439,7 +394,7 @@ struct SessionCoordinatorTests {
         approval.presenter = presenter
         let (coordinator, box, _, _, _) = makeCoordinator(scheduler: scheduler, approval: approval)
         coordinator.launch()
-        var answer: Bool?
+        var answer: ConfirmationReply?
         box.sessions[0].turn = { answer = await approval.request(Sample.request) }
         coordinator.submit(typed: "premi Invia")
         #expect(await eventually { approval.prompt != nil })
@@ -449,7 +404,7 @@ struct SessionCoordinatorTests {
         #expect(presenter.log == ["present", "dismiss"])
         #expect(approval.prompt == nil)
         #expect(!approval.isPending)
-        #expect(await eventually { answer == false })
+        #expect(await eventually { answer == .denied })
         #expect(box.sessions.count == 2)
         #expect(box.sessions[0].settingsStops == 1)
     }

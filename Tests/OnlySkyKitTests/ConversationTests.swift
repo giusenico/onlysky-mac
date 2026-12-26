@@ -203,7 +203,7 @@ struct QuestionRoutingTests {
         let harness = plannerHarness(planner: planner, reader: FakeReader(Sample.snapshot()), clock: clock)
         await harness.session.handle(utterance: "Che cosa c'è da fare qui?")
         _ = await harness.events.waitForTurns(1)
-        #expect(harness.events.spoken.last == "Limite di 300 s per esecuzione raggiunto: mi fermo, nessuna azione eseguita. Di' «continua» per riprendere.")
+        #expect(harness.events.spoken.last == "Il tempo per un compito è finito (5 minuti): mi fermo, nessuna azione eseguita. Di' «continua» per riprendere.")
         await harness.run("continua")
 
         #expect(Router().route("continua", snapshot: Sample.snapshot()) != .planner)

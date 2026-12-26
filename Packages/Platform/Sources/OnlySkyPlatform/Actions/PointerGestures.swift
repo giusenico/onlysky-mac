@@ -1,6 +1,5 @@
 // Pointer gestures beyond the plain left click: any button, 1–3 clicks, modifier-clicks, drags and
-// hover. Internal for now: the Contract cases (`pointerClick`, `drag`, `movePointer`) arrive in a later
-// sweep, and each maps onto one call here.
+// hover. Strokes are in `PointerStroke.swift`, and what every gesture with the button down has in common in `PressedPath.swift`.
 import CoreGraphics
 import Foundation
 import OnlySkyContract
@@ -30,6 +29,8 @@ enum PointExpectation: Equatable, Sendable {
     /// The table's row under the point against the system hit-test (`PointClickRule`), as the plain
     /// `click x y` does.
     case tableRow
+    /// The end of a drag or a stroke in another app than the one in front (`DropRule`).
+    case otherApp(DropSpot, anywhereInWindow: Bool)
 }
 
 /// Timing and paths of the gestures (pure).
@@ -131,80 +132,19 @@ extension ActionPerformer {
     }
 
     /// Left button down at `fromX`,`fromY`, dragged in `PointerGestures.dragPath` steps, released at
-    /// `toX`,`toY`, `modifiers` as flags on the down, the steps and the release. Both ends are checked
-    /// (`start`: the dragged item; `end`: the drop target) before the pointer goes to the start (`glide(to:)`)
-    /// and again after the hover pause there; if either changed no button goes down. Secure input, the frontmost app and
-    /// cancellation are checked before every step and before the release, and the drop point is
-    /// hit-tested once more after the pause over it, right before the release, against the same
-    /// expectation (something that appears only while dragging, such as an upload overlay, is caught:
-    /// `.staleTarget`). If any check fails, or a step cannot be posted, the pointer goes back to the
-    /// start and the button is released there without modifiers (dropping where the item came from,
-    /// not on whatever lay along the way). The button is always released, however the drag ends.
+    /// `toX`,`toY`, `modifiers` as flags on the down, the steps and the release (`press(_:snapshot:start:end:)`).
     func drag(
         fromX: Int, fromY: Int, toX: Int, toY: Int, modifiers: Set<Modifier>,
         snapshot: UISnapshot?, start: PointExpectation, end: PointExpectation
     ) async -> ActionOutcome {
-        if let refusal = gestureEntryGate(snapshot) { return refusal }
         let from = CGPoint(x: fromX, y: fromY)
         let to = CGPoint(x: toX, y: toY)
-        guard isOnDisplay(from) else {
-            return undone(tr("punto \(fromX),\(fromY) fuori dagli schermi", "point \(fromX),\(fromY) is off the screens"))
-        }
-        guard isOnDisplay(to) else { return undone(tr("punto \(toX),\(toY) fuori dagli schermi", "point \(toX),\(toY) is off the screens")) }
-        if let blocked = inputGate(snapshot) { return blocked }
-        guard environment.canPostEvents() else { return Self.noPostingPermission }
-        guard let startRefusal = pointCheck(at: from, expectation: start, snapshot: snapshot),
-              let endRefusal = pointCheck(at: to, expectation: end, snapshot: snapshot) else { return stale(Self.rowGone) }
-        func changed() -> String? { startRefusal().map { "start: \($0)" } ?? endRefusal().map { "drop: \($0)" } }
-        if let reason = changed() { return stale(reason) }
-        let failure = ActionOutcome.failed(tr("trascinamento non riuscito da \(fromX),\(fromY) a \(toX),\(toY)",
-            "drag failed from \(fromX),\(fromY) to \(toX),\(toY)"))
-        if let stopped = await approach(from, interrupted: tr("trascinamento interrotto", "drag interrupted"), failure: failure) { return stopped }
-        guard await environment.sleep(milliseconds: Self.hoverPauseMs), !Task.isCancelled else {
-            return .failed(tr("trascinamento interrotto", "drag interrupted"))
-        }
-        if let blocked = inputGate(snapshot) { return blocked }
-        if let reason = changed() { return stale(reason) }
-        guard await environment.postPointer(PointerEvent(kind: .down, button: .left, location: from, clickState: 1, modifiers: modifiers)) else {
-            return failure
-        }
-
-        // The button is down: every way out below releases it.
-        let interrupted = ActionOutcome.failed(tr("trascinamento interrotto: rilasciato al punto di partenza",
-            "drag interrupted: released where it started"))
-        var leftStart = false
-        var abort: ActionOutcome?
-        if !(await environment.sleep(milliseconds: PointerGestures.dragPressHoldMs)) || Task.isCancelled {
-            abort = interrupted
-        } else {
-            for point in PointerGestures.dragPath(from: from, to: to) {
-                if let blocked = inputGate(snapshot) { abort = blocked; break }
-                leftStart = true
-                let step = PointerEvent(kind: .dragged, button: .left, location: point, clickState: 1, modifiers: modifiers)
-                guard await environment.postPointer(step) else { abort = failure; break }
-                guard await environment.sleep(milliseconds: PointerGestures.dragStepMs), !Task.isCancelled else { abort = interrupted; break }
-            }
-        }
-        if abort == nil {
-            if !(await environment.sleep(milliseconds: PointerGestures.dragDropPauseMs)) || Task.isCancelled {
-                abort = interrupted
-            } else if let blocked = inputGate(snapshot) {
-                abort = blocked
-            } else if let reason = endRefusal() {
-                // What is under the drop point now (an overlay shown only while dragging, a target that
-                // moved) is not what the gate judged: nothing is dropped on it.
-                abort = stale("drop, while dragging: \(reason)")
-            }
-        }
-        if let abort {
-            if leftStart {
-                _ = await environment.postPointer(PointerEvent(kind: .dragged, button: .left, location: from, clickState: 1, modifiers: []))
-            }
-            let released = await release(PointerEvent(kind: .up, button: .left, location: from, clickState: 1, modifiers: []))
-            return released ? abort : Self.buttonNotReleased
-        }
-        let drop = PointerEvent(kind: .up, button: .left, location: to, clickState: 1, modifiers: modifiers)
-        return await release(drop) ? .ok : Self.buttonNotReleased
+        return await press(PressedPath(
+            points: [from, to], steps: PointerGestures.dragPath(from: from, to: to), stepMs: PointerGestures.dragStepMs,
+            holdMs: PointerGestures.dragPressHoldMs, modifiers: modifiers,
+            failure: tr("trascinamento non riuscito da \(fromX),\(fromY) a \(toX),\(toY)", "drag failed from \(fromX),\(fromY) to \(toX),\(toY)"),
+            interrupted: tr("trascinamento interrotto", "drag interrupted")
+        ), snapshot: snapshot, start: start, end: end)
     }
 
     /// Moves the pointer to `x`,`y` (`glide(to:)`) without clicking (hover). No expectation: anything may be there,
@@ -226,7 +166,7 @@ extension ActionPerformer {
     // MARK: - Shared steps
 
     /// As at the top of `perform`: secure keyboard input off, the table not evicted.
-    private func gestureEntryGate(_ snapshot: UISnapshot?) -> ActionOutcome? {
+    func gestureEntryGate(_ snapshot: UISnapshot?) -> ActionOutcome? {
         if environment.secureEventInputEnabled() { return Self.secureEventInputRefusal }
         if let snapshot, environment.snapshotRetention(snapshot) == .evicted { return stale(Self.evicted) }
         return nil
@@ -234,7 +174,7 @@ extension ActionPerformer {
 
     /// The check run before moving and again right before a button goes down. Nil when the table's
     /// judged row cannot be found again unchanged (stale before anything moves). It answers why the point is refused; nil: it is not.
-    private func pointCheck(at point: CGPoint, expectation: PointExpectation, snapshot: UISnapshot?) -> (() -> String?)? {
+    func pointCheck(at point: CGPoint, expectation: PointExpectation, snapshot: UISnapshot?) -> (() -> String?)? {
         switch expectation {
         case .judged(let expected):
             return { PointExpectationRule.refusal(live: environment.liveHit(at: point), expected: expected) }
@@ -246,12 +186,14 @@ extension ActionPerformer {
             case .row(let found): row = found
             }
             return { pointClickAllowed(at: point, row: row, snapshot: snapshot) ? nil : "not the row judged" }
+        case .otherApp(let spot, _):
+            return { DropRule.refusal(live: environment.dropHit(at: point, besides: nil), expected: spot) }
         }
     }
 
     /// The up for a button that is down, tried again if posting fails. Never checks cancellation or
     /// secure input: a button must not stay down.
-    private func release(_ up: PointerEvent) async -> Bool {
+    func release(_ up: PointerEvent) async -> Bool {
         for _ in 0..<PointerGestures.releaseAttempts {
             if await environment.postPointer(up) { return true }
         }

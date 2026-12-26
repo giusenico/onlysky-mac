@@ -1,55 +1,62 @@
-// OnlySkyKit — the session's single background task (level 6). A turn launches it and ends;
-// the session keeps consuming its updates, announces how it ended (spoken, never blocking), and goes back
-// to idle. While it runs the session rests in `.background` instead of `.idle`. Double Escape, `cancel()`
-// and `stop()` cancel it: ending the update stream makes the runner terminate the child's process group.
-// A barge-in or a new command does not.
+// OnlySkyKit — the session's background tasks (level 6), up to `maxBackgroundTasks` at once. A turn launches one and ends;
+// the session keeps consuming its updates, announces how it ended with a few words of what was asked (spoken, never blocking), and goes
+// back to idle after the last. While any runs the session rests in `.background` instead of `.idle`. Double Escape, `cancel()`
+// and `stop()` cancel them all: ending the update stream makes the runner terminate the child's process group.
+// A barge-in or a new command does not. A task in a folder of the owner's ends with the plan carried out (`Session+FolderWork`).
 import Foundation
 import OnlySkyContract
+import OnlySkyCore
 import OnlySkyPlatform
 
 extension Session {
-    /// Whether a background task is running (also while a turn runs, when `state` is not `.background`).
-    /// The app can use it to warn before rebuilding the session, which cancels the task.
-    public var hasBackgroundTask: Bool { shared.withLock { $0.background != nil } }
+    static let maxBackgroundTasks = 3
+    /// The journal's route of the line written when a background task ends: no turn, only `JournalDetails.task`.
+    static let backgroundEndRouteName = "background-end"
 
-    /// Reserves the single slot, calls `start` (which launches the process) and keeps consuming its
+    /// How many background tasks are running (also while a turn runs, when `state` is not `.background`).
+    /// After `handOver(to:)`: how many are about to be stopped.
+    public var backgroundTaskCount: Int { shared.withLock { $0.background.count } }
+    var hasBackgroundTask: Bool { backgroundTaskCount > 0 }
+
+    /// Makes room for `work`, calls `start` (which launches the process) and keeps consuming its
     /// updates in a task owned by the session. Returns after the first update: `.started` (then
     /// `onStarted` has run, before any later update is handled), `.failed` with the runner's message, or
-    /// `.busy` without calling `start` when a task is already running. A turn cancelled by the time the
-    /// slot is reserved launches nothing (`.failed(cancelled)`) and frees the slot: a double Escape that
-    /// came just before the reservation found no task to cancel. `onStarted` is kept for the task's
+    /// `.busy` without calling `start` when as many as there may be are running. A turn cancelled by the time the
+    /// room is taken launches nothing (`.failed(cancelled)`) and gives it back: a double Escape that
+    /// came just before found no task to cancel. `onStarted` is kept for the task's
     /// lifetime: it must not hold the turn.
     func launchBackground(
-        _ start: () -> AsyncStream<BackgroundTaskUpdate>,
+        _ work: BackgroundWork,
+        start: () -> AsyncStream<BackgroundTaskUpdate>,
         isCancelled: () -> Bool,
         onStarted: @escaping @Sendable () -> Void
     ) async -> BackgroundLaunch {
-        let job = BackgroundJob()
+        let job = BackgroundJob(work, of: self)
         let reserved = shared.withLock { state -> Bool in
-            guard !state.stopped, state.background == nil else { return false }
-            state.background = job
+            guard !state.stopped, state.background.count < Self.maxBackgroundTasks else { return false }
+            state.background.append(job)
             return true
         }
         guard reserved else { return .busy }
         guard !isCancelled() else {
-            shared.withLock { state in
-                if state.background === job { state.background = nil }
-            }
+            job.tell { $0.endBackground(job, started: false) }
             return .failed(Messages.cancelled)
         }
         shared.withLock { $0.lastBackground = job }
         let updates = start()
         let launch = OneShot<BackgroundLaunch>()
-        let consumer = Task { [weak self] in
+        let consumer = Task {
             var started = false
+            var place = work.folder?.url
             for await update in updates {
                 if job.isCancelled { break }
                 // Billed per use instead of the plan login: OnlySky does not meter that credit, so the task
                 // stops at once (cancelling the job makes the runner terminate its process group).
                 if update.apiKeySource != nil {
+                    job.ending.result = .failed
                     job.cancel()
                     if started {
-                        self?.announceBackground(Messages.backgroundUsesAPICredit)
+                        job.tell { $0.announceBackground(Messages.backgroundUsesAPICredit) }
                     } else {
                         launch.resolve(.failed(Messages.backgroundUsesAPICredit))
                     }
@@ -61,94 +68,98 @@ extension Session {
                         break
                     }
                     started = true
+                    if update.kind == .started { place = URL(fileURLWithPath: update.text, isDirectory: true) }
                     onStarted()
                     launch.resolve(.started)
                 }
                 switch update.kind {
                 case .finished:
-                    job.succeeded = true
-                    self?.announceBackground(Messages.backgroundFinished(update.text))
+                    if let folder = work.folder, let plan = update.plan {
+                        Self.carryOut(plan, in: folder, for: job)
+                    } else {
+                        job.ending.result = .done
+                        let files = place.map { TaskFiles(writtenIn: $0) }
+                        job.tell { session in
+                            let written = session.noteResult(of: work, files)
+                            session.announceBackground(Messages.backgroundFinished(work.task, update.text, files: written))
+                        }
+                    }
                 case .failed:
-                    self?.announceBackground(Messages.backgroundFailed(update.text))
+                    job.ending.result = .failed
+                    job.tell { session in
+                        session.noteResult(of: work, nil)
+                        session.announceBackground(Messages.backgroundFailed(work.task, update.text))
+                    }
                 case .started, .progress:
                     continue
                 }
             }
             launch.resolve(.failed(Messages.backgroundEndedEarly))
-            self?.endBackground(job)
+            let wasStarted = started
+            job.tell { $0.endBackground(job, started: wasStarted) }
         }
         job.attach(consumer)
         return await launch.value()
     }
 
-    /// Cancels the running background task, if any. Its process is terminated by the runner.
-    func cancelBackground() {
-        let job = shared.withLock { state -> BackgroundJob? in
-            defer { state.background = nil }
+    /// Cancels the running background tasks, if any, and gives the line that says so. Their processes are terminated by the runner.
+    @discardableResult
+    func cancelBackground() -> String? {
+        let jobs = shared.withLock { state -> [BackgroundJob] in
+            defer { state.background = [] }
             return state.background
         }
-        guard let job else { return }
-        job.cancel()
-        emit(.skipped(Messages.backgroundCancelled))
+        guard !jobs.isEmpty else { return nil }
+        jobs.forEach { $0.cancel() }
+        let line = jobs.count == 1 ? Messages.backgroundCancelled : Messages.backgroundsCancelled(jobs.count)
+        emit(.skipped(line))
+        return line
     }
 
     /// The state when no turn, voice capture or pending utterance is left.
     func restingState(_ state: Shared) -> SessionState {
-        state.background == nil ? .idle : .background
+        state.background.isEmpty ? .idle : .background
     }
 
-    /// `spoke` plus the voice, without waiting for it (outside any turn). While the microphone is open (a
-    /// capture in progress) the line is shown only: spoken, it would be picked up into the utterance; it is
+    /// `spoke` plus the voice, without waiting for it (outside any turn). While words are being heard (`isListenedTo`)
+    /// the line is shown only: spoken, it would be picked up into the utterance or lose it; it is
     /// not spoken later either (it would talk over the turn that follows).
     func announceBackground(_ text: String) {
         emit(.spoke(text))
-        guard !shared.withLock({ $0.capture != nil }) else { return }
+        let isHearing = deps.continuousListener?.openSegmentID != nil
+        guard !shared.withLock({ $0.stopped || isListenedTo($0, isHearing: isHearing) }) else { return }
         say(text)
     }
 
-    private func endBackground(_ job: BackgroundJob) {
+    /// «Ferma» stopped the turn only: how to stop the tasks behind it too. Nil when there are none.
+    var backgroundContinuesLine: String? {
+        switch shared.withLock({ $0.background.count }) {
+        case 0: nil
+        case 1: Messages.backgroundContinues
+        default: Messages.backgroundsContinue
+        }
+    }
+
+    func endBackground(_ job: BackgroundJob, started: Bool) {
+        if started { journalEnd(of: job) }
+        removeFromBackground([job])
+    }
+
+    func removeFromBackground(_ jobs: [BackgroundJob]) {
         shared.withLock { state in
-            guard state.background === job else { return }
-            state.background = nil
-            guard state.turn == nil, state.capture == nil, state.pending == nil else { return }
+            let count = state.background.count
+            state.background.removeAll { job in jobs.contains { $0 === job } }
+            guard state.background.isEmpty, count > 0, state.turn == nil, state.capture == nil, state.pending == nil else { return }
             transition(&state, to: .idle)
         }
     }
-}
 
-/// A running background task: the session's task consuming its updates.
-final class BackgroundJob: Sendable {
-    private let state = LockedState((task: Task<Void, Never>?.none, cancelled: false, succeeded: false))
-
-    var isCancelled: Bool { state.withLock { $0.cancelled } }
-
-    /// Claude Code reported a result (`finished`); false while running, and after a failure or cancellation.
-    var succeeded: Bool {
-        get { state.withLock { $0.succeeded } }
-        set { state.withLock { $0.succeeded = newValue } }
-    }
-
-    /// Returns once the consumer has ended (after a cancellation: the runner has terminated the process).
-    func ended() async {
-        let task = state.withLock { $0.task }
-        await task?.value
-    }
-
-    /// Binds the consumer; cancels it at once if `cancel()` came first.
-    func attach(_ task: Task<Void, Never>) {
-        let cancelNow = state.withLock { state -> Bool in
-            state.task = task
-            return state.cancelled
-        }
-        if cancelNow { task.cancel() }
-    }
-
-    func cancel() {
-        let task = state.withLock { state -> Task<Void, Never>? in
-            state.cancelled = true
-            return state.task
-        }
-        task?.cancel()
+    private func journalEnd(of job: BackgroundJob) {
+        guard let journal = deps.journal as? any ReasonedJournalWriting else { return }
+        var ending = job.ending
+        if ending.result == nil { ending.result = job.isCancelled ? .cancelled : .failed }
+        journal.append(TurnRecord(startedAt: timing.now(), route: Self.backgroundEndRouteName), details: JournalDetails(task: ending))
+        tellOfUnwrittenJournal()
     }
 }
 

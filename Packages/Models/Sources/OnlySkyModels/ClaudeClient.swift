@@ -158,6 +158,8 @@ public struct ClaudeClient: Sendable {
             (report.headersMs, report.firstMs, report.callMs) = (nil, nil, nil)
             do {
                 try await send(request, urlRequest, scrubber: scrubber, capturesBlocks: capturesBlocks, headers: { report.headersMs = elapsed() }) { event in
+                    // The start of a call is nothing yet: a request broken off there is sent again.
+                    if case .callStarted = event { return emit(event) }
                     if report.firstMs == nil { report.firstMs = elapsed() }
                     switch event {
                     case .event(.toolUse) where report.callMs == nil: report.callMs = elapsed()
@@ -190,6 +192,16 @@ public struct ClaudeClient: Sendable {
         case .rateLimited(let retryAfter)?: (retryAfter ?? 0) <= maxRetryAfter ? max(usual, retryAfter ?? 0) : nil
         case .http(let status)?, .api(let status, _, _)?: [500, 502, 503, 504].contains(status) ? usual : nil
         case .missingKey?, .unauthorized?, .malformedStream?, nil: nil
+        }
+    }
+
+    /// Whether what caused `error` may be over later: the seconds the server asks to wait (0: it does not say), nil when waiting
+    /// mends nothing. A stream that just stops is a lost connection too.
+    static func mayPass(_ error: Error) -> TimeInterval? {
+        switch error as? ClaudeError {
+        case .rateLimited(let retryAfter)?: retryAfter ?? 0
+        case .malformedStream?: 0
+        default: delay(before: 0, after: error)
         }
     }
 
@@ -234,6 +246,7 @@ public struct ClaudeClient: Sendable {
                     }
                     emit(.event(output))
                 }
+                for call in assembler.takeStartedCalls() { emit(.callStarted(name: call.name, toolset: call.toolset)) }
                 for block in assembler.takeCompletedBlocks() { emit(.contentBlock(block)) }
                 if assembler.isComplete { return }
             }

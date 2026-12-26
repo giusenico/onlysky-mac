@@ -13,7 +13,7 @@ public struct SpeechSegment: Sendable, Equatable {
     /// `samples` again. `nil` whenever that is not certain: no partials, a last partial that failed, came too
     /// late or missed some speech, a segment cut at the maximum length or continuing one. Never log it.
     public let transcript: String?
-    /// Seconds from the end of the last speech frame (256 ms each) to when the segment was closed: its words ended this long before it was
+    /// Seconds from the end of the last frame with speech to when the segment was closed: its words ended this long before it was
     /// delivered. 0 for a segment cut at the maximum length while speech went on.
     public let closingSilence: TimeInterval
 
@@ -63,6 +63,14 @@ public protocol ContinuousListening: Sendable {
     /// The same with a degree: `.certain` is `closeSegmentEarly(_:)`, `.likely` waits for a longer silence that
     /// is still shorter than the full pause. Asking for both leaves the shorter wait in force, in any order.
     func closeSegmentEarly(_ segmentID: Int, confidence: EarlyCloseConfidence) async
+    /// "What I have cannot be the end of a sentence": the silence going on ends the open segment `segmentID` only once it is longer than
+    /// the full pause. Any speech after it makes the pause the usual one again. An early close asked for still closes when it would have.
+    func expectMore(in segmentID: Int) async
+
+    /// Listens for `sounds` too, on the same audio and for as long as this listener is started: never while it is muted, so what OnlySky
+    /// says is none of them. `heard` gets a sound's name. Replaces what was asked before; none at all ends it. False when this listener
+    /// cannot.
+    func listen(for sounds: [SoundTarget], heard: @escaping @Sendable (String) -> Void) async -> Bool
 }
 
 /// How sure the app is that the open segment is already complete.
@@ -80,6 +88,10 @@ extension ContinuousListening {
     public var openSegmentID: Int? { nil }
     /// Default for conformers without early close: does nothing (the segment ends after the full pause).
     public func closeSegmentEarly(_ segmentID: Int) async {}
+    /// Default for conformers with one length of pause: does nothing.
+    public func expectMore(in segmentID: Int) async {}
+    /// Default for conformers that hear only words.
+    public func listen(for sounds: [SoundTarget], heard: @escaping @Sendable (String) -> Void) async -> Bool { false }
     /// Default for conformers with one degree of early close: whatever the confidence, theirs.
     public func closeSegmentEarly(_ segmentID: Int, confidence: EarlyCloseConfidence) async {
         await closeSegmentEarly(segmentID)

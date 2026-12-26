@@ -1,5 +1,5 @@
 // OnlySkyKit — «cerca su Google …» without a model: the default browser, a new tab, the words, Return. Every action is judged
-// as always.
+// as always. «Apri YouTube» with no app of that name is the same, with the address of the site (`KnownSites`) for words.
 //
 // The words are typed only where the new tab's cursor is seen. ⌘T may do nothing (a page can take it, the tab may be slow),
 // and then the cursor is still in what the owner was writing: a message, whose Return sends it. So the element table must show
@@ -12,9 +12,54 @@ import OnlySkyCore
 
 extension TurnRun {
     func runWebSearch(_ query: String) async {
+        await runInNewTab(.search(query))
+    }
+
+    func runSite(_ name: String) async {
+        guard let address = KnownSites.address(of: name) else { return }
+        await runInNewTab(.site(name, address: address))
+    }
+
+    private enum NewTabText {
+        case search(String)
+        case site(String, address: String)
+
+        var typed: String {
+            switch self {
+            case .search(let query): query
+            case .site(_, let address): address
+            }
+        }
+
+        func saying(in browser: String) -> String {
+            switch self {
+            case .search(let query): Messages.searching(query, in: browser)
+            case .site(let name, _): Messages.openingSite(name, in: browser)
+            }
+        }
+
+        func leftToPlanner(in browser: String) -> String {
+            switch self {
+            case .search(let query): Messages.searchLeftToPlanner(query, in: browser)
+            case .site(let name, let address): Messages.siteLeftToPlanner(name, address: address, in: browser)
+            }
+        }
+
+        var route: Route {
+            switch self {
+            case .search(let query): .webSearch(query)
+            case .site: .planner
+            }
+        }
+    }
+
+    private func runInNewTab(_ text: NewTabText) async {
         let browser = deps.defaultBrowser?() ?? "Safari"
-        let newTab: [Action] = [.open(app: browser), .key(KeyChord(modifiers: [.cmd], key: "t"))]
-        let words = Action.type(element: nil, text: query)
+        let tab = Action.key(InstantGrammar.newTabKey)
+        // The tab may have been opened while the sentence was still being said, and in this browser.
+        let hasTab = doneAhead == tab && OpenedApp.isRequestedApp(browser, in: snapshot, leaving: nil)
+        let newTab: [Action] = [.open(app: browser)] + (hasTab ? [] : [tab])
+        let words = Action.type(element: nil, text: text.typed)
         let send = Action.key(KeyChord(modifiers: [], key: "return"))
         // A dry run shows the steps: there is no new tab to look at.
         guard mode == .act else {
@@ -23,8 +68,8 @@ extension TurnRun {
         }
         defer { opensForMoreIn = nil }
         let opened = await runSteps(newTab) { [self] in
-            shownReply = Messages.searching(query, in: browser)
-            speak(Messages.searching(query, in: browser))
+            shownReply = text.saying(in: browser)
+            speak(text.saying(in: browser))
         }
         guard opened else { return }
         // Still the table ⌘T was judged on.
@@ -32,7 +77,7 @@ extension TurnRun {
         case .over:
             return
         case .unknown:
-            await leaveSearchToPlanner(query, in: browser)
+            await leaveToPlanner(text, in: browser)
         case .ready:
             // The words are for that field: a table read later must still show the focus there.
             screenshotReference = snapshot
@@ -41,7 +86,7 @@ extension TurnRun {
                 await runSteps([send])
             case .stale:
                 // Always before the first character.
-                await leaveSearchToPlanner(query, in: browser)
+                await leaveToPlanner(text, in: browser)
             case .ownerSpoke:
                 leftForInstruction = true
             case .endTurn, .stop:
@@ -74,7 +119,7 @@ extension TurnRun {
     }
 
     /// Nothing has been typed. Only with the browser still in front.
-    private func leaveSearchToPlanner(_ query: String, in browser: String) async {
+    private func leaveToPlanner(_ text: NewTabText, in browser: String) async {
         guard !isCancelled, await readAgain(), !isCancelled else { return }
         guard snapshot.bundleID == opensForMoreIn?.bundleID else {
             fail(Messages.leftOpenedApp(browser))
@@ -87,8 +132,8 @@ extension TurnRun {
         // The planner may use other apps, and judges its actions on its own screenshots.
         opensForMoreIn = nil
         screenshotReference = nil
-        handOverNote = Messages.searchLeftToPlanner(query, in: browser)
-        await runEscalation(route: .webSearch(query))
+        handOverNote = text.leftToPlanner(in: browser)
+        await runEscalation(route: text.route)
     }
 }
 

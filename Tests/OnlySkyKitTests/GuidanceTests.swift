@@ -331,7 +331,7 @@ struct GuidanceWaitTests {
 
     @Test("Two steps not done in a row: the guide ends with a written reply (never an error) and «continua» resumes")
     func twoTimeouts() async throws {
-        let reason = "Mi sono fermato: per due volte di fila non hai fatto il passo indicato."
+        let reason = "Mi sono fermato: ho aspettato due volte, e il passo che ti mostravo non è ancora fatto."
         let planner = FakePlanner([.capture, .point(here, "Clicca qui"), .waitForUser, .waitForUser], outcome: .stopped(reason))
         let harness = try guideHarness(planner)
         let turn = beginTurn(harness)

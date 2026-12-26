@@ -26,7 +26,8 @@ enum StepResult: Equatable {
 
 extension TurnRun {
     /// `next`: what is planned right after this one (`SettlePace`). It is judged when its own turn comes.
-    func act(_ action: Action, next: UpcomingAction = .nothing) async -> StepResult {
+    func act(_ planned: Action, next: UpcomingAction = .nothing) async -> StepResult {
+        var action = planned
         // A confirmation's grace never outlives the action it approved; nor does what it approved.
         defer {
             session.endActivityGrace(for: control)
@@ -67,16 +68,18 @@ extension TurnRun {
         if mode == .act, Self.isPointAction(action) {
             // A coordinate action is hit-tested on the screen as it is now, and the actor checks the app
             // against that same table.
-            guard await refreshSnapshot(failure: Messages.screenBeforeClickFailed) else { return .stop }
+            guard await refreshBeforeAction(failure: Messages.screenBeforeClickFailed) else { return .stop }
         } else if Self.usesScreen(action), needsFreshSnapshot || (mode == .act && snapshotIsLive && !snapshotIsFresh) {
             // Every action is judged on the screen as it is now: focus may have moved while the user spoke
             // or the model answered (a sheet, a page calling focus(), the owner's click). `#N` from the
             // older table are re-resolved by identity in the fresh one (`TargetResolver`).
-            guard await refreshSnapshot() else { return .stop }
+            guard await refreshBeforeAction() else { return .stop }
         }
-        // OnlySky's own window came to the front: waited for, then judged on the table read after it.
-        if Self.touchesFrontmostApp(action), isBehindOwnWindow,
-           let result = await waitOutOwnWindow(before: action, plannedFor: plannedFor, approved: approval != nil) { return result }
+        // OnlySky's own window came to the front: waited for, then judged on the table read after it. An app opened while the owner writes in
+        // OnlySky's field would take the keyboard from under their fingers; it depends on no app in front.
+        let opensApp = if case .open = action { true } else { false }
+        if Self.touchesFrontmostApp(action) ? isBehindOwnWindow || ownFieldIsOpen : opensApp && ownFieldIsOpen,
+           let result = await waitOutOwnWindow(before: action, plannedFor: opensApp ? nil : plannedFor, approved: approval != nil) { return result }
         // The frontmost app became excluded mid-run (the turn started elsewhere): nothing acts on it and the
         // plan ends here, so no further model request (re-plan, the planner's next step) carries its table.
         if snapshotIsLive, Self.touchesFrontmostApp(action), isExcludedApp(snapshot) {
@@ -89,6 +92,7 @@ extension TurnRun {
             recordSkipped(action, .notFrontmost, message)
             return stop(message)
         }
+        if let alertOrder, isElsewhere(action) { return stopElsewhere(action, alertOrder) }
         // The planner's `open_app` of an excluded app (by its name; one that comes to the front under another
         // name ends the turn once it is there, `waitForOpenedApp`).
         if inSessionEscalation, case .open(let app) = action, OpenedApp.namesExcludedApp(app, excluded: excludedBundleIDs) {
@@ -112,8 +116,13 @@ extension TurnRun {
             screenshotReference = nil
         }
 
+        guard isStillNumbered(action, on: snapshot) else {
+            recorder.append(action, outcome: .staleTarget)
+            return .stale
+        }
         var target: UIElement?
-        switch TargetResolver.resolve(action, in: snapshot, modelSnapshot: modelSnapshot) {
+        let last = performedSteps.dropFirst(stepsBeforeModelSnapshot).last { $0.target != nil }?.target
+        switch TargetResolver.resolve(action, in: snapshot, modelSnapshot: modelSnapshot, last: last) {
         case .missing(let id):
             session.emit(.skipped(Messages.missingElement(id)))
             recordSkipped(action, .elementMissing, Messages.missingElement(id))
@@ -124,7 +133,9 @@ extension TurnRun {
             noteReason(.elementChanged, Messages.changedElement(id))
             return .stale
         case .target(let resolved):
-            target = resolved
+            target = SoundKey(action) == nil ? resolved : nil
+            // From here on `#N` is of this table: what is judged, shown and pressed is one control.
+            action = TargetResolver.action(action, on: target)
         }
         // A point the table does not identify (nothing there, or a plain container): the control really under
         // it, by live hit-test, is what the gate judges and what the click must still find (`PointCheck`). A
@@ -146,14 +157,17 @@ extension TurnRun {
 
         if mode == .act, Self.isWait(action) { session.letHandsWork(for: control) }
         session.setState(.acting, for: control)
+        action = spaced(action)
         let judgement = await evaluate(action, target: target)
         guard !isCancelled(for: action) else { return .stop }
 
         switch judgement.verdict {
         case .allow:
             // A decider's answer can take seconds: a key or text for the focused element is judged again on
-            // the screen as it is now if the table aged meanwhile (`#N` is re-read by the platform itself).
-            if mode == .act, snapshotIsLive, TargetResolver.isFocusAction(action), !snapshotIsFresh {
+            // the screen as it is now if the table aged meanwhile. `#N`, and a point on a control of the table, are that very element for the
+            // platform; one that the table leaves out it knows by its name, which may be that of every row.
+            let isByName = dropCheck == nil && pointCheck?.expected.map { !TargetResolver.isAlone($0, in: snapshot) } == true
+            if mode == .act, snapshotIsLive, TargetResolver.isFocusAction(action) || isByName, !snapshotIsFresh {
                 switch await recheckFocus(action, judged: target) {
                 case .ready(let refreshed): target = refreshed
                 case .changed:
@@ -163,6 +177,17 @@ extension TurnRun {
                     return .stale
                 case .stopped: return .stop
                 }
+            }
+            if let approval {
+                let now = await otherText(than: approval, sentBy: action, target: target)
+                guard !isCancelled else { return .stop }
+                guard let now else { break }
+                guard case .approved(let refreshed) = await confirm(action, target: target, reason: Messages.sendsOtherText, code: Self.otherTextCode, sent: now) else {
+                    typedRunAfterRefusal(action)
+                    return .stop
+                }
+                target = refreshed
+                action = TargetResolver.action(action, on: refreshed)
             }
         case .deny(let reason):
             session.emit(.denied(action, reason))
@@ -181,7 +206,10 @@ extension TurnRun {
                 markOnce(.executed)
                 return .proceed
             }
-            if let approval, covers(approval, action, target: target, code: judgement.code, reason: reason) {
+            var coverage = PlannerApproval.Coverage.none
+            if let approval { coverage = await self.coverage(of: action, by: approval, target: target, code: judgement.code, reason: reason) }
+            guard !isCancelled else { return .stop }
+            if coverage == .full {
                 // The owner just approved this very control, or this very send, on the planner's panel: not asked twice. Still
                 // judged (a denial above stays a denial) and still checked by the platform at the click.
                 noteConfirmation(code: judgement.code, reason: reason, waitMs: 0, result: .approved, via: Self.plannerRequestedCode)
@@ -189,11 +217,13 @@ extension TurnRun {
                 approvedCode = judgement.code
                 return await execute(action, target: target, next: next)
             }
-            guard case .approved(let refreshed) = await confirm(action, target: target, reason: reason, code: judgement.code) else {
+            let sent: FieldText? = if case .otherText(let now) = coverage { now } else { nil }
+            guard case .approved(let refreshed) = await confirm(action, target: target, reason: reason, code: judgement.code, sent: sent) else {
                 typedRunAfterRefusal(action)
                 return .stop
             }
             target = refreshed
+            action = TargetResolver.action(action, on: refreshed)
         }
         return await execute(action, target: target, next: next)
     }
@@ -204,7 +234,7 @@ extension TurnRun {
         guard admission.isOnlyTalk else { return false }
         switch action {
         case .wait, .say, .ask, .done: return false
-        case .press, .clickElement, .clickPoint, .pointerClick, .drag, .movePointer, .type, .key, .scroll, .open, .escalate: return true
+        case .press, .clickElement, .clickPoint, .pointerClick, .drag, .stroke, .movePointer, .type, .key, .holdKey, .scroll, .open, .escalate: return true
         }
     }
 
@@ -214,7 +244,7 @@ extension TurnRun {
         case stopped
     }
 
-    /// After an `.allow` that took long: a fresh read, the focused element (and its window) still the one
+    /// After an `.allow` that took long: a fresh read, the focused element, or what is under the point, (and its window) still the one
     /// judged, and the deterministic layers still allowing it. Anything else: changed, not performed. A ⌘/⌃
     /// chord (an app-level shortcut) needs the same app only: a page loading changes the window title and
     /// moves the focus between nothing, the web area and a field, and the shortcut does not care. It is
@@ -227,6 +257,11 @@ extension TurnRun {
         if TargetResolver.isAppLevelChord(action) {
             guard snapshot.bundleID == judgedTable.bundleID else { return .changed }
             refreshed = TargetResolver.focusedElement(in: snapshot)
+        } else if let point = Self.point(of: action) {
+            guard case .some(let element) = await revalidatePoint(action, at: point, approved: target, approvedIn: judgedTable, in: snapshot) else {
+                return .changed
+            }
+            refreshed = element
         } else {
             guard case .some(let element) = TargetResolver.revalidate(action, approved: target, approvedIn: judgedTable, in: snapshot) else {
                 return .changed
@@ -262,7 +297,7 @@ extension TurnRun {
             return await runEscalation(route: .executor) ? .endTurn : .stop
         case .wait(let milliseconds):
             return await wait(action, milliseconds: milliseconds)
-        case .press, .clickElement, .clickPoint, .pointerClick, .drag, .movePointer, .type, .key, .scroll, .open:
+        case .press, .clickElement, .clickPoint, .pointerClick, .drag, .stroke, .movePointer, .type, .key, .holdKey, .scroll, .open:
             return await perform(action, target: target, next: next)
         }
     }
@@ -278,18 +313,35 @@ extension TurnRun {
         }
         // Last check: a double Escape during the gate, the confirmation or a snapshot read stops it here.
         guard !isCancelled else { return .stop }
+        dropTableAhead()
+        // The settle after it, and the planner's screenshot, begin with a capture.
+        (deps.capturer as? any CapturePreparing)?.prepareToCapture()
         let appBefore = snapshotIsLive ? snapshot.bundleID : ""
         // The in-process AXUIReader snapshot, never a stand-in: with nil the actor skips its app check. An
         // approved `#N` runs against the table the user approved (the platform re-reads that row's element).
         let table = approvedTable ?? (snapshotIsLive ? snapshot : nil)
         // What is marked on the screen was marked on the screen of before.
-        if !Self.isWait(action) { session.clearMarks() }
+        if !Self.isWait(action) {
+            session.clearMarks()
+            session.numbersGiveWay()
+        }
         // The app's cursor went to the target on `willPerform`: it must not be what the platform hits.
         await clearOverlays(for: action, table: table)
         guard !isCancelled else { return .stop }
+        // A new text goes only over the one it was made of.
+        if let isStillSelected = replacing?.isStillSelected, !(await isStillSelected()) {
+            recorder.append(action, outcome: .staleTarget, target: target)
+            return .stale
+        }
+        guard !isCancelled else { return .stop }
         var outcome: ActionOutcome
         let tester = deps.actor as? any PointHitTesting
-        if case .drag = action, let dropCheck, let tester {
+        if let spot = dropCheck?.spot, let tester {
+            // As below, on another app's window. A page may show where to drop only while something is dragged over it: once the owner
+            // approved the drop on that page, the page is enough. In a list of chats or of folders it is not: they change places.
+            let onPage = actionApproved && approvedCode == GateReasonCode.dropUpload.rawValue && deps.gate.isBrowser(spot.bundleID)
+            outcome = await tester.perform(action, snapshot: table, expectedAtPoint: pointCheck?.expected, drop: spot, anywhereInWindow: onPage)
+        } else if let dropCheck, let tester {
             // Both ends must still be what the gate judged (or nothing identifiable) when the button goes down
             // and when it is released.
             outcome = await tester.perform(action, snapshot: table, expectedAtPoint: pointCheck?.expected, expectedAtDrop: dropCheck.expected)
@@ -300,7 +352,14 @@ extension TurnRun {
         } else {
             outcome = await deps.actor.perform(action, snapshot: table)
         }
+        if mayOpenSite, case .open(let app) = action, MissingApp.isAnswer(outcome), KnownSites.address(of: app) != nil {
+            // No such app, but a website that everybody calls so: nothing failed.
+            recorder.append(action, outcome: outcome, target: target)
+            siteInstead = app
+            return .stop
+        }
         recordTypedRun(action, performed: outcome == .ok, target: target)
+        noteTypedEnd(action, performed: outcome == .ok, target: target)
         if outcome == .ok {
             noteDraft(action, target: target)
             noteSelection(action, target: target)
@@ -321,7 +380,7 @@ extension TurnRun {
         if opening == nil { session.emit(.performed(action, outcome)) }
         // The settle compares captured frames: not while secure keyboard input is on (a click that focused a
         // password field), as in a guide's wait.
-        if outcome == .ok, !isCancelled, !deps.secureInput.isEnabled {
+        if outcome == .ok, !isCancelled, !deps.secureInput.isEnabled, SoundKey(action) == nil {
             if await settle(after: action, next: next) { markOnce(.settled) }
         }
         var arrival: OpenedApp.Arrival?
@@ -349,7 +408,7 @@ extension TurnRun {
         recentActions.append("\(ActionParser.render(action)) → \(Self.describe(outcome))")
         if case .open = action, outcome == .ok { hasOpenedApp = true }
         if outcome == .ok {
-            noteProgress(action, target: target, dropTarget: dropCheck?.target.element)
+            noteProgress(action, target: target, dropTarget: dropCheck?.target.element, dropApp: dropCheck?.appName)
             performedSteps.append((action, target))
         }
         guard !isCancelled else { return .stop }
@@ -415,8 +474,7 @@ extension TurnRun {
     }
 
     /// The approved element changed before the action ran: denied, nothing performed.
-    func denyChangedAfterApproval(_ action: Action, target: UIElement?) -> StepResult {
-        let note = Messages.changedAfterApproval
+    func denyChangedAfterApproval(_ action: Action, target: UIElement?, note: String = Messages.changedAfterApproval) -> StepResult {
         session.emit(.denied(action, note))
         recorder.appendDenied(action, reason: note, target: target)
         noteReason(.changedAfterApproval, note)
@@ -438,7 +496,8 @@ extension TurnRun {
         // «Guardo lo schermo.» says what OnlySky does, it answers nothing.
         if !Messages.says(text, Messages.plannerStarting) { noteFirstWords() }
         session.emit(.spoke(text))
-        if voiced, told.last != text { session.say(text) }
+        // Said already, in one go or in several.
+        if voiced, !told.indices.contains(where: { told[$0...].joined(separator: " ") == text }) { session.say(text) }
     }
 
     // MARK: - Gate
@@ -449,6 +508,7 @@ extension TurnRun {
     /// terminals (`forcesPointConfirmation`). In the relaxed profile such a click gets the gate's verdict like
     /// any other action. (Return, enter or space with no known focused element is the gate's own rule.)
     func evaluate(_ action: Action, target: UIElement?) async -> GateJudgement {
+        if let judgement = await judgeReplacement(action, target: target) { return judgement }
         // Over the monthly cap (or with an unreadable ledger) the risk scorer is not asked, as it costs a
         // request: an action it would score gets the gate's "decider unavailable" confirmation instead.
         guard session.monthlyRefusal() == nil else {
@@ -460,13 +520,26 @@ extension TurnRun {
     /// The same verdict from the deterministic layers only: the gate's policy without the decider, plus
     /// Kit's rules. Never calls a model.
     func evaluateDeterministically(_ action: Action, target: UIElement?) async -> GateJudgement {
-        await evaluate(action, target: target, with: SafetyGate(policy: deps.gate.policy))
+        if let judgement = await judgeReplacement(action, target: target) { return judgement }
+        return await evaluate(action, target: target, with: SafetyGate(policy: deps.gate.policy))
+    }
+
+    /// The gate's own rule for a text that takes the place of the owner's; nil: judged like any other.
+    private func judgeReplacement(_ action: Action, target: UIElement?) async -> GateJudgement? {
+        guard let replacing, case .type(nil, _) = action,
+              let decision = await deps.gate.decideReplacement(
+                  of: replacing.original, with: replacing.text, target: target, context: gateContext(for: action, target: target)
+              ) else { return nil }
+        return judgement(of: decision)
     }
 
     private func evaluate(_ action: Action, target: UIElement?, with gate: SafetyGate) async -> GateJudgement {
         let context = gateContext(for: action, target: target)
+        if dropCheck?.isRefused == true {
+            return GateJudgement(verdict: .deny(Messages.dropRefused), code: GateReasonCode.excludedApp.rawValue)
+        }
         // A drag is judged on both ends; without a drop target (no live table) Core asks.
-        let drop: GateDropTarget? = if case .drag = action { dropCheck?.target } else { nil }
+        let drop = dropCheck?.target
         if Self.asksOnUnknownPoint(action), !ClickTarget.identifies(target), Self.forcesPointConfirmation(gate.policy, context: context) {
             // An unknown point: no element, or a container that may hold an unlisted control. The decider
             // cannot judge what it cannot see, so the policy's own rules (app exclusions, sensitive apps,
@@ -489,8 +562,8 @@ extension TurnRun {
                 )
             }
         }
-        if case .drag = action, let drop, !ClickTarget.identifies(target) || !ClickTarget.identifies(drop.element),
-           Self.forcesPointConfirmation(gate.policy, context: context) {
+        if let drop, !ClickTarget.identifies(target) || !ClickTarget.identifies(drop.element),
+           Self.forcesPointConfirmation(gate.policy, context: context) || Self.dropForcesConfirmation(gate.policy, drop, context: context) {
             // A drag with an end nothing identifies, where an unknown point always asks (strict, a sensitive
             // app, a terminal): the policy's own rules, then the owner decides.
             let policyOnly = SafetyGate(policy: gate.policy, scorer: NoRiskScorer())
@@ -499,7 +572,9 @@ extension TurnRun {
             let code = GateReasonCode.dragUnidentifiedEnd.rawValue
             return GateJudgement(verdict: .confirm(Messages.dragUnidentifiedEnd), code: code, recheckKey: .confirm(code))
         }
-        return judgement(of: await gate.decide(action, target: target, dropTarget: drop, context: context))
+        let judged = judgement(of: await gate.decide(action, target: target, dropTarget: drop, context: context))
+        guard judged.verdict == .allow, waitsForClickAtSound(action) else { return judged }
+        return GateJudgement(verdict: .confirm(Messages.soundAlertAsks), code: Self.soundAlertCode, recheckKey: .confirm(Self.soundAlertCode))
     }
 
     /// The gate's decision as Kit shows it: the pointer gestures' reason codes get Kit's own short
@@ -507,7 +582,7 @@ extension TurnRun {
     /// still compares Core's verdict.
     private func judgement(of decision: GateDecision) -> GateJudgement {
         let code = decision.reasonCode
-        let drop = dropCheck.flatMap { ActionWords.quotedLabel($0.target.element?.label) }
+        let drop = dropCheck.flatMap { Messages.dropName(element: $0.target.element, app: $0.appName) }
         guard let text = Messages.gestureReason(code: code, drop: drop) else {
             return GateJudgement(verdict: decision.verdict, code: code)
         }
@@ -518,22 +593,23 @@ extension TurnRun {
         }
     }
 
-    /// Clicks whose unknown point always asks where `forcesPointConfirmation` says so: `click x y` and a left
+    /// Clicks whose unknown point always asks where `forcesPointConfirmation` says so: `click x y`, press and hold, and a left
     /// or middle `pointerClick`. A right click only opens a menu (Core's own rules judge it), a hover never
     /// asks, a drag has its own rule.
     static func asksOnUnknownPoint(_ action: Action) -> Bool {
         switch action {
         case .clickPoint: return true
         case .pointerClick(_, _, let button, _, _): return button != .right
+        case .stroke: return dropPoint(of: action) == nil
         default: return false
         }
     }
 
     /// A coordinate click on an unidentified point always asks: in the strict profile, and in both profiles
-    /// in a sensitive app or a terminal (by bundle ID or app name, like the gate's own terminal rule).
+    /// in a sensitive app or a terminal (by bundle ID or app name, like the gate's own terminal rule), but for a harmless pane of the settings.
     static func forcesPointConfirmation(_ policy: SafetyPolicy, context: GateContext) -> Bool {
         if policy.profile == .strict { return true }
-        if SafetyPolicy.matches(context.bundleID, anyOf: policy.sensitiveBundleIDs) { return true }
+        if SafetyPolicy.matches(context.bundleID, anyOf: policy.sensitiveBundleIDs) { return !SafetyGate.showsHarmlessPane(context) }
         return isTerminalApp(bundleID: context.bundleID, appName: context.appName)
     }
 
@@ -556,7 +632,7 @@ extension TurnRun {
             windowTexts: Self.windowTexts(in: snapshot, near: Self.anchor(for: action, target: target, in: snapshot)),
             typedRun: typedRun(for: action), hasLaterWords: laterWords, holdsDraft: holdsDraft,
             appNames: Self.quits(action) ? deps.appNames?(snapshot.bundleID) ?? [] : [],
-            pageHost: snapshot.pageHost, choosesFile: snapshot.choosesFile, selectsAll: allSelectedIn == snapshot.bundleID
+            pageHost: snapshot.pageHost, choosesFile: snapshot.choosesFile, selectsAll: allSelectedIn == snapshot.bundleID, windowTitle: snapshot.windowTitle
         )
     }
 
@@ -642,7 +718,7 @@ extension TurnRun {
     func refreshSnapshot(failure message: (Error) -> String = Messages.snapshotRefreshFailed) async -> Bool {
         let start = timing.now()
         do {
-            snapshot = try await deps.ui.snapshot(maxElements: timing.maxElements)
+            snapshot = try await readTable()
             snapshotReadAt = start
             snapshotIsLive = true
             needsFreshSnapshot = false
@@ -679,14 +755,16 @@ extension TurnRun {
     /// Actions that read or act on the frontmost app (`escalate` hands it to a handler that looks at it);
     /// `open` only switches to another app.
     static func touchesFrontmostApp(_ action: Action) -> Bool {
+        if SoundKey(action) != nil { return false }
         switch action {
-        case .press, .clickElement, .clickPoint, .pointerClick, .drag, .movePointer, .type, .key, .scroll, .escalate: return true
+        case .press, .clickElement, .clickPoint, .pointerClick, .drag, .stroke, .movePointer, .type, .key, .holdKey, .scroll, .escalate: return true
         case .open, .say, .ask, .wait, .done: return false
         }
     }
 
     /// Actions whose target, gate context or hand-over depend on the current table.
     static func usesScreen(_ action: Action) -> Bool {
+        if SoundKey(action) != nil { return false }
         switch action {
         case .say, .ask, .wait, .done: return false
         default: return true
@@ -699,10 +777,13 @@ extension TurnRun {
 
     /// Same frontmost app and, for an action that depends on it (`dependsOnFocus`), the same focused element
     /// (role and label exactly; origin and size each within `focusFrameTolerance`; none in both counts as
-    /// the same, none in one only as changed). UISnapshot carries no pid: the bundle ID stands for the app.
+    /// the same, none in one only as changed). Under a point, not the same button of another row. UISnapshot carries no pid: the bundle ID
+    /// stands for the app.
     static func sameScreen(_ before: UISnapshot, _ now: UISnapshot, for action: Action) -> Bool {
         guard before.bundleID == now.bundleID else { return false }
-        guard dependsOnFocus(action) else { return true }
+        guard dependsOnFocus(action) else {
+            return ![point(of: action), dropPoint(of: action)].contains { $0.map { TargetResolver.isOtherRow(at: $0, before, now) } ?? false }
+        }
         let focusedBefore = before.elements.first(where: \.focused)
         let focusedNow = now.elements.first(where: \.focused)
         switch (focusedBefore, focusedNow) {
@@ -710,6 +791,7 @@ extension TurnRun {
             return true
         case (let old?, let new?):
             return old.role == new.role && old.label == new.label && TargetResolver.closeFrames(old.frame, new.frame)
+                && !TargetResolver.isOtherRow(new, in: now, than: old, in: before)
         default:
             return false
         }
@@ -721,8 +803,8 @@ extension TurnRun {
     /// plain keys, focused typing and `#N` actions keep the focus comparison.
     static func dependsOnFocus(_ action: Action) -> Bool {
         switch action {
-        case .clickPoint, .pointerClick, .drag, .movePointer, .scroll: return false
-        case .key: return !TargetResolver.isAppLevelChord(action)
+        case .clickPoint, .pointerClick, .drag, .stroke, .movePointer, .scroll: return false
+        case .key, .holdKey: return !TargetResolver.isAppLevelChord(action)
         default: return true
         }
     }
@@ -766,13 +848,6 @@ struct GateJudgement: Equatable, Sendable {
 /// the live element judged (`expected`), or nothing identifiable (nil).
 struct PointCheck: Equatable, Sendable {
     let expected: UIElement?
-}
-
-/// What a drag must still find under its drop point when it runs (`expected`: the live element judged, nil
-/// when nothing identifiable), and the drop target the gate judged (`target`).
-struct DropCheck: Equatable, Sendable {
-    let expected: UIElement?
-    let target: GateDropTarget
 }
 
 private struct NoRiskScorer: RiskScoring {

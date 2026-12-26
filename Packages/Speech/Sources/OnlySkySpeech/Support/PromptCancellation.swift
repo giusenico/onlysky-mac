@@ -32,6 +32,8 @@ final class ReplaceableLanes: Sendable {
 
     private let state = Mutex(State())
 
+    var count: Int { state.withLock { $0.giveUp.count } }
+
     func run<T: Sendable>(
         _ priority: PrioritySerialQueue.Priority, _ operation: @escaping @Sendable () async throws -> T
     ) async throws -> T {

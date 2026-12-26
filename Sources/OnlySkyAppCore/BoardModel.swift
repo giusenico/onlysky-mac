@@ -59,6 +59,7 @@ public final class BoardModel: ObservableObject, HitTestClearing {
     private let savePNG: (Data, String) -> Void
     private let picture: (BoardDisplay) -> Data?
     private var measured: [Label: BoardText] = [:]
+    var measuredLabels: Int { measured.count }
     private var noticeWork: ScheduledWork?
 
     private struct Label: Hashable {
@@ -115,18 +116,20 @@ public final class BoardModel: ObservableObject, HitTestClearing {
         say(nil)
     }
 
-    /// Only new words are measured: each line of an answer changes one box or one link.
+    /// Only new words are measured: each line of an answer changes one box or one link. Those no longer drawn are forgotten.
     private func measure(_ diagram: BoardDiagram) -> (texts: [String: BoardText], sizes: [String: CGSize]) {
+        let before = measured
+        measured = [:]
         var texts: [String: BoardText] = [:]
         var sizes: [String: CGSize] = [:]
         for node in diagram.nodes {
-            let text = measured[Label(words: node.label, kind: node.kind)] ?? BoardMeasure.box(node)
+            let text = before[Label(words: node.label, kind: node.kind)] ?? BoardMeasure.box(node)
             measured[Label(words: node.label, kind: node.kind)] = text
             texts[node.id] = text
             sizes[node.id] = BoardMeasure.size(of: node.kind, text)
         }
         for link in diagram.links where !link.label.isEmpty {
-            let text = measured[Label(words: link.label, kind: nil)] ?? BoardMeasure.link(link.label)
+            let text = before[Label(words: link.label, kind: nil)] ?? BoardMeasure.link(link.label)
             measured[Label(words: link.label, kind: nil)] = text
             texts[link.id] = text
             sizes[link.id] = BoardMeasure.size(ofLink: text)

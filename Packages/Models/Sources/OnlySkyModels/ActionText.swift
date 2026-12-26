@@ -17,7 +17,11 @@ enum ActionText {
         case .type(let element, let text):
             element.map { "type #\($0) \(quoted(text))" } ?? "type \(quoted(text))"
         case .key(let chord): "key \(render(chord))"
-        case .scroll(let direction, let amount): "scroll \(direction.rawValue) \(amount)"
+        case .scroll(let direction, let amount, let modifiers): (["scroll \(direction.rawValue) \(amount)"] + render(modifiers)).joined(separator: " ")
+        case .stroke(let points, let holdMs, let smooth, let modifiers):
+            (["stroke " + points.map { "\($0.x) \($0.y)" }.joined(separator: ", ")] + (holdMs > 0 ? ["hold \(holdMs)"] : []) + (smooth ? ["smooth"] : [])
+                + render(modifiers)).joined(separator: " ")
+        case .holdKey(let chord, let ms): "hold \(render(chord)) \(ms)"
         case .open(let app): "open \(quoted(app))"
         case .wait(let ms): "wait \(ms)"
         case .say(let text): "say \(quoted(text))"

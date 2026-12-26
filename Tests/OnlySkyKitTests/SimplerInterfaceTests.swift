@@ -250,7 +250,7 @@ struct EarlyEndingRepliesTests {
         await midRun.run(Sample.modelUtterance)
         #expect(midRun.actor.performed.isEmpty)
         #expect(midRun.events.failures.count == 1)
-        #expect(!midRun.events.spoken.contains { $0.contains("Limite") })
+        #expect(!midRun.events.spoken.contains { $0.contains("per un compito") })
 
         let excluded = Harness(mode: .act, reader: FakeReader(Sample.snapshot(app: "1Password", bundleID: "com.1password.1password")),
                                executor: FakeExecutor(lines: ["press #4"]))

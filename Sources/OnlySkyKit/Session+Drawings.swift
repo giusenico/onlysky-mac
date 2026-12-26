@@ -102,10 +102,10 @@ extension Session {
 
     // MARK: - For the planner
 
-    /// The planner's note: the recent turns, after what is drawn now (its screenshots do not show it).
-    func plannerContext(now: Date) -> String? {
+    /// The planner's note: what is drawn now (its screenshots do not show it), the day `utterance` speaks of, the recent turns.
+    func plannerContext(for utterance: String, now: Date) -> String? {
         let scene = shared.withLock { $0.drawings.scene }
-        let parts = [scene.isEmpty ? nil : Messages.drawnNow(scene), memoryContext(now: now)].compactMap(\.self)
+        let parts = [scene.isEmpty ? nil : Messages.drawnNow(scene), memoryContext(for: utterance, now: now)].compactMap(\.self)
         return parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
 

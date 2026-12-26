@@ -66,17 +66,17 @@ struct EnglishWalkTests {
     private var fixed: [String] {
         [
             ActionLine.staleTarget,
-            ApprovalModel.clickToFocusText, ApprovalModel.untrustedKeyText, ApprovalModel.untrustedClickText,
-            ApprovalModel.scrollToReadText, ApprovalModel.mustScrollText, ApprovalModel.onlyClickText,
+            ApprovalModel.cancelTitle, ApprovalModel.clickToFocusText, ApprovalModel.untrustedKeyText, ApprovalModel.untrustedClickText,
+            ApprovalModel.scrollToReadText, ApprovalModel.mustScrollText, ApprovalModel.onlyClickText, ApprovalModel.sayStopText,
             ApprovalPrompt.typedHeader, ApprovalPrompt.actionHeading, ApprovalPrompt.plannerEmptySummary,
             ApprovalPrompt.controlCaption, ApprovalPrompt.descriptionCaption, ApprovalPrompt.unnamedControl,
             ApprovalPrompt.askedAgain, ApprovalPrompt.sendTitle, ApprovalPrompt.confirmTitle, ApprovalPrompt.locationShownText,
             ApprovalPrompt.locationUnavailableText,
-            BarContent.restingText,
+            BarContent.restingText, BarContent.workingText, BarContent.hearingText,
             BarLayout.restText,
             BarReducer.listeningText, BarReducer.thinkingText, BarReducer.awaitingText, BarReducer.backgroundText,
             BarReducer.backgroundAfterHoldText, BarReducer.queuedPrefix, BarReducer.dryRunNote, BarReducer.dryRunPrefix,
-            BarReducer.yourTurnTitle, BarReducer.deniedPrefix, BarReducer.failedPrefix, BarReducer.voicePreparingTitle,
+            BarReducer.yourTurnTitle, BarReducer.dictatingText, BarReducer.dictatingHint, BarReducer.deniedPrefix, BarReducer.failedPrefix, BarReducer.voicePreparingTitle,
             BarReducer.voicePreparingDetail, BarReducer.voiceMissingTitle, BarReducer.voiceMissingDetail,
             BarReducer.voiceUnavailableTitle, BarReducer.continuousFailedTitle, BarReducer.ignoredPrefix,
             BarReducer.hearingPrefix,
@@ -99,7 +99,7 @@ struct EnglishWalkTests {
             MainMenuTexts.hide, MainMenuTexts.quit, MainMenuTexts.edit, MainMenuTexts.undo, MainMenuTexts.redo,
             MainMenuTexts.cut, MainMenuTexts.copy, MainMenuTexts.paste, MainMenuTexts.selectAll, MainMenuTexts.window,
             MainMenuTexts.close, MainMenuTexts.minimize,
-            ModeDisplay.switchingSuffix, ModeDisplay.waitingSuffix, ModeDisplay.cancelSwitchTitle, ModeDisplay.pendingSwitchText,
+            ModeDisplay.switchingSuffix, ModeDisplay.cancelSwitchTitle, ModeDisplay.pendingSwitchText,
             ModeTexts.explanationTitle, ModeTexts.explanationBody, ModeTexts.stayButton, ModeTexts.activateButton,
             ModeTexts.onboardingIntro, ModeTexts.onboardingTryTitle,
             OnboardingTexts.windowTitle, OnboardingTexts.welcome, OnboardingTexts.permissions, OnboardingTexts.permissionsNote,
@@ -115,31 +115,31 @@ struct EnglishWalkTests {
             OwnerVoiceTexts.earlierDropped, OwnerVoiceTexts.learnedHeadline, OwnerVoiceTexts.learningFailedTitle,
             OwnerVoiceTexts.learningStopped, OwnerVoiceTexts.done, OwnerVoiceTexts.close,
             RepliesTexts.sectionTitle, RepliesTexts.spokenToggle,
-            SessionCoordinator.backgroundInterruptedNotice, SessionCoordinator.turnAndBackgroundInterruptedNotice,
-            SessionCoordinator.rebuildDeferredNotice, SessionCoordinator.actActivatedNotice,
-            SettingsModel.monthlyCapLabel, SettingsModel.monthlyCapHint, SettingsModel.monthlyCapRaiseNote,
+            SessionCoordinator.backgroundInterruptedNotice(tasks: 1), SessionCoordinator.backgroundInterruptedNotice(tasks: 2),
+            SessionCoordinator.turnAndBackgroundInterruptedNotice(tasks: 1), SessionCoordinator.turnAndBackgroundInterruptedNotice(tasks: 3),
+            SettingsModel.monthlyCapLabel, SettingsModel.monthlyCapHint,
             SettingsModel.monthlyCapRejectedText,
             SettingsTexts.windowTitle, SettingsTexts.modeSection, SettingsTexts.dryRunOption, SettingsTexts.actOption,
             SettingsTexts.rememberAct, SettingsTexts.rememberCaption, SettingsTexts.barSection, SettingsTexts.barPlacePicker,
             SettingsTexts.barPlaceCaption, SettingsTexts.barPlaceAutomatic, SettingsTexts.barSizePicker,
             SettingsTexts.barSizeCaption, SettingsTexts.preferencesSection, SettingsTexts.preferencesPlaceholder,
             SettingsTexts.preferencesCaption, SettingsTexts.voiceSection, SettingsTexts.quickReactionToggle,
-            SettingsTexts.quickReactionCaption, SettingsTexts.talkKeyPicker, SettingsTexts.talkKeyCaption,
-            SettingsTexts.limitsSection, SettingsTexts.limitsCaption, SettingsTexts.monthlySection, SettingsTexts.paceSection,
+            SettingsTexts.quickReactionCaption, ConfirmationTexts.soundToggle, ConfirmationTexts.alertVoiceToggle, SettingsTexts.talkKeyPicker, SettingsTexts.talkKeyCaption,
+            SettingsTexts.limitsSection, SettingsTexts.limitsCaption, SettingsTexts.monthlySection,
             SettingsTexts.pacePicker, SettingsTexts.paceCaption, SettingsTexts.excludedSection, SettingsTexts.excludedCaption,
             SettingsTexts.sensitiveSection, SettingsTexts.sensitiveCaption, SettingsTexts.chooseApp,
             SettingsTexts.choosePanelMessage, SettingsTexts.choosePanelPrompt, SettingsTexts.bundleIDPlaceholder,
             SettingsTexts.add, SettingsTexts.remove, SettingsTexts.locked, SettingsTexts.notInstalled, SettingsTexts.refused,
             SettingsTexts.chosenRefused, SettingsTexts.apiKeySection, SettingsTexts.apiKeyStatus,
-            SettingsTexts.apiKeyPlaceholder, SettingsTexts.apiKeySave, SettingsTexts.apiKeyRemove, SettingsTexts.apiKeyCaption,
+            SettingsTexts.apiKeyPlaceholder, SettingsTexts.apiKeySave, SettingsTexts.apiKeyRemove, SettingsTexts.apiKeyCaption, SettingsTexts.apiKeyWithout,
             SpendPresentation.sectionTitle, SpendPresentation.warningText, SpendPresentation.reachedText,
             SpendPresentation.unreadableTitle,
             StatusMenuLabels.more, StatusMenuLabels.permissionsAndVoice, StatusMenuLabels.permissionsAndVoicePath,
             StatusMenuLabels.settings, StatusMenuLabels.journal, StatusMenuLabels.quit, StatusMenuLabels.stop,
             StatusMenuLabels.continuousListening, StatusMenuLabels.continuousListeningHint, StatusMenuLabels.commandPlaceholder,
             StatusMenuLabels.lastReply, StatusMenuLabels.lastReplyWindowTitle,
-            StatusMenuLines.talkKeyInactive, StatusMenuLines.keyMissing, StatusMenuLines.voiceToPrepare,
-            StatusMenuLines.voicePreparing, StatusMenuLines.voiceUnavailable,
+            MenuPanelTexts.typeHere, MenuPanelTexts.stop, MenuPanelTexts.voicePreparing, MenuPanelTexts.going, MenuPanelTexts.readWhole,
+            MenuPanelTexts.removeAlerts, MenuPanelTexts.help, MenuPanelTexts.onlyMe,
             VoicePreparationModel.downloadButtonTitle,
         ]
     }
@@ -151,12 +151,24 @@ struct EnglishWalkTests {
         let phases: [VoicePreparationModel.Phase] = [.notPrepared, .preparing, .ready, .failed("offline")]
         var texts = SettingsTab.allCases.map(\.title) + BarContent.Mark.allCases.map(\.name) + ActingPace.allCases.map(\.title)
         texts += BarTextSize.allCases.map(\.title) + BarSlot.allCases.flatMap { [$0.title, $0.words] }
-        texts += TalkKeyChoice.allCases.flatMap { [$0.title, $0.shortName, StatusMenuLabels.continuousListeningShortcut($0)] }
+        texts += TalkKeyChoice.allCases.flatMap { [$0.title, $0.shortName] }
         texts += modes.flatMap { [DisplayText.modeName($0), ModeDisplay.name(of: $0), ModeTexts.menuTitle($0)] }
         for state in states {
-            for mode in modes { texts += [false, true].map { StatusMenuLines.state(state, mode: mode, continuousListening: $0) } }
+            for (phase, listening) in phases.flatMap({ phase in [false, true].map { (phase, $0) } }) {
+                var snapshot = MenuSnapshot()
+                (snapshot.state, snapshot.listening, snapshot.voice, snapshot.continuousListening) = (state, true, phase, listening)
+                for active in [false, listening] {
+                    snapshot.continuousListeningActive = active
+                    let head = MenuHead(snapshot)
+                    texts += [head.title, head.detail]
+                }
+            }
         }
-        texts += phases.compactMap { StatusMenuLines.problem(startError: nil, talkKeyActive: true, keyPresent: true, voice: $0) }
+        texts += [MenuNeed.startError("offline"), .talkKey, .apiKey, .voiceDownload, .voiceFailed].flatMap { [$0.title, $0.detail, $0.button] }
+        texts += modes.flatMap { [MenuPanelTexts.caption(ModeDisplay(running: $0, desired: $0)), MenuPanelTexts.caption(ModeDisplay(running: $0, desired: .act))] }
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        texts += [0, 60, 240, 7200].map { MenuRow.since(now - $0, now: now) } + [0, 30, 300, 3600, 7500].compactMap { MenuRow.until(now + $0, now: now) }
+        texts += [MenuRow.Kind.task(UUID()), .alert(1)].map { MenuRow(id: $0, text: "", detail: nil).removal }
         texts += [VoicePreparationModel.failureText("offline")]
         texts += TalkKeyChoice.allCases.flatMap { ContinuousListeningModel.explanation(talkKey: $0.title) }
         for kind in [PermissionKind.accessibility, .screenRecording, .microphone, .inputMonitoring] {
@@ -168,7 +180,7 @@ struct EnglishWalkTests {
         texts += [PermissionAction.request.title, PermissionAction.openSettings.title]
         texts += [SafetyProfile.relaxed, .strict].flatMap { [$0.title, $0.explanation] }
         texts += [false, true].flatMap {
-            [RepliesTexts.status(spoken: $0), OwnerVoiceTexts.onlyOwnerCaption(available: $0), OwnerVoiceTexts.learnedBody(onlyOwner: $0)]
+            [RepliesTexts.status(spoken: false, alerts: $0), RepliesTexts.status(spoken: true, alerts: $0), OwnerVoiceTexts.onlyOwnerCaption(available: $0), OwnerVoiceTexts.learnedBody(onlyOwner: $0)]
         }
         texts += [
             OwnerVoiceTexts.downloading(percent: 40), OwnerVoiceTexts.downloadTitle(after: .idle), OwnerVoiceTexts.downloadTitle(after: .failed("offline")),
@@ -191,7 +203,7 @@ struct EnglishWalkTests {
         ApprovalScenes.all.flatMap { _, request -> [String] in
             let prompt = ApprovalPrompt(id: 1, request: request, deadline: Date())
             return [prompt.headingText, prompt.actionText, prompt.appName, prompt.reasonText, prompt.approveTitle, prompt.boxHeader]
-                + [prompt.typedCountText, prompt.targetText, prompt.controlText, prompt.askedAgainText, prompt.plannerSummary].compactMap(\.self)
+                + [prompt.typedCountText, prompt.targetText, prompt.controlText, prompt.askedAgainText, prompt.sendNote, prompt.plannerSummary].compactMap(\.self)
         }
     }
 
@@ -199,7 +211,9 @@ struct EnglishWalkTests {
     private var bars: [String] {
         let actions: [Action] = [
             .press(1), .clickElement(1), .clickPoint(x: 1, y: 2), .type(element: 1, text: "hello"), .key(KeyChord(modifiers: [.cmd], key: "return")),
-            .scroll(.down, amount: 3), .wait(ms: 500), .open(app: "Safari"), .movePointer(x: 1, y: 2),
+            .scroll(.down, amount: 3, modifiers: [.cmd]), .holdKey(KeyChord(modifiers: [], key: "right"), ms: 500),
+            .stroke(points: [StrokePoint(x: 1, y: 2)], holdMs: 500, smooth: false, modifiers: []),
+            .stroke(points: [StrokePoint(x: 1, y: 2), StrokePoint(x: 30, y: 2)], holdMs: 0, smooth: false, modifiers: [.shift]), .wait(ms: 500), .open(app: "Safari"), .movePointer(x: 1, y: 2),
             .pointerClick(x: 1, y: 2, button: .left, count: 2, modifiers: []), .pointerClick(x: 1, y: 2, button: .right, count: 1, modifiers: [.cmd]),
             .drag(fromX: 1, fromY: 2, toX: 3, toY: 4, modifiers: [.alt]),
         ]

@@ -83,6 +83,18 @@ struct SkyDesignTests {
         }
     }
 
+    @Test("The edge of the box to scroll is seen on the card and against its own inside (3:1), in both looks")
+    func edge() {
+        for isDark in [false, true] {
+            for highContrast in [false, true] {
+                func colour(_ shades: SkyColor.Shades) -> RGB { RGB(SkyColor.rgb(shades.hex(isDark: isDark, highContrast: highContrast))) }
+                for ground in [SkyColor.cardShades, SkyColor.windowShades] {
+                    #expect(colour(SkyColor.edgeShades).contrast(colour(ground)) >= 3)
+                }
+            }
+        }
+    }
+
     @Test("White reads on Guida's note (4.5:1) and shows on the orb in every hour (3:1)")
     func whiteOnSky() {
         let white = RGB(1, 1, 1)
@@ -95,7 +107,7 @@ struct SkyDesignTests {
 
     @Test("The orb moves only while OnlySky listens or thinks")
     func orbIsStillAtRest() {
-        let marks: [BarContent.Mark] = [.resting, .listening, .thinking, .acting, .awaiting, .question, .reply, .warning, .error, .done, .background, .ignored, .yourTurn]
+        let marks: [BarContent.Mark] = [.resting, .listening, .thinking, .acting, .awaiting, .question, .reply, .warning, .error, .done, .background, .ignored, .yourTurn, .paused, .dictating]
         #expect(marks.filter(SkyOrb.moves) == [.listening, .thinking])
     }
 
@@ -207,15 +219,48 @@ struct BarLayoutTests {
         #expect(BarLayout.smallLine(thinking) == thinking.detail)
     }
 
+    @Test("White words on the panel's sky are over 4.5:1 down to where they end, whatever the hour")
+    func headContrast() {
+        let ends = 0.75, hours: [SkyHour] = [.day, .morning, .blueHour, .noon, .sunset]
+        for hour in hours {
+            let stops = hour.stops.map { RGB(SkyColor.rgb($0)) }
+            for place in stride(from: 0.25, through: ends, by: 0.05) {
+                let ground = stops[0].under(stops[1], place / Double(MenuHeadView.places[1])).under(RGB(0, 0, 0), MenuHeadView.shade)
+                #expect(ground.contrast(RGB(1, 1, 1)) >= 4.5, "\(hour) at \(place): \(ground.contrast(RGB(1, 1, 1)))")
+            }
+            // The words of the white button are of the sky's own colour.
+            #expect(stops[0].contrast(RGB(1, 1, 1)) >= 4.5, "\(hour)")
+        }
+    }
+
+    @Test("In the panel, words are over 4.5:1 on the field, the raised mode and a tile that is on", arguments: looks)
+    func panelContrast(look: (name: String, isDark: Bool, highContrast: Bool)) {
+        func color(_ shades: SkyColor.Shades) -> RGB { RGB(SkyColor.rgb(shades.hex(isDark: look.isDark, highContrast: look.highContrast))) }
+        for (text, ground, name) in [
+            (SkyColor.textShades, SkyColor.fieldShades, "typed"), (SkyColor.secondaryShades, SkyColor.fieldShades, "placeholder"),
+            (SkyColor.textShades, SkyColor.raisedShades, "mode"),
+        ] {
+            let contrast = color(text).contrast(color(ground))
+            #expect(contrast >= 4.5, "\(name) in \(look.name): \(contrast)")
+        }
+        let tile = color(SkyColor.cardShades).under(color(SkyColor.accentShades), MenuPanelLayout.onTint)
+        #expect(color(SkyColor.textShades).contrast(tile) >= 4.5 && color(SkyColor.accentShades).contrast(tile) >= 3, "tile in \(look.name)")
+    }
+
     @Test("A finished reply over 6 lines says where the rest is; a short one, or one being written, does not")
     func rest() throws {
         let cut = try content([.heard("come arrivo a Parigi?"), .state(.idle), .spoke(long)])
-        #expect(BarLayout.showsRest(cut, width: BarLayout.width(for: cut)))
+        #expect(BarLayout.showsRest(cut))
         let short = try content([.heard("come arrivo a Parigi?"), .state(.idle), .spoke("In treno.")])
-        #expect(!BarLayout.showsRest(short, width: BarLayout.width(for: short)))
+        #expect(!BarLayout.showsRest(short))
         let writing = try content([.heard("come arrivo a Parigi?"), .state(.thinking), .replyPartial(long)])
-        #expect(!BarLayout.showsRest(writing, width: BarLayout.width(for: writing)))
-        #expect(BarLayout.restText.contains(StatusMenuLabels.lastReply))
+        #expect(!BarLayout.showsRest(writing))
+        #expect(BarLayout.restText.contains(StatusMenuLabels.lastReply) && BarLayout.restText.contains("continua a leggere"))
+        // Whole under a list of short lines too.
+        let list = try content([.heard("elenco"), .state(.idle), .spoke((1...20).map { "\($0). Milano" }.joined(separator: "\n"))])
+        #expect(BarLayout.showsRest(list))
+        let room = BarLayout.textWidth(inBar: BarLayout.width(for: list))
+        #expect((BarLayout.restText as NSString).size(withAttributes: [.font: BarType(.standard).detail]).width <= room)
     }
 
     @Test("The window's still copy measures what is shown: within the bar's widths, a line never wraps before the widest bar")

@@ -25,6 +25,11 @@ public enum DisplayText {
     /// The point it lands on when there is no label or role (never coordinates).
     static var unnamedPoint: String { tr("questo punto", "this point") }
 
+    private static func held(_ modifiers: Set<Modifier>) -> String {
+        let keys = ActionLine.modifierSymbols(modifiers)
+        return modifiers.isEmpty ? "" : tr(" tenendo premuto \(keys)", " while holding \(keys)")
+    }
+
     /// "premere «Invia»", "scorrere giù di 3", "premere ⌘S"… The target is named by its label, else by its
     /// role in plain words (`targetRole`), else as «questo elemento» / «questo punto»: never an id or
     /// coordinates. `redactingText` hides what a `type` would write.
@@ -44,9 +49,12 @@ public enum DisplayText {
             let click = ActionLine.clickName(button: button, count: count, modifiers: modifiers)
             return tr("fare \(click) su \(named ?? unnamedPoint)", "\(click) \(named ?? unnamedPoint)")
         case .drag(_, _, _, _, let modifiers):
-            let keys = ActionLine.modifierSymbols(modifiers)
-            let held = modifiers.isEmpty ? "" : tr(" tenendo premuto \(keys)", " while holding \(keys)")
-            return tr("trascinare \(named ?? unnamedElement)\(held)", "drag \(named ?? unnamedElement)\(held)")
+            return tr("trascinare \(named ?? unnamedElement)", "drag \(named ?? unnamedElement)") + held(modifiers)
+        case .stroke(let points, _, _, let modifiers) where points.count == 1:
+            return tr("pressione prolungata su \(named ?? unnamedPoint)", "press and hold \(named ?? unnamedPoint)") + held(modifiers)
+        case .stroke(_, _, _, let modifiers):
+            // Asked about, it is a drag of what it starts on.
+            return (label.map { tr("trascinare \($0) lungo un tratto", "drag \($0) along a stroke") } ?? tr("tracciare un tratto", "draw a stroke")) + held(modifiers)
         case .movePointer:
             return tr("portare il puntatore su \(named ?? unnamedPoint)", "move the pointer to \(named ?? unnamedPoint)")
         case .type(let element, let text):
@@ -55,9 +63,13 @@ public enum DisplayText {
             if element != nil { return tr("scrivere \(what) in \(unnamedElement)", "type \(what) in \(unnamedElement)") }
             return tr("scrivere \(what)", "type \(what)")
         case .key(let chord):
+            if let sound = SoundKey(action) { return sound.toDo }
+            if let button = WindowButton(action) { return button.toDo }
             return tr("premere \(chordText(chord))", "press \(chordText(chord))")
-        case .scroll(let direction, let amount):
-            return tr("scorrere \(directionText(direction)) di \(amount)", "scroll \(directionText(direction)) by \(amount)")
+        case .holdKey(let chord, _):
+            return tr("tenere premuto \(chordText(chord))", "hold down \(chordText(chord))")
+        case .scroll(let direction, let amount, let modifiers):
+            return tr("scorrere \(directionText(direction)) di \(amount)", "scroll \(directionText(direction)) by \(amount)") + held(modifiers)
         case .open(let app):
             let name = quoted(app, maxLength: maxLabelLength)
             return tr("aprire \(name)", "open \(name)")
@@ -70,7 +82,7 @@ public enum DisplayText {
             let words = quoted(text, maxLength: maxTypedLength)
             return tr("chiedere \(words)", "ask \(words)")
         case .escalate:
-            return tr("passare al planner con visione", "hand over to the planner, which sees the screen")
+            return tr("guardare lo schermo e proseguire", "look at the screen and go on")
         case .done:
             return tr("concludere", "finish")
         }
@@ -105,19 +117,17 @@ public enum DisplayText {
         }
     }
 
-    /// The bar's note for a route.
-    public static func route(_ route: Route) -> String {
+    /// What OnlySky is thinking with, under «Ci penso…». nil: the owner's own sentence says it, and then the action itself.
+    public static func route(_ route: Route) -> String? {
         switch route {
         case .stop: return tr("Stop: fermo tutto", "Stop: everything stops")
         case .instant: return tr("Comando istantaneo", "Instant command")
         case .webSearch(let query):
             let words = quoted(query, maxLength: maxTypedLength)
             return tr("Cerco sul web: \(words)", "Searching the web: \(words)")
-        case .element(let match):
-            let label = quoted(match.element.label, maxLength: maxLabelLength)
-            return tr("Elemento \(label)", "Item \(label)")
+        case .element: return nil
         case .executor: return tr("Chiedo al modello…", "Asking the model…")
-        case .planner: return tr("Serve la visione dello schermo", "I need to see the screen")
+        case .planner: return tr("Guardo lo schermo", "Looking at the screen")
         case .background(let task):
             let words = quoted(task, maxLength: maxTypedLength)
             return tr("In background: \(words)", "In the background: \(words)")
@@ -160,6 +170,20 @@ public enum DisplayText {
         return hasVisible ? quoted(text, maxLength: maxLength) : nil
     }
 
+    /// Kit's «sentence» — reason, sanitised, with no more of the sentence than tells which one it was: the reason is what the owner can do
+    /// something about, and both are on one line.
+    static func overheard(_ text: String, maxLength: Int) -> String {
+        let line = clean(text, maxLength: maxLength)
+        guard let end = line.range(of: "» — ", options: .backwards) ?? line.range(of: "” — ", options: .backwards) else { return line }
+        let words = line[..<end.lowerBound].dropFirst()
+        guard words.count > maxOverheard else { return line }
+        var shown = words.prefix(maxOverheard)
+        if words[shown.endIndex] != " ", let space = shown.lastIndex(of: " ") { shown = shown[..<space] }
+        return "\(line.prefix(1))\(shown)…\(line[end.lowerBound...])"
+    }
+
+    private static let maxOverheard = 24
+
     /// Sanitised (see the file header), every whitespace run made one space, then clipped to `maxLength`
     /// characters with "…".
     public static func clean(_ text: String, maxLength: Int) -> String {
@@ -182,19 +206,23 @@ public enum DisplayText {
         return result
     }
 
-    /// The whole text a `type` action would write, for its approval: line breaks ⏎, control characters as
+    /// The whole text a `type` action would write, for its approval: line breaks ⏎ (with `breaksLines`, each also
+    /// starts a new line, as it will where it is written), control characters as
     /// their control pictures, format and other invisible characters named (⟨U+200B⟩), combining marks
     /// capped, spaces kept as they are. Past `cap` characters the cut is said, never silent.
-    public static func typedForApproval(_ text: String, cap: Int) -> String {
+    public static func typedForApproval(_ text: String, cap: Int, breaksLines: Bool = false) -> String {
         var result = ""
         var shown = 0
+        var startsLine = false
         for character in text {
+            if startsLine { result += "\n" }
             guard shown < cap else {
                 let rest = text.count - shown
                 return result + tr("… (altri \(grouped(rest)) caratteri non mostrati)", "… (\(grouped(rest)) more characters not shown)")
             }
             result += visible(character)
             shown += 1
+            startsLine = breaksLines && character.isNewline
         }
         return result
     }

@@ -29,7 +29,7 @@ struct PlannerRequestTests {
         #expect(request.json["stream"] as? Bool == true)
         for sampling in ["temperature", "top_p", "top_k", "tool_choice"] { #expect(request.json[sampling] == nil) }
 
-        #expect(request.tools.count == 9) // toolset and eight custom tools (`PlannerGuideTests`)
+        #expect(request.tools.count == 11) // toolset and ten custom tools (`PlannerGuideTests`)
         let toolset = try #require(request.tools.first)
         #expect(toolset["type"] as? String == "computer_toolset_20260801")
         for rejected in ["name", "display_width_px", "display_height_px", "display_number", "enable_zoom", "strict", "defer_loading"] {
@@ -46,7 +46,8 @@ struct PlannerRequestTests {
         #expect((schema["required"] as? [String]) == ["question"])
 
         #expect(request.system.count == 1)
-        #expect((request.system[0]["cache_control"] as? [String: String]) == ["type": "ephemeral"])
+        // An hour, before the breakpoints of the conversation, which last 5 minutes.
+        #expect((request.system[0]["cache_control"] as? [String: String]) == ["type": "ephemeral", "ttl": "1h"])
 
         #expect(request.messages.count == 1)
         #expect(request.role(0) == "user")
@@ -236,7 +237,6 @@ struct PlannerActionTests {
         ("left_mouse_down", "{}"),
         ("left_mouse_up", "{}"),
         ("cursor_position", "{}"),
-        ("hold_key", #"{"text":"shift","duration":1}"#),
         ("left_click", "{}"),
         ("right_click", #"{"text":"shift"}"#),
     ])

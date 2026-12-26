@@ -84,7 +84,7 @@ final class FakeReader: UIReading, WindowTextReading, @unchecked Sendable {
         return text.current
     }
 
-    private let handler: @Sendable (Int) throws -> UISnapshot
+    private let handler: @Sendable (Int) async throws -> UISnapshot
     private let count = Locked(0)
 
     /// Always the same snapshot.
@@ -102,7 +102,7 @@ final class FakeReader: UIReading, WindowTextReading, @unchecked Sendable {
         self.init { _ in throw error }
     }
 
-    init(handler: @escaping @Sendable (Int) throws -> UISnapshot) {
+    init(handler: @escaping @Sendable (Int) async throws -> UISnapshot) {
         self.handler = handler
     }
 
@@ -113,7 +113,7 @@ final class FakeReader: UIReading, WindowTextReading, @unchecked Sendable {
             defer { value += 1 }
             return value
         }
-        return try handler(index)
+        return try await handler(index)
     }
 }
 
@@ -152,6 +152,9 @@ final class FakeActor: UIActing, @unchecked Sendable {
     let release: Latch?
     /// What the live hit-test answers (`PointHitTesting`), in order; the last one repeats.
     let liveAnswers = Locked<[UIElement?]>([])
+    /// The stretches of a scroll that goes on (`SteadyScrolling`), and what each does; nil: another app is in front.
+    let steadyCalls = Locked<[(direction: ScrollDirection, pointsPerSecond: Int)]>([])
+    let steady = Locked<(@Sendable (_ index: Int, _ ms: Int) async -> ActionOutcome)?>(nil)
     /// Why the last action was refused as stale (`PointHitTesting.lastRefusal`).
     let refusal = Locked<String?>(nil)
     /// Its failures did nothing (`PointHitTesting.lastFailureDidNothing`).
@@ -164,6 +167,11 @@ final class FakeActor: UIActing, @unchecked Sendable {
     let pointExpectations = Locked<[UIElement?]>([])
     /// What each drag performed with the four-argument `perform` expected at its drop point.
     let dropExpectations = Locked<[UIElement?]>([])
+    /// Whose window a drag would end on (`PointHitTesting.dropPlace`), in order; the last one repeats, none: the app in front.
+    let dropPlaces = Locked<[DropPlace]>([])
+    let dropPlaceCalls = Locked<[CGPoint]>([])
+    /// The drags performed on another app.
+    let crossDrops = Locked<[(spot: DropSpot, anywhereInWindow: Bool)]>([])
     /// The hit-test side in order: "points" (`hitTestPoints`), "live" (`liveElement`), "perform"; a
     /// `FakeOverlays` given this log adds "clear".
     let order = Locked<[String]>([])
@@ -207,6 +215,16 @@ final class FakeActor: UIActing, @unchecked Sendable {
     }
 }
 
+extension FakeActor: SteadyScrolling {
+    func scrollSteadily(_ direction: ScrollDirection, pointsPerSecond: Int, forMs ms: Int, snapshot: UISnapshot?) async -> ActionOutcome {
+        let index = steadyCalls.withLock { list -> Int in
+            list.append((direction, pointsPerSecond))
+            return list.count - 1
+        }
+        return await steady.current?(index, ms) ?? .staleTarget
+    }
+}
+
 /// The live hit-test (`PointHitTesting`): `liveAnswers[i]` for the i-th `liveElement` call, the last one
 /// repeating (none: nil, nothing identifiable). Every point-checked click records what it expected.
 extension FakeActor: PointHitTesting {
@@ -234,6 +252,21 @@ extension FakeActor: PointHitTesting {
         return await perform(action, snapshot: snapshot)
     }
 
+    func dropPlace(at point: CGPoint) async -> DropPlace {
+        let index = dropPlaceCalls.withLock { list -> Int in
+            list.append(point)
+            return list.count - 1
+        }
+        let places = dropPlaces.current
+        return places.isEmpty ? .inFront : places[min(index, places.count - 1)]
+    }
+
+    func perform(_ action: Action, snapshot: UISnapshot?, expectedAtPoint: UIElement?, drop: DropSpot, anywhereInWindow: Bool) async -> ActionOutcome {
+        pointExpectations.withLock { $0.append(expectedAtPoint) }
+        crossDrops.withLock { $0.append((drop, anywhereInWindow)) }
+        return await perform(action, snapshot: snapshot)
+    }
+
     /// As Platform: the point of a coordinate action, both ends of a drag, the centre of element N; none for
     /// a click count outside 1–3 and for actions with no hit-test.
     func hitTestPoints(for action: Action, snapshot: UISnapshot?) async -> [CGPoint] {
@@ -245,6 +278,8 @@ extension FakeActor: PointHitTesting {
             return (1...3).contains(count) ? [CGPoint(x: x, y: y)] : []
         case .drag(let fromX, let fromY, let toX, let toY, _):
             return [CGPoint(x: fromX, y: fromY), CGPoint(x: toX, y: toY)]
+        case .stroke(let points, _, _, _):
+            return (points.count > 1 ? [points[0], points[points.count - 1]] : points).map { CGPoint(x: $0.x, y: $0.y) }
         case .press(let id), .clickElement(let id), .type(let id?, _):
             guard let element = snapshot?.element(id) else { return [] }
             return [CGPoint(x: element.frame.midX, y: element.frame.midY)]
@@ -505,6 +540,8 @@ final class FakeInput: InputMonitoring, @unchecked Sendable {
 final class FakeConfirmer: ConfirmationAsking, @unchecked Sendable {
     private let answer: Bool
     private let requests = Locked<[ConfirmationRequest]>([])
+    /// Nobody answers: the panel closes by itself.
+    let isAway = Locked(false)
     /// Signalled when `confirm` is entered.
     let entered = Latch()
     /// With `holdUntilReleased`, the panel stays up until this is signalled.
@@ -517,11 +554,11 @@ final class FakeConfirmer: ConfirmationAsking, @unchecked Sendable {
 
     var asked: [ConfirmationRequest] { requests.current }
 
-    func confirm(_ request: ConfirmationRequest) async -> Bool {
+    func confirm(_ request: ConfirmationRequest) async -> ConfirmationReply {
         requests.withLock { $0.append(request) }
         entered.signal()
         if let release { await release.wait() }
-        return answer
+        return isAway.current ? .unanswered : answer ? .approved : .denied
     }
 }
 

@@ -13,6 +13,7 @@ final class TurnControl: @unchecked Sendable {
         var onHeardMore: (@Sendable () -> Void)?
         var isOwners = false
         var resumedGoal: String?
+        var firedAlert: StandingAlert?
         var waiters: [CheckedContinuation<Void, Never>] = []
     }
 
@@ -55,6 +56,12 @@ final class TurnControl: @unchecked Sendable {
     var resumedGoal: String? {
         get { state.withLock { $0.resumedGoal } }
         set { state.withLock { $0.resumedGoal = newValue } }
+    }
+
+    /// The turn does what the owner had asked for when this happened (`Session+Alerts`).
+    var firedAlert: StandingAlert? {
+        get { state.withLock { $0.firedAlert } }
+        set { state.withLock { $0.firedAlert = newValue } }
     }
 
     /// An instruction was accepted for this turn, whatever became of it (`Session.hasLaterWords`).

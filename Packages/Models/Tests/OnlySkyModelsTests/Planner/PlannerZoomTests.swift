@@ -53,7 +53,7 @@ struct PlannerZoomTests {
         _ = await makePlanner(http).run(goal: goal, host: FakeHost())
         let configs = try #require(try sentRequest(http, 0).tools.first?["configs"] as? [String: Any])
         #expect(configs["zoom"] == nil)
-        #expect(configs["hold_key"] != nil)
+        #expect(configs["cursor_position"] != nil)
     }
 
     @Test("without a host capture, zoom crops a fresh frame to the region, scaled up at most twice, as the only content of a non-error result")

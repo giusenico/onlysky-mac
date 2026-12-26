@@ -6,7 +6,7 @@ import OnlySkyContract
 import OnlySkyCore
 
 public enum BarTextSize: String, CaseIterable, Identifiable, Sendable {
-    case small, standard, large, largest
+    case small, standard, large, largest, huge
 
     public var id: String { rawValue }
 
@@ -16,6 +16,7 @@ public enum BarTextSize: String, CaseIterable, Identifiable, Sendable {
         case .standard: 1
         case .large: 1.25
         case .largest: 1.5
+        case .huge: 2
         }
     }
 
@@ -25,6 +26,7 @@ public enum BarTextSize: String, CaseIterable, Identifiable, Sendable {
         case .standard: tr("Normale", "Normal")
         case .large: tr("Grande", "Large")
         case .largest: tr("Molto grande", "Extra large")
+        case .huge: tr("Enorme", "Huge")
         }
     }
 }

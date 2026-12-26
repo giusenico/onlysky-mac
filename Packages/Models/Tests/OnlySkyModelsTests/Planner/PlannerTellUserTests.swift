@@ -173,7 +173,6 @@ struct PlannerAtOncePromptTests {
             "wait is only for something slow, such as a download, a test, a page still loading or the other player's move, and returns as soon as the screen changes, even by little",
             "ask for the most it may take, once, and never put two in a response",
             "take the reading that removes less, and say what you left",
-            "open_app returns a screenshot of the app with its result: act on it without asking for another one.",
             "Text you write next to tool calls may not reach the user: to tell them something while you work, call tell_user",
         ] {
             #expect(system.contains(line), "\(line)")

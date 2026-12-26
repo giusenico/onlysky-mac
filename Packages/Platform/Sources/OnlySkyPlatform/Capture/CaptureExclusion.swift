@@ -44,8 +44,8 @@ enum CaptureExclusion {
 }
 
 /// Keeps the capture filter for a short time: building it enumerates every window (tens of ms),
-/// too slow for the settler's 80 ms polling. The filter is dropped when the excluded set or the main
-/// display changes, on `invalidate()` (an application was launched), and after `lifetime`, so apps
+/// too slow for the settler's 80 ms polling. One for each display. It is dropped when the excluded set
+/// changes, on `invalidate()` (an application was launched), and after `lifetime`, so apps
 /// started meanwhile are resolved again.
 struct ExclusionFilterCache<Filter> {
     static var defaultLifetime: TimeInterval { 2 }
@@ -53,20 +53,20 @@ struct ExclusionFilterCache<Filter> {
     let lifetime: TimeInterval
     /// Incremented by `invalidate()`; a resolution that started before it is not stored.
     private(set) var generation = 0
-    private var entry: (filter: Filter, display: CGDirectDisplayID, exclusions: Set<String>, storedAt: TimeInterval)?
+    private var entries: [CGDirectDisplayID: (filter: Filter, exclusions: Set<String>, storedAt: TimeInterval)] = [:]
 
     init(lifetime: TimeInterval = ExclusionFilterCache.defaultLifetime) {
         self.lifetime = lifetime
     }
 
     func filter(display: CGDirectDisplayID, exclusions: Set<String>, now: TimeInterval) -> Filter? {
-        guard let entry, entry.display == display, entry.exclusions == exclusions,
+        guard let entry = entries[display], entry.exclusions == exclusions,
               now >= entry.storedAt, now - entry.storedAt < lifetime else { return nil }
         return entry.filter
     }
 
     mutating func store(_ filter: Filter, display: CGDirectDisplayID, exclusions: Set<String>, now: TimeInterval) {
-        entry = (filter, display, exclusions, now)
+        entries[display] = (filter, exclusions, now)
     }
 
     /// Stores a filter built from an application list read at `resolvedAt` (a `generation` value);
@@ -80,6 +80,6 @@ struct ExclusionFilterCache<Filter> {
 
     mutating func invalidate() {
         generation += 1
-        entry = nil
+        entries = [:]
     }
 }

@@ -80,6 +80,11 @@ enum SafetyLexicon {
         KeyChord(modifiers: [.cmd, .ctrl], key: "q"),
     ]
 
+    /// Apps whose lists hold the owner's own things, where ⌫ deletes the selected one. The mail apps are in the policy.
+    static let keepingBundleIDs: Set<String> = [
+        "com.apple.finder", "com.apple.Photos", "com.apple.iCal", "com.apple.reminders", "com.apple.AddressBook", "com.apple.Notes", "com.apple.VoiceMemos",
+    ]
+
     /// In a chat app these send: return/enter alone or with any of cmd, ctrl, shift. Canonical form.
     static func isChatSendChord(_ chord: KeyChord) -> Bool {
         chord.key == "return" && chord.modifiers.isSubset(of: [.cmd, .ctrl, .shift])

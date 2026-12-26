@@ -84,11 +84,20 @@ struct ExclusionFilterCacheTests {
         #expect(cache.filter(display: 1, exclusions: [], now: 100.1) == nil)
     }
 
-    @Test("another main display invalidates the filter")
-    func displayChange() {
+    @Test("each display has its own filter, and keeps it while another is looked at")
+    func eachDisplay() {
         var cache = ExclusionFilterCache<String>()
         cache.store("f1", display: 1, exclusions: [], now: 100)
         #expect(cache.filter(display: 2, exclusions: [], now: 100.1) == nil)
+        cache.store("f2", display: 2, exclusions: [], now: 100.1)
+        #expect(cache.filter(display: 1, exclusions: [], now: 100.2) == "f1")
+        #expect(cache.filter(display: 2, exclusions: [], now: 100.2) == "f2")
+        // An app excluded meanwhile is left out of both.
+        #expect(cache.filter(display: 1, exclusions: ["a"], now: 100.2) == nil)
+        #expect(cache.filter(display: 2, exclusions: ["a"], now: 100.2) == nil)
+        cache.invalidate()
+        #expect(cache.filter(display: 1, exclusions: [], now: 100.2) == nil)
+        #expect(cache.filter(display: 2, exclusions: [], now: 100.2) == nil)
     }
 
     @Test("a filter resolved from an application list read before an invalidation is not kept")
@@ -110,6 +119,100 @@ struct ExclusionFilterCacheTests {
         cache.store("f1", display: 1, exclusions: [], now: 100)
         cache.invalidate()
         #expect(cache.filter(display: 1, exclusions: [], now: 100.1) == nil)
+    }
+}
+
+/// The lists of applications a source asks for, one after the other.
+private final class Listings: @unchecked Sendable {
+    private let lock = NSLock()
+    private var asked: [Set<String>] = []
+    private var fails = false
+    var count: Int { lock.withLock { asked.count } }
+    var exclusions: [Set<String>] { lock.withLock { asked } }
+    func fail(_ on: Bool) { lock.withLock { fails = on } }
+
+    func next(_ excluded: Set<String>) throws -> String {
+        try lock.withLock {
+            asked.append(excluded)
+            if fails { throw FakeCaptureError.unavailable }
+            return "f\(asked.count)"
+        }
+    }
+}
+
+@Suite("ExclusionFilterSource: the filter is ready before it is needed")
+struct ExclusionFilterSourceTests {
+    private let clock = FakeClock()
+    private let listings = Listings()
+
+    private func source(excluded: Set<String> = []) -> ExclusionFilterSource<String> {
+        ExclusionFilterSource(excluded: excluded, now: { [clock] in clock.now }) { [listings] _, excluded in
+            try listings.next(excluded)
+        }
+    }
+
+    @Test("prepared ahead, the capture finds it: one listing in all")
+    func preparedAhead() async throws {
+        let source = source()
+        _ = try await source.prepare(1)?.value
+        #expect(listings.count == 1)
+        #expect(try await source.filter(for: 1) == "f1")
+        #expect(listings.count == 1)
+    }
+
+    @Test("a capture that comes while it is being built waits for that one, and does not list again")
+    func joins() async throws {
+        let source = source()
+        let ahead = try #require(source.prepare(1))
+        #expect(source.building(1) == ahead)
+        // Another display has its own.
+        #expect(source.building(2) != ahead)
+    }
+
+    @Test("a fresh one is not built again; one that would not last is, while the old still serves until its 2 s")
+    func onlyWhenOld() async throws {
+        let source = source()
+        _ = try await source.filter(for: 1)
+        clock.advance(0.9)
+        #expect(source.prepare(1) == nil)
+        clock.advance(0.2)
+        _ = try await source.prepare(1)?.value
+        #expect(listings.count == 2)
+        // 2 s after the first listing, 0.9 after the second.
+        clock.advance(0.9)
+        #expect(try await source.filter(for: 1) == "f2")
+        #expect(listings.count == 2)
+        // Never older than 2 s, prepared or not.
+        clock.advance(1.2)
+        #expect(try await source.filter(for: 1) == "f3")
+    }
+
+    @Test("an application launched, or excluded, while it is being built: the next capture lists again")
+    func launchedMeanwhile() async throws {
+        let source = source(excluded: ["a"])
+        let ahead = try #require(source.prepare(1))
+        source.invalidate()
+        #expect(source.building(1) != ahead)
+        _ = try await ahead.value
+        let before = try #require(source.prepare(2))
+        source.setExcluded(["a", "b"])
+        #expect(source.building(2) != before)
+        // Its own listing, by number: the one before may be asked for later than it.
+        let filter = try await source.filter(for: 2)
+        #expect(Int(filter.dropFirst()).map { listings.exclusions[$0 - 1] } == ["a", "b"])
+    }
+
+    @Test("a listing that failed or never came back does not hold up the ones after it")
+    func failure() async throws {
+        let source = source()
+        listings.fail(true)
+        await #expect(throws: FakeCaptureError.self) { _ = try await source.prepare(1)?.value }
+        listings.fail(false)
+        #expect(try await source.filter(for: 1) == "f2")
+        source.invalidate()
+        let stuck = try #require(source.prepare(1))
+        clock.advance(2.0)
+        #expect(source.building(1) != stuck)
     }
 }
 

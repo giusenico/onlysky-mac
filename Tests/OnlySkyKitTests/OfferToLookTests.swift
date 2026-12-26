@@ -17,6 +17,8 @@ private let everyAction: [Action] = [
     .scroll(.down, amount: 3), .open(app: "Spotify"), .movePointer(x: 230, y: 215),
     .pointerClick(x: 230, y: 215, button: .right, count: 1, modifiers: []),
     .drag(fromX: 130, fromY: 115, toX: 230, toY: 215, modifiers: []),
+    .stroke(points: [StrokePoint(x: 130, y: 115), StrokePoint(x: 230, y: 215)], holdMs: 0, smooth: false, modifiers: []),
+    .holdKey(KeyChord(modifiers: [], key: "right"), ms: 500),
 ]
 
 private func rig(

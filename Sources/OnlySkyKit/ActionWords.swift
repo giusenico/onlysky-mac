@@ -66,9 +66,15 @@ enum ActionWords {
             let what = redactingText ? tr("un testo", "some text") : quoted(text)
             return tr("scrivo \(what)", "type \(what)") + (target.map { " in \($0)" } ?? "")
         case .key(let chord):
+            if let sound = SoundKey(action) { return sound.doing.prefix(1).lowercased() + sound.doing.dropFirst() }
+            if let button = WindowButton(action) { return button.doing.prefix(1).lowercased() + button.doing.dropFirst() }
             return tr("premo \(ActionSummary.chordText(chord))", "press \(ActionSummary.chordText(chord))")
-        case .scroll(let direction, let amount):
-            return tr("scorro \(ActionSummary.directionText(direction)) di \(amount)", "scroll \(ActionSummary.directionText(direction)) by \(amount)")
+        case .holdKey(let chord, _):
+            return tr("tengo premuto \(ActionSummary.chordText(chord))", "hold down \(ActionSummary.chordText(chord))")
+        case .stroke(let points, _, _, let modifiers):
+            return (points.count > 1 ? tr("traccio un tratto", "draw a stroke") : on(tr("pressione prolungata", "press and hold"), target)) + held(modifiers)
+        case .scroll(let direction, let amount, let modifiers):
+            return tr("scorro \(ActionSummary.directionText(direction)) di \(amount)", "scroll \(ActionSummary.directionText(direction)) by \(amount)") + held(modifiers)
         case .open(let app):
             return tr("apro \(TurnMemory.clip(app, maxNameLength))", "open \(TurnMemory.clip(app, maxNameLength))")
         case .wait(let milliseconds):
@@ -78,7 +84,7 @@ enum ActionWords {
         case .ask(let text):
             return tr("chiedo ", "ask ") + quoted(text)
         case .escalate:
-            return tr("passo al planner con visione", "hand over to the planner, which sees the screen")
+            return tr("guardo lo schermo e proseguo", "look at the screen and go on")
         case .done:
             return tr("fine", "finish")
         }

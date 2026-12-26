@@ -183,8 +183,18 @@ final class FakeSession: SessionDriving {
     /// Runs when either stop is called.
     var onStop: (@MainActor () -> Void)?
     var startError: Error?
-    /// Kit's `Session.hasBackgroundTask`.
-    var hasBackgroundTask = false
+    var backgroundTaskCount = 0
+    var backgroundTasks: [BackgroundTaskSummary] = []
+    func stopBackgroundTask(_ id: UUID) { backgroundTasks.removeAll { $0.id == id } }
+    /// The mode of the session its work was asked for (Kit's `Session.handOver(to:)`), and whether this one was given another's.
+    private(set) var handedOverTo: ExecutionMode?
+    private(set) var keptWork = false
+    func handOver(to mode: ExecutionMode) -> KeptWork {
+        handedOverTo = mode
+        if mode == .act { backgroundTaskCount = 0 }
+        return KeptWork()
+    }
+    func keep(_ work: KeptWork) { keptWork = true }
     /// Kit's `Session.monthlySpend`; every read is counted (Kit reads a file).
     var monthlySpend: MonthlySpend? {
         get {
@@ -222,6 +232,11 @@ final class FakeSession: SessionDriving {
     func closeBoard() { boardCalls.append(.close) }
     var openBoard: BoardStatus?
     func keepBoard(_ board: BoardStatus) { openBoard = board }
+
+    var alerts: [AlertSummary] = []
+    func removeAlert(_ id: Int) { alerts.removeAll { $0.id == id } }
+    func showHelp() {}
+    func removeAllAlerts() { alerts = [] }
 
     func emit(_ event: SessionEvent) {
         continuation.yield(event)

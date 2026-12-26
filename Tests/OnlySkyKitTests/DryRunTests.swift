@@ -32,14 +32,14 @@ struct DryRunTests {
         #expect(harness.events.all.contains(.spoke("fatto")))
     }
 
-    @Test("Verdict confirm → willPerform followed by skipped('Guida: richiederebbe conferma — …')")
+    @Test("Verdict confirm → willPerform followed by skipped('Guida: ti chiederei conferma (…)')")
     func confirmVerdict() async {
         let harness = Harness(mode: .dryRun, confirm: true)
         await harness.run("clicca Invia")
 
         let events = harness.events.all
         let will = events.firstIndex(of: .willPerform(.press(5), frame: Sample.snapshot().element(5)?.frame))
-        let skip = events.firstIndex { if case .skipped(let text) = $0 { return text.hasPrefix("Guida: richiederebbe conferma — ") } else { return false } }
+        let skip = events.firstIndex { if case .skipped(let text) = $0 { return text.hasPrefix("Guida: ti chiederei conferma (") } else { return false } }
         #expect(will != nil)
         #expect(skip != nil)
         if let will, let skip { #expect(will + 1 == skip) }

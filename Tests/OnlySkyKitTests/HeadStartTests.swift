@@ -52,13 +52,13 @@ private struct Mac {
 private func make(
     _ texts: [String], mac: Mac = Mac(), judge: (any AddresseeJudging)? = nil, mode: ExecutionMode = .act, planner: any VisionPlanning = FakePlanner([], outcome: .done(summary: "Ecco.")),
     clock: Locked<Date> = Locked(Date(timeIntervalSince1970: 1_000_000)), voices: FakeVoices? = nil, observations: Bool = false,
-    capturer: FakeCapturer = FakeCapturer(frame: PlannerSample.frame)
+    capturer: FakeCapturer = FakeCapturer(frame: PlannerSample.frame), ownMenu: Bool = false
 ) async throws -> ListeningRig {
     try await ListeningRig.make(
         texts, judge: judge, mode: mode, reader: FakeReader { _ in mac.front.current }, actor: mac.actor,
         escalation: testEscalation(planner, runner: testRunner(TestLauncher(), tasksRoot: makeTasksRoot())), clock: clock, spokenReplies: false,
         capturer: capturer, responder: FakeResponder([.text("Bene.")]), secureInput: SecureInputProbe { mac.secure.current }, plannerObservations: observations,
-        frontWindow: FrontOf(front: mac.front), voices: voices
+        frontWindow: FrontOf(front: mac.front), voices: voices, wiring: { $0.ownMenuIsInUse = { ownMenu } }
     )
 }
 
@@ -138,6 +138,51 @@ struct HeadStartTests {
         #expect(mac.opened == ["Slack"])
     }
 
+    private static let newTab = Action.key(KeyChord(modifiers: [.cmd], key: "t"))
+
+    @Test("A new tab in the browser in front opens while the sentence goes on, and is not opened twice")
+    func newTab() async throws {
+        let mac = Mac()
+        mac.front.withLock { $0 = PlannerSample.snapshot(app: "Firefox", bundleID: "org.mozilla.firefox") }
+        let order = "OnlySky, apri una nuova scheda e prenota un volo per Roma."
+        let planner = FakePlanner([.capture, .perform(PlannerSample.onSalva)], outcome: .done(summary: "Ecco."))
+        let rig = try await make([order], mac: mac, planner: planner)
+        #expect(await rig.sayPartial("OnlySky, apri una nuova scheda e", segment: 1))
+        #expect(await rig.sayPartial("OnlySky, apri una nuova scheda e prenota", segment: 1))
+        await still()
+        #expect(mac.actor.performed.isEmpty)
+        #expect(await rig.sayPartial("OnlySky, apri una nuova scheda e prenota un volo", segment: 1))
+        #expect(await eventually { mac.actor.performed == [Self.newTab] })
+        #expect(await rig.hearTurn(0))
+        #expect(mac.actor.performed == [Self.newTab, PlannerSample.onSalva])
+        #expect(try #require(planner.alreadyDone.first ?? nil).contains("⌘T"))
+        #expect(rig.harness.journal.details.last??.headStartMs != nil)
+    }
+
+    @Test("The final asks for no more than what was done ahead: it is not done again")
+    func instantRest() async throws {
+        let mac = Mac()
+        let rig = try await make(["OnlySky, scorri giù."], mac: mac)
+        #expect(await rig.sayPartial("OnlySky, scorri giù e poi", segment: 1))
+        #expect(await rig.sayPartial("OnlySky, scorri giù e poi apri", segment: 1))
+        #expect(await eventually { mac.actor.performed.count == 1 })
+        #expect(await rig.hearTurn(0))
+        #expect(mac.actor.performed.count == 1)
+        let record = try #require(rig.events.records.first)
+        #expect(record.route == "instant" && record.outcomes == ["ok"] && record.error == nil)
+    }
+
+    @Test("A tab key goes to a browser only, and never into OnlySky's own menu", arguments: ["Note", "menu"])
+    func notHere(what: String) async throws {
+        let mac = Mac()
+        if what == "menu" { mac.front.withLock { $0 = PlannerSample.snapshot(app: "Firefox", bundleID: "org.mozilla.firefox") } }
+        let rig = try await make([], mac: mac, ownMenu: what == "menu")
+        #expect(await rig.sayPartial("OnlySky, apri una nuova scheda e prenota", segment: 1))
+        #expect(await rig.sayPartial("OnlySky, apri una nuova scheda e prenota un volo", segment: 1))
+        await still()
+        #expect(mac.actor.performed.isEmpty)
+    }
+
     @Test("Never for this", arguments: [
         ["ho aperto Firefox e", "ho aperto Firefox e cercavo"],
         ["Apri Firefox e"],
@@ -147,13 +192,14 @@ struct HeadStartTests {
         ["scrivi: apri Firefox e", "scrivi: apri Firefox e cerca"],
         // Likely only, and nothing was going on with OnlySky.
         ["guarda subito su Slack se", "guarda subito su Slack se è arrivato"],
+        ["Scorri giù e poi", "Scorri giù e poi guarda"],
     ])
     func never(partials: [String]) async throws {
         let mac = Mac()
         let rig = try await make([], mac: mac)
         for text in partials { #expect(await rig.sayPartial(text, segment: 1)) }
         await still()
-        #expect(mac.opened.isEmpty)
+        #expect(mac.actor.performed.isEmpty)
     }
 
     @Test("A likely order counts right after OnlySky did something, unless people are talking", arguments: [false, true])

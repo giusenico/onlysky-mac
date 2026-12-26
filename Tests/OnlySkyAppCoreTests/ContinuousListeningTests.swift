@@ -274,17 +274,42 @@ struct ContinuousListeningSwitchTests {
         #expect(h.listening.status == .off)
     }
 
-    @Test("Kit's «starting» or «on» while the owner wants it off changes nothing")
+    @Test("Kit's «starting» or «on» from before the owner switched it off changes nothing")
     func kitReportsWhileOff() async throws {
         let h = Harness(explained: true)
-        h.listening.apply(.starting)
-        #expect(h.listening.status == .off)
         h.listening.apply(.on)
         #expect(h.listening.status == .off)
         try await on(h)
         h.listening.turnOff()
         h.listening.apply(.starting)
         #expect(h.listening.status == .off)
+    }
+
+    @Test("Kit opened the microphone by itself, for a dictation: it shows on, and the switch turns it off")
+    func openedByKit() async throws {
+        let h = Harness(explained: true)
+        h.listening.apply(.starting)
+        #expect(h.listening.status == .starting)
+        h.listening.apply(.on)
+        #expect(h.listening.status == .on && h.listening.isChecked)
+        h.listening.toggle()
+        #expect(h.listening.status == .off && h.listening.sheet == nil)
+        #expect(await eventually { h.session?.continuousCalls == [false] })
+    }
+
+    @Test("What Kit opened by itself is not the owner's choice: a rebuilt session is not asked for it")
+    func openedByKitAndRebuilt() async throws {
+        let h = Harness(explained: true)
+        h.listening.apply(.starting)
+        h.listening.apply(.on)
+        h.session = FakeSession(configuration: Harness.configuration)
+        h.listening.sessionBuilt()
+        #expect(h.listening.status == .off)
+        h.listening.voiceChanged(.ready)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(h.session?.continuousCalls == [])
+        h.listening.apply(.starting)
+        #expect(h.listening.status == .starting)
     }
 
     @Test("A status change that is not a rebuild (same build count) leaves a running switch alone")
@@ -433,10 +458,10 @@ struct ContinuousListeningSwitchTests {
         #expect(h.listening.status == .failed("Ascolto continuo non avviato: modello vocale assente"))
     }
 
-    @Test("Waiting for the voice is bounded: nothing within 60 s → unchecked, «la voce non è pronta»; no retry")
+    @Test("The voice not ready within 60 s: said, unchecked, and on all the same once it is")
     func voiceTimeout() async throws {
         #expect(ContinuousListeningModel.voiceWaitLimit == 60)
-        #expect(ContinuousListeningModel.voiceNotReadyText == "Ascolto continuo non avviato: la voce non è pronta")
+        #expect(ContinuousListeningModel.voiceNotReadyText == "Ascolto continuo: la voce non è ancora pronta, parte appena lo è")
         let h = Harness(onDisk: true, explained: true, relaunch: true)
         h.listening.launch()
         #expect(h.listening.status == .starting)
@@ -446,9 +471,32 @@ struct ContinuousListeningSwitchTests {
         h.scheduler.advance(by: 0.001)
         #expect(h.listening.status == .failed(ContinuousListeningModel.voiceNotReadyText))
         #expect(!h.listening.isChecked)
-        h.listening.voiceChanged(.ready)
-        try await Task.sleep(for: .milliseconds(20))
+        h.listening.voiceChanged(.preparing)
+        h.listening.apply(.off)
         #expect(h.session?.continuousCalls == [])
+        h.listening.voiceChanged(.ready)
+        try #require(await eventually { h.listening.status == .on })
+        #expect(h.session?.continuousCalls == [true])
+    }
+
+    @Test("The voice late, and listening not wanted any more: nothing goes on by itself", arguments: ["off", "escape", "unavailable"])
+    func lateAndUnwanted(how: String) async {
+        let h = Harness(onDisk: true, explained: true, relaunch: true)
+        h.listening.launch()
+        h.scheduler.advance(by: ContinuousListeningModel.voiceWaitLimit)
+        switch how {
+        case "off":
+            // The switch looks off: a click asks for it again, the next one switches it off.
+            h.listening.toggle()
+            #expect(h.listening.status == .starting && h.session?.continuousCalls == [])
+            h.listening.toggle()
+        case "escape": h.listening.killSwitch()
+        default: h.listening.voiceChanged(.unavailable("modello vocale assente"))
+        }
+        h.listening.voiceChanged(.ready)
+        h.scheduler.advance(by: ContinuousListeningModel.voiceWaitLimit)
+        await settle()
+        #expect(h.session?.continuousCalls.contains(true) == false && !h.listening.isChecked)
     }
 
     @Test("The normal path: the voice ready in time cancels the time limit")

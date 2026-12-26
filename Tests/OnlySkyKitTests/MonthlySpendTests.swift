@@ -145,7 +145,7 @@ struct MonthlySpendTests {
         await harness.run("clicca Salva")
 
         #expect(scorer.received.isEmpty)
-        #expect(harness.confirmer.asked.map(\.reason) == ["decider non disponibile"])
+        #expect(harness.confirmer.asked.map(\.reason) == ["controllo del rischio non disponibile"])
         #expect(harness.actor.performed.isEmpty)
     }
 

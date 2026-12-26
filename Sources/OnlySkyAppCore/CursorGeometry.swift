@@ -55,8 +55,8 @@ public enum CursorGeometry {
 
     /// The boxes the cursor must keep clear of while this action is hit-tested: the target frame grown by
     /// 2 pt; for a click, a pointer click or a pointer move by coordinates, the 44 pt square on the point
-    /// (with Kit's frame if larger); for a drag, both ends' squares (after Kit's frame, if any), the drop
-    /// last. Empty for actions not aimed at a point (keys, typing into the focus, scroll, open, wait).
+    /// (with Kit's frame if larger); for a drag or a stroke, both ends' squares (after Kit's frame, if any), the
+    /// drop last. Empty for actions not aimed at a point (keys, typing into the focus, scroll, open, wait).
     public static func keepOut(for action: Action, frame: CGRect?) -> [CGRect] {
         let usable = frame.flatMap { OverlayGeometry.isUsable($0) ? $0 : nil }
         let grown = usable.map { $0.insetBy(dx: -targetMargin, dy: -targetMargin) }
@@ -64,18 +64,36 @@ public enum CursorGeometry {
         case .clickPoint(let x, let y), .pointerClick(let x, let y, _, _, _), .movePointer(let x, let y):
             let square = pointBox(CGPoint(x: x, y: y))
             return [usable.map { $0.union(square) } ?? square]
-        case .drag:
-            guard let ends = dragEnds(of: action) else { return [] }
-            return (grown.map { [$0] } ?? []) + [pointBox(ends.from), pointBox(ends.to)]
-        case .press, .clickElement, .type, .key, .scroll, .open, .wait, .say, .ask, .escalate, .done:
+        case .drag, .stroke:
+            if let ends = dragEnds(of: action) { return (grown.map { [$0] } ?? []) + [pointBox(ends.from), pointBox(ends.to)] }
+            guard case .stroke(let points, _, _, _) = action, let point = points.first else { return [] }
+            let square = pointBox(CGPoint(x: point.x, y: point.y))
+            return [usable.map { $0.union(square) } ?? square]
+        case .press, .clickElement, .type, .key, .holdKey, .scroll, .open, .wait, .say, .ask, .escalate, .done:
             return grown.map { [$0] } ?? []
         }
     }
 
-    /// A drag's two ends; nil for any other action.
+    /// A drag's two ends, or a stroke's that goes somewhere; nil for any other action.
     public static func dragEnds(of action: Action) -> (from: CGPoint, to: CGPoint)? {
-        guard case .drag(let fromX, let fromY, let toX, let toY, _) = action else { return nil }
-        return (CGPoint(x: fromX, y: fromY), CGPoint(x: toX, y: toY))
+        guard let points = way(of: action)?.points, let first = points.first, let last = points.last else { return nil }
+        return (first, last)
+    }
+
+    /// The points a drag or a stroke goes through, and about how long the platform takes; nil for any other action.
+    public static func way(of action: Action) -> (points: [CGPoint], duration: TimeInterval)? {
+        switch action {
+        case .drag(let fromX, let fromY, let toX, let toY, _):
+            let (from, to) = (CGPoint(x: fromX, y: fromY), CGPoint(x: toX, y: toY))
+            return ([from, to], dragDuration(from: from, to: to))
+        case .stroke(let points, let holdMs, _, _) where points.count > 1:
+            let way = points.map { CGPoint(x: $0.x, y: $0.y) }
+            // A step of 8 ms every 10 pt, 300 at most.
+            let steps = min(300, zip(way, way.dropFirst()).reduce(0) { $0 + Double(hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y)) } / 10)
+            return (way, (Double(max(60, holdMs)) + steps * 8 + 80) / 1000)
+        default:
+            return nil
+        }
     }
 
     /// About as long as the platform's drag takes from button down to release: 60 ms held, one 15 ms step

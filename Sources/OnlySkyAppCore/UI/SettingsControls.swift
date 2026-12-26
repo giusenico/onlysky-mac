@@ -29,7 +29,6 @@ public struct MonthlyCapField: View {
             .multilineTextAlignment(.trailing)
             .frame(width: 90)
         }
-        .help(SettingsModel.monthlyCapRaiseNote)
         Text(rejected ? SettingsModel.monthlyCapRejectedText : SettingsModel.monthlyCapHint)
             .font(SkyType.caption)
             .foregroundStyle(rejected ? SkyColor.warning : SkyColor.secondary)
@@ -226,10 +225,13 @@ public struct APIKeySection: View {
         if let message = model.message {
             Text(message).font(SkyType.caption)
         }
-        Text(SettingsTexts.apiKeyCaption)
-            .font(SkyType.caption)
-            .foregroundStyle(SkyColor.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: SkySpace.xs) {
+            Text(SettingsTexts.apiKeyCaption)
+            Text(SettingsTexts.apiKeyWithout)
+        }
+        .font(SkyType.caption)
+        .foregroundStyle(SkyColor.secondary)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// A refused save empties the field too: text that OnlySky's own input could have put there is dropped.

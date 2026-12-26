@@ -47,6 +47,9 @@ public struct BarAside: Equatable, Sendable {
     /// stop or the talk key takes it away yet.
     public var isProtected: Bool
 
+    /// It stays until the owner answers or asks for something else, like a question that ends a turn.
+    var isQuestion: Bool { !isWriting && BarReducer.looksLikeQuestion(text) }
+
     public init(id: Int, text: String, isWriting: Bool, isProtected: Bool) {
         self.id = id
         self.text = text
@@ -60,7 +63,7 @@ public struct BarVoiceNotice: Equatable, Sendable {
     /// Counts the notices received: each has its own time.
     public var id: Int
     public var text: String
-    /// It came with the switch's own state (`voiceState`): who may command has changed, so it waits as long as it takes.
+    /// It came with the switch's own state (`voiceState`): who may command has changed, so neither Esc nor a new command takes it away unread.
     public var isChange: Bool
     /// It has its place on the bar now (`BarModel` decides, for it knows the mode); false: it waits for one.
     public var isUp = false
@@ -92,7 +95,7 @@ public struct BarState: Equatable {
     public var actionDone = false
     /// The last action line came from dry-run (shown with «Dry-run: non tocco nulla»).
     public var dryRunAction = false
-    /// The route's note («Chiedo al modello…»), shown while the turn runs.
+    /// The route's note («Chiedo al modello…»), shown while OnlySky thinks.
     public var routeNote: String?
     public var message: BarMessage?
     /// The current action's target (top-left screen points), from `willPerform` until its outcome.
@@ -107,13 +110,15 @@ public struct BarState: Equatable {
     public var pendingTarget: ActionTarget?
     /// The action being performed and the target it was named with, for its outcome's message.
     public var currentAction: TargetedAction?
-    /// What became of the last sentence, under whatever is there: «Aggiunto: «…»», an instruction the owner added while a task ran, or
-    /// «Ignorato: «…»» (`BarModel` keeps it 2.5 s).
+    /// What became of the last sentence, under whatever is there (`BarModel` keeps it 2.5 s): «Aggiunto: «…»», an instruction the owner
+    /// added while a task ran…
     public var queuedNote: String?
+    /// …or the sentence heard and not taken, with its reason (`DisplayText.overheard`).
+    public var overheard: String?
     /// Listening, and nothing but the live transcript since: if the session rests now, the hold was
     /// cancelled (a right-⌥ chord) and «Ti ascolto…» goes at once.
     public var listeningWithoutUtterance = false
-    /// A hold cancelled while a background task runs: the task's own line («Compito in background»).
+    /// A hold cancelled while background tasks run, one or more: their own line («Al lavoro in background»).
     public var backgroundAfterCancelledHold = false
     /// Guida: OnlySky waits for the owner to do the step it showed (`guidanceWaiting(true)` until `false`).
     public var guidanceWaiting = false
@@ -128,10 +133,14 @@ public struct BarState: Equatable {
     public var earlierAside: BarAside?
     /// The last aside's number.
     public var asideCount = 0
+    /// A task stopped halfway waits for «continua» (`taskPaused`): what the bar says at rest, with nothing else to say.
+    public var isPaused = false
     /// The line about whose voice is listened to: under everything else, or waiting for its place.
     public var voiceNotice: BarVoiceNotice?
     /// The last such line's number.
     public var voiceNoticeCount = 0
+    /// A dictation goes on (`dictation`): the words being said, or being written; "": none. Nil: no dictation.
+    public var dictation: String?
     /// The event before this one was the switch's state, or its line: Kit sends the two together, in either order.
     var lastWasVoiceState = false
     var lastWasVoiceNotice = false
@@ -139,7 +148,7 @@ public struct BarState: Equatable {
     public init() {}
 
     /// Something to show (the resting «In ascolto» pill aside).
-    public var hasContent: Bool { hasTurnContent || aside != nil || voiceNotice?.isUp == true }
+    public var hasContent: Bool { hasTurnContent || aside != nil || voiceNotice?.isUp == true || dictation != nil }
 
     /// Room for the line about the voice: not with an approval panel up, nor while a sentence is heard or a reply is
     /// written, nor in the place of a reply given beside the task.
@@ -153,8 +162,11 @@ public struct BarState: Equatable {
     /// Something of the turn, or of the session, to show: everything but the asides, which have their own time.
     var hasTurnContent: Bool {
         session != .idle || utterance != nil || actionLine != nil || message != nil || queuedNote != nil || guidanceWaiting
-            || isFormingSentence
+            || overheard != nil || isFormingSentence
     }
+
+    /// Either of the two, as a small line.
+    var note: String? { queuedNote ?? overheard.map { BarReducer.ignoredPrefix + $0 } }
 
     /// At rest, a sentence forming in continuous listening: it is shown, and nothing expires meanwhile.
     public var isFormingSentence: Bool { session == .idle && transcript != nil }
@@ -175,6 +187,7 @@ public struct BarState: Equatable {
         next.targetFrame = nil
         next.backgroundAfterCancelledHold = false
         next.queuedNote = nil
+        next.overheard = nil
         return next
     }
 
@@ -201,10 +214,13 @@ public enum BarReducer {
     public static var awaitingText: String { tr("In attesa del tuo clic. Esc annulla", "Waiting for your click. Esc cancels") }
     public static var backgroundText: String { tr("In background", "In the background") }
     /// After a hold cancelled while a background task runs (the turn's own lines are gone).
-    public static var backgroundAfterHoldText: String { tr("Compito in background", "Background task") }
+    public static var backgroundAfterHoldText: String { tr("Al lavoro in background", "Working in the background") }
     public static var queuedPrefix: String { tr("Aggiunto: ", "Added: ") }
     public static var dryRunNote: String { tr("Guida: non tocco nulla", "Guide: I’m not touching anything") }
     public static var dryRunPrefix: String { tr("Farei: ", "I would ") }
+    /// A dictation, while nothing is being said, and beside a turn's lines.
+    public static var dictatingText: String { tr("Scrivo sotto dettatura", "Taking dictation") }
+    public static var dictatingHint: String { tr("Per finire: «fine dettatura»", "To finish: “stop dictating”") }
     /// Guida: the owner's turn to do the step shown.
     public static var yourTurnTitle: String { tr("Tocca a te", "Your turn") }
     /// The note as kept for the bar and VoiceOver (Kit's is at most 200 characters).
@@ -226,7 +242,8 @@ public enum BarReducer {
     }
     public static var voiceUnavailableTitle: String { tr("Voce non disponibile", "Voice not available") }
     public static var continuousFailedTitle: String { tr("Ascolto continuo non disponibile", "Continuous listening not available") }
-    public static var ignoredPrefix: String { tr("Ignorato: ", "Ignored: ") }
+    public static var ignoredWord: String { tr("Ignorato", "Ignored") }
+    public static var ignoredPrefix: String { "\(ignoredWord): " }
     /// The sentence being said, under the lines of a task.
     public static var hearingPrefix: String { tr("Ti sento: ", "Hearing: ") }
 
@@ -249,7 +266,7 @@ public enum BarReducer {
         // Only the live transcript (and silent bookkeeping) keeps a hold "without utterance".
         switch event {
         case .state, .partial, .finished, .voice(.ready), .ignoredSpeech, .continuousListening, .escapePressed, .instructionQueued, .actionTarget, .aside,
-             .voiceState, .voiceNotice, .board, .boardHearing, .boardCopyAsked, .drawings, .killSwitch: break
+             .voiceState, .voiceNotice, .taskPaused, .board, .boardHearing, .boardCopyAsked, .dictation, .drawings, .numbers, .help, .killSwitch: break
         default: next.listeningWithoutUtterance = false
         }
         next.lastWasVoiceState = false
@@ -377,10 +394,16 @@ public enum BarReducer {
             )
             if next.message?.kind == .ignored { next.message = nil }
             next.lastWasVoiceNotice = true
-        case .bar, .pace:
-            break // The host moves it and says so.
-        case .board, .boardHearing, .boardCopyAsked, .drawings:
+        case .taskPaused(let secondsLeft):
+            next.isPaused = secondsLeft != nil
+        case .bar, .pace, .readOn:
+            break // The host moves it and says so; `BarModel` turns the page.
+        case .board, .boardHearing, .boardCopyAsked, .drawings, .numbers, .help:
             break // They have windows of their own.
+        case .dictation(let words):
+            next.dictation = words.map(clean)
+            // The words take the place of what the last turn left.
+            if words?.isEmpty == false, next.session == .idle { next = next.cleared() }
         case .killSwitch:
             break // What it stops says so itself.
         case .actionTarget(let label, let role):
@@ -396,8 +419,10 @@ public enum BarReducer {
             next.guidanceStep = nil
             next.guidanceNote = nil
         case .instructionQueued(let text):
+            // Answered.
+            if next.aside?.isQuestion == true { next = next.withoutAsides() }
             // A one-line note under the sentence; the sentence itself stays the turn's.
-            next.queuedNote = queuedPrefix + DisplayText.quoted(text, maxLength: maxQueuedNote)
+            (next.queuedNote, next.overheard) = (queuedPrefix + DisplayText.quoted(text, maxLength: maxQueuedNote), nil)
         }
         return next
     }
@@ -410,7 +435,7 @@ public enum BarReducer {
         var next = state
         guard state.session == .idle, state.utterance == nil, state.actionLine == nil, state.aside == nil,
               state.message == nil || state.message?.kind == .ignored else {
-            next.queuedNote = ignoredPrefix + DisplayText.clean(text, maxLength: maxIgnored)
+            (next.queuedNote, next.overheard) = (nil, DisplayText.overheard(text, maxLength: maxIgnored))
             return next
         }
         next.message = BarMessage(kind: .ignored, text: ignoredPrefix + DisplayText.clean(text, maxLength: maxIgnored))
@@ -462,7 +487,7 @@ public enum BarReducer {
     /// leaves an aside finished less than 2 s ago to its own time: the owner has not had it in front yet.
     private static func startTurn(_ next: inout BarState, keepingProtectedAsides: Bool) {
         next = next.cleared()
-        let kept = keepingProtectedAsides ? next.asides.filter(\.isProtected) : []
+        let kept = keepingProtectedAsides ? next.asides.filter { $0.isProtected && !$0.isQuestion } : []
         next.aside = kept.last
         next.earlierAside = kept.dropLast().last
         // A refusal is answered by the new sentence; that who may command has changed is still to be read.

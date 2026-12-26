@@ -49,6 +49,7 @@ struct SuggestedPhrasesTests {
         for phrase in ["smetti di ascoltare", "stop listening"] { #expect(filter.isStopListening(phrase), "\(phrase)") }
         for phrase in ["ferma", "stop"] { #expect(grammar.isStop(phrase), "\(phrase)") }
         for phrase in ["continua", "continue"] { #expect(TurnMemory.isContinuation(phrase), "\(phrase)") }
+        for phrase in ["continua a leggere", "keep reading"] { #expect(ReadOnPhrases.asks(phrase) && !TurnMemory.isContinuation(phrase), "\(phrase)") }
     }
 
     @Test("at once, with no model", arguments: [

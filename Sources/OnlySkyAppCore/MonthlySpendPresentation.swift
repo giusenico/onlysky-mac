@@ -1,4 +1,4 @@
-// OnlySkyAppCore — the "Spesa" row of the status menu: this month's API spend against the monthly cap
+// OnlySkyAppCore — the month's spend at the foot of the panel under the icon: this month's API spend against the monthly cap
 // (Kit's `Session.monthlySpend`), in dollars, with a thin bar that turns amber from 80%
 // and red at 100%. Every state also has its own words, so it never depends on colour alone.
 import Combine
@@ -21,13 +21,15 @@ public struct SpendPresentation: Equatable, Sendable {
     public static let warningFraction = MonthlySpend.warningFraction
     public static var warningText: String { tr("Oltre l'80% del tetto mensile", "Over 80% of your monthly limit") }
     public static var reachedText: String {
-        tr("Limite mensile raggiunto: funzionano solo i comandi locali", "Monthly limit reached: only on-device commands work")
+        tr("Limite mensile raggiunto: restano i comandi che il Mac fa da solo", "Monthly limit reached: only what the Mac can do by itself still works")
     }
     public static var unreadableTitle: String { tr("Registro della spesa illeggibile", "The spending record can’t be read") }
     /// Kit keeps the ledger here (`MonthlyLedger.defaultDirectory`); Kit's message names the exact file.
     public static let ledgerFolder = "~/Library/Application Support/OnlySky/usage/"
 
     public let title: String
+    /// The same without «Questo mese», for the panel's foot.
+    public let short: String
     /// The line under the bar; nil below the warning threshold.
     public let detail: String?
     /// How full the bar is, 0…1.
@@ -39,6 +41,7 @@ public struct SpendPresentation: Equatable, Sendable {
     public init(_ spend: MonthlySpend) {
         if let unreadable = spend.unreadable {
             title = Self.unreadableTitle
+            short = title
             detail = Self.ledgerFolder
             fraction = 0
             level = .unreadable
@@ -48,6 +51,7 @@ public struct SpendPresentation: Equatable, Sendable {
         let spent = Self.finiteNonNegative(spend.spentUSD)
         let cap = Self.finiteNonNegative(spend.capUSD)
         title = tr("Questo mese: \(Self.dollars(spent)) di \(Self.capText(cap))", "This month: \(Self.dollars(spent)) of \(Self.capText(cap))")
+        short = tr("\(Self.dollars(spent)) di \(Self.capText(cap)) al mese", "\(Self.dollars(spent)) of \(Self.capText(cap)) a month")
         fraction = cap > 0 ? min(1, spent / cap) : 1
         toolTip = nil
         if spend.capReached {

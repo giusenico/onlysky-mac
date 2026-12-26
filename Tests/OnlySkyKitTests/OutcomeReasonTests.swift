@@ -67,7 +67,7 @@ struct OutcomeReasonTests {
             "screen-changed-since-screenshot", "element-changed", "element-missing", "focus-changed-during-check",
             "actor-stale", "changed-after-approval", "changed-after-confirmation", "excluded-app", "secure-input",
             "not-frontmost", "screen-unreadable", "denied", "confirmation-denied", "confirmation-timeout",
-            "look-only", "owner-spoke", "not-their-words",
+            "look-only", "owner-spoke", "not-their-words", "elsewhere",
         ])
     }
 

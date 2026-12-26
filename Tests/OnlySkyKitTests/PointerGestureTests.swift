@@ -592,14 +592,15 @@ struct GestureTextTests {
     @Test("«compito», never «task», in owner-facing texts")
     func compito() {
         let texts = [
-            Messages.backgroundUsesAPICredit, Messages.backgroundDryRun("x"), Messages.backgroundBusy, Messages.backgroundFinished("x"),
-            Messages.backgroundFailed("x"), Messages.backgroundCancelled, Messages.backgroundContinues, Messages.backgroundEndedEarly,
+            Messages.backgroundUsesAPICredit, Messages.backgroundDryRun("x"), Messages.backgroundBusy, Messages.backgroundFinished("x", "y"),
+            Messages.backgroundFailed("x", "y"), Messages.backgroundCancelled, Messages.backgroundContinues, Messages.backgroundEndedEarly,
+            Messages.backgroundsCancelled(2), Messages.backgroundsContinue, Messages.backgroundTasks([]), Messages.backgroundTasks(["x", "y"]), Messages.folderAtWork("x"),
             SessionEventText.line(for: .routed(.background("riordina")), mode: .act),
         ]
         for text in texts {
             #expect(!text.lowercased().split { !$0.isLetter }.contains("task"), "\(text)")
         }
-        #expect(Messages.backgroundBusy.contains("compito"))
+        #expect(Messages.backgroundBusy.contains("compiti"))
     }
 }
 

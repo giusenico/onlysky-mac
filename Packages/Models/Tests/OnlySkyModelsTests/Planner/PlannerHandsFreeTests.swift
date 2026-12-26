@@ -23,7 +23,7 @@ struct PlannerOpenAppTests {
         let http = FakeHTTP(PlannerSSE.done())
         _ = await makePlanner(http).run(goal: goal, host: FakeHost())
         let request = try SentRequest(try #require(http.requests.first))
-        try #require(request.tools.count == 9)
+        try #require(request.tools.count == 11)
         let open = request.tools[2]
         #expect(open["name"] as? String == "open_app")
         #expect(open["type"] == nil)
@@ -218,13 +218,13 @@ struct PlannerOpenAppTests {
     func systemPrompt() {
         let system = PlannerPrompt.system
         for line in [
-            "call open_app with its name", "not Spotlight, the Dock or cmd+Tab",
-            "open_app returns a screenshot of the app with its result",
             "put no click, key or typing after open_app in the same response",
             "cmd+t new tab", "cmd+w close tab", "cmd+l address field", "cmd+1 to cmd+9 or ctrl+Tab",
             "cmd+` next window", "cmd+n new window", "several apps",
             "only screenshot, wait and open_app are accepted",
             "<recent_turns>",
+            // A toggle pressed blindly may open the camera in front of everybody.
+            "In a call, see first whether the microphone or camera is on", "never press its button or shortcut when it is already as asked, nor when you cannot tell",
         ] {
             #expect(system.contains(line), "\(line)")
         }

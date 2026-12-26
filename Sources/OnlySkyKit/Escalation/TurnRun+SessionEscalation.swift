@@ -31,7 +31,7 @@ extension TurnRun {
     /// The actions already done for this request, and what the route that did them has to add.
     private func workDoneBefore() -> String? {
         let done = progress.withLock { $0.lines.isEmpty ? nil : TurnMemory.actionsLine($0.lines) }
-        let parts = [done, handOverNote].compactMap(\.self)
+        let parts = [done, control.firedAlert.map { _ in Messages.alertNote }, handOverNote].compactMap(\.self)
         return parts.isEmpty ? nil : parts.joined(separator: "; ")
     }
 
@@ -50,6 +50,12 @@ extension TurnRun {
             },
             mayRequest: { [self] in
                 await bridge.call(closed: Optional(over)) { self.plannerMayRequest() }
+            },
+            modelIsAway: { [self] isAway in
+                await bridge.call(closed: ()) {
+                    self.progress.withLock { $0.isModelAway = isAway }
+                    if isAway { session.emit(.aside(Messages.modelAway, done: true)) }
+                }
             },
             refuseForSecureInput: { [self] in
                 await bridge.call(closed: true) {
@@ -71,6 +77,9 @@ extension TurnRun {
             capturer: deps.capturer,
             perform: { [self] action, next in
                 await bridge.call(closed: EscalationStep.stopped(over)) { await self.escalationStep(action, next: next) }
+            },
+            actionComing: { [self] in
+                await bridge.call(closed: ()) { self.readTableAhead() }
             },
             prepareCapture: { [self] in
                 await bridge.call(closed: CapturePreparation.stopped(over)) { await self.prepareCapture() }
@@ -98,10 +107,13 @@ extension TurnRun {
             skip: { message in
                 await bridge.call(closed: ()) { session.emit(.skipped(message)) }
             },
-            launchBackground: { announcement, start in
+            prepareBackground: { [self] task in
+                await bridge.call(closed: [BackgroundWork]()) { await self.prepareBackground(task) }
+            },
+            launchBackground: { work, announcement, start in
                 let onStarted = Self.backgroundStarted(session, control: control, announcement: announcement)
                 return await bridge.call(closed: BackgroundLaunch.failed(over)) {
-                    await session.launchBackground(start, isCancelled: { control.isCancelled }, onStarted: onStarted)
+                    await session.launchBackground(work, start: start, isCancelled: { control.isCancelled }, onStarted: onStarted)
                 }
             },
             confirm: { [self] summary, target in
@@ -175,13 +187,16 @@ extension TurnRun {
             },
             draw: { [self] change in
                 await bridge.call(closed: ScreenDrawingAnswer.unavailable) { await self.draw(change) }
+            },
+            setAlert: { [self] alert in
+                await bridge.call(closed: PlannerAlertAnswer.refused(.unavailable)) { await self.setAlert(alert) }
             }
         )
     }
 
     /// The session's note on the recent turns, after what this turn may not do.
     private func plannerNote() -> String? {
-        let lines = [admission == .look ? Messages.lookOnlyNote : nil, session.plannerContext(now: timing.now())].compactMap { $0 }
+        let lines = [admission == .look ? Messages.lookOnlyNote : nil, session.plannerContext(for: utterance, now: timing.now())].compactMap { $0 }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
@@ -237,12 +252,12 @@ extension TurnRun {
     /// Runs on the session's consumer task, before any later update is handled. Kept for the task's
     /// lifetime: holds neither the turn nor the session.
     private static func backgroundStarted(
-        _ session: Session, control: TurnControl, announcement: String
+        _ session: Session, control: TurnControl, announcement: String?
     ) -> @Sendable () -> Void {
         { [weak session] in
             guard let session else { return }
             session.setState(.background, for: control)
-            session.announceBackground(announcement)
+            if let announcement { session.announceBackground(announcement) }
         }
     }
 
@@ -359,7 +374,8 @@ extension TurnRun {
     /// counting a step (screenshots and model requests between actions cost time and money too), then a fresh
     /// element table, so the caller sees the app that is in front now, then secure input (`endIfSecureInput`).
     /// The host then applies the capture guard to the table. Act mode and guide mode (dry-run) alike. `isLook`: the model
-    /// will see this screen, so its next action is judged on it.
+    /// will see this screen, so its next action is judged on it: the table is read before the picture is taken, never beside it, or what
+    /// moves in between would pass for what the model saw.
     func prepareCapture(isLook: Bool = true) async -> CapturePreparation {
         if ended || isCancelled { return .stopped(escalationStopReason) }
         waitSawChange = false

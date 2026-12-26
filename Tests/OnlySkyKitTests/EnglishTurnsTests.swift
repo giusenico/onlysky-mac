@@ -34,7 +34,7 @@ struct EnglishTurnsTests {
             let planner = FakePlanner([.capture, .call { clock.withLock { $0 = $0.addingTimeInterval(310) } }, .capture])
             let harness = plannerHarness(planner: planner, reader: FakeReader(Sample.snapshot(title: "x", elements: [element(1, "AXButton", "Save", x: 0, y: 0, width: 80, height: 30)])), clock: clock)
             await harness.run("What is there to do here?")
-            #expect(harness.events.spoken.last == "Limit of 300 s per run reached: I’m stopping, nothing was done. Say “continue” to go on.")
+            #expect(harness.events.spoken.last == "The time for one task is up (5 minutes): I’m stopping, nothing was done. Say “continue” to go on.")
             await harness.run("carry on")
             #expect(harness.events.routes == [.planner, .planner])
             let context = try #require(planner.contexts.last ?? nil)

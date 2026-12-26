@@ -41,6 +41,7 @@ struct RecogniserRestartTests {
         let running = Task { try await transcriber.transcribe(samples: samples) }
         #expect(await eventually { old.calls.count == 1 })
         let waiting = Task { try await transcriber.transcribePartialChecked(samples: samples) }
+        #expect(await eventually { transcriber.decodesUnderWay == 2 })
 
         try await transcriber.restart()
         await #expect(throws: SpeechModelError.replaced) { try await running.value }
@@ -48,6 +49,32 @@ struct RecogniserRestartTests {
         #expect(try await transcriber.transcribe(samples: samples).text == "fermati")
         #expect(old.calls.count == 1)
         stuck.open()
+    }
+
+    @Test("A sentence that comes in while the engine is being replaced never goes to the hung one, which would stop all that follow")
+    func meanwhile() async throws {
+        let samples = second
+        for _ in 0..<300 {
+            let stuck = Gate()
+            let (old, new) = (FakeRecognitionEngine(text: "vecchio", gate: stuck), FakeRecognitionEngine(text: "fermati"))
+            let (transcriber, _) = transcriber([old, new])
+            try await transcriber.prepare()
+            let running = Task { try await transcriber.transcribe(samples: samples) }
+            guard await eventually({ old.calls.count == 1 }) else { break }
+            let isOver = Mutex(0)
+            for _ in 0..<4 {
+                Task {
+                    _ = try? await transcriber.transcribe(samples: samples)
+                    isOver.withLock { $0 += 1 }
+                }
+            }
+            try await transcriber.restart()
+            let answered = await eventually { isOver.withLock { $0 } == 4 }
+            stuck.open()
+            _ = try? await running.value
+            #expect(answered && old.calls.count == 1)
+            if !answered { break }
+        }
     }
 
     @Test("No new engine (its model is not on disk), or one that does not load: the one in use stays")

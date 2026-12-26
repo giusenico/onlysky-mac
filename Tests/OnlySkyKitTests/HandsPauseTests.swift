@@ -86,6 +86,8 @@ struct HandsPauseTests {
         // What the owner asked for, not a «continua» that nobody said.
         #expect(rig.events.filter { $0 == .heard(Sample.modelUtterance) }.count == 2)
         #expect(rig.harness.journal.details.first??.ended == "suspended")
+        // Paused on the bar only until it went on.
+        #expect(rig.harness.events.pauses.map { $0 == nil } == [false, true])
     }
 
     @Test("More input: counted from the last one")
@@ -137,6 +139,8 @@ struct HandsPauseTests {
         try await Task.sleep(for: .milliseconds(30))
         #expect(rig.waits())
         #expect(rig.stays == (event != .doubleEscape))
+        // The Esc that keeps it from going on by itself leaves it on the bar as paused, like writing; the double one is a stop.
+        #expect(rig.harness.events.pauses.last.map { $0 == nil } == (event == .doubleEscape))
     }
 
     @Test("Esc itself is what suspended it: said as ever, and it stays")
@@ -146,6 +150,10 @@ struct HandsPauseTests {
         try await Task.sleep(for: .milliseconds(30))
         #expect(rig.waits())
         #expect(rig.harness.events.spoken.last == Messages.suspendedByUser || rig.stays)
+        // The task waits, on the bar too; another Esc sends that away.
+        #expect(rig.harness.events.pauses == [600])
+        rig.harness.input.send(.escapePressed)
+        #expect(await eventually { rig.harness.events.pauses == [600, nil] })
     }
 
     @Test("Another app in front, or a password field in use: it waits")

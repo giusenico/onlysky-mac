@@ -12,6 +12,8 @@ import OnlySkyCore
 /// What the turn was asked, with everything said for it since, and the last words dictated in it.
 struct OwnersWords: Sendable {
     private(set) var said: String
+    /// What came after the request, sentence by sentence.
+    private(set) var later: [String] = []
     private(set) var dictated: String?
     /// The model was told about these words.
     private var isTold = false
@@ -22,6 +24,7 @@ struct OwnersWords: Sendable {
     }
 
     mutating func add(_ words: [String]) {
+        later += words
         for text in words {
             said += " " + text
             guard let new = Dictation.words(in: text) else { continue }

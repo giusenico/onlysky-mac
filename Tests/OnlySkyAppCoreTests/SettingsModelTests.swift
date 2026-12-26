@@ -192,6 +192,35 @@ struct SettingsModelTests {
         #expect(settings.limits.maxSeconds == 420)
     }
 
+    @Test("The sound of the panel: on by default, kept, and no session is rebuilt for it")
+    func approvalSound() {
+        let store = InMemoryPreferences()
+        let settings = SettingsModel(store: store)
+        var changes = 0
+        let token = settings.changes.sink { changes += 1 }
+        #expect(settings.approvalSound)
+        settings.setApprovalSound(false)
+        #expect(!settings.approvalSound && !SettingsModel(store: store).approvalSound)
+        settings.setApprovalSound(true)
+        #expect(SettingsModel(store: store).approvalSound && changes == 0)
+        token.cancel()
+    }
+
+    @Test("The voice of the alerts: on by default, kept, known at once to the session that is there, and none is rebuilt for it")
+    func alertVoice() {
+        let store = InMemoryPreferences()
+        let settings = SettingsModel(store: store), choices = settings.alertChoices
+        var changes = 0
+        let token = settings.changes.sink { changes += 1 }
+        #expect(settings.alertVoice && choices.isVoiceOn && choices.isSoundOn)
+        settings.setAlertVoice(false)
+        #expect(!settings.alertVoice && !choices.isVoiceOn && choices.isSoundOn && !SettingsModel(store: store).alertChoices.isVoiceOn)
+        settings.setApprovalSound(false)
+        settings.setAlertVoice(true)
+        #expect(choices.isVoiceOn && !choices.isSoundOn && SettingsModel(store: store).alertVoice && changes == 0)
+        token.cancel()
+    }
+
     @Test("Every persisted change notifies (so the session is rebuilt); no-ops do not")
     func changesNotify() {
         let settings = SettingsModel(store: freshStore())

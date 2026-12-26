@@ -335,7 +335,7 @@ struct DragGateTests {
                                    dropTarget: GateDropTarget(element: element(9, "zsh", role: "AXTextArea"), appName: "Terminal", bundleID: "com.apple.Terminal"),
                                    context: finder).code == .sensitiveApp)
             #expect(await g.decide(Self.move, target: row("Foto.jpg"),
-                                   dropTarget: GateDropTarget(element: element(9, "Sfondo"), appName: "Impostazioni di Sistema", bundleID: "com.apple.systempreferences"),
+                                   dropTarget: GateDropTarget(element: element(9, "Accesso completo al disco"), appName: "Impostazioni di Sistema", bundleID: "com.apple.systempreferences"),
                                    context: finder).code == .sensitiveApp)
             // The dragged item: a pay link, an item in a sensitive app, a container with a strong word.
             #expect(await g.decide(Self.move, target: element(1, "Paga ora", role: "AXLink"), dropTarget: GateDropTarget(element: row("Archivio")), context: finder).code == .sensitiveWord)

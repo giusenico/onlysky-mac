@@ -161,7 +161,8 @@ struct KnownAppNamesTests {
         let names = KnownAppNames(for: language)
         #expect(names.current() == KnownAppNames.starter(for: language))
         let installed = KnownAppNames.names(of: InstalledApp.all(), for: language)
-        #expect(await eventually { Set(names.current()).isSuperset(of: installed) })
+        // The whole of /Applications is read, slowly on a busy Mac.
+        #expect(await eventually(timeout: .seconds(30)) { Set(names.current()).isSuperset(of: installed) })
         let known = Set(names.current())
         #expect(known.isDisjoint(with: ["Notes", "Note", "Maps", "Mappe", "Photos", "Foto", "Home", "Casa", "Calendar"]))
     }

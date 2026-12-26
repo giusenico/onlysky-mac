@@ -13,7 +13,18 @@ protocol MicrophoneSharing: Sendable {
     func setPushToTalkActive(_ active: Bool) async
 }
 
-extension VADContinuousListener: MicrophoneSharing {}
+/// A continuous listener that tells a microphone giving nothing at all from a quiet room.
+protocol SilenceTelling: Sendable {
+    /// `told`: a capture has given only zeros since it started. It goes on.
+    func tellSilence(_ told: @escaping @Sendable () -> Void)
+}
+
+/// A continuous listener that says when somebody starts speaking, before there is a word of it.
+protocol SpeechTelling: Sendable {
+    func tellSpeech(_ told: @escaping @Sendable () -> Void)
+}
+
+extension VADContinuousListener: MicrophoneSharing, SilenceTelling, SpeechTelling {}
 
 /// The identity of one push-to-talk hold that took the microphone from the continuous listener.
 final class PushToTalkHold: Sendable {}
@@ -35,6 +46,14 @@ final class SerialCalls: @unchecked Sendable {
         last = task
         return task
     }
+}
+
+/// The microphone is muted for something that OnlySky says or sounds (`Session.muteForOwnSound`).
+struct OwnSoundMute: Sendable {
+    /// The listening session it was muted in.
+    let generation: Int
+    /// It hears nothing any more.
+    let done: Task<Void, Never>
 }
 
 /// The sentence the open microphone is dealing with.
@@ -66,7 +85,7 @@ struct OpenMicState {
     var speaking = 0
     /// When the addressee judge was asked, within the last minute, and whether for a sentence that counted only for the
     /// conversation window while a task ran.
-    var judgeCalls: [(at: Date, byConversation: Bool)] = []
+    var judgeCalls: [(at: Date, isDoubtful: Bool)] = []
     /// Start while speaking (`Session+QuickReaction`): the open sentence as its partials show it, until its final
     /// arrives. Kept in memory only: never journaled, logged or stored.
     var partial: PartialSegment?
@@ -78,6 +97,8 @@ struct OpenMicState {
     var peopleTalkingAt: Date?
     /// The same for one sentence that may have been the owner thinking aloud; nil again once something was said to OnlySky.
     var remarkAt: Date?
+    /// When a sentence was last let go, for any reason, in a voice that is not known to be the owner's: somebody is in the room (`Session.isOverheard`).
+    var letGoAt: Date?
     /// How many sentences were let go since the last turn was written down, by reason: numbers alone, for the journal.
     var letGo: [String: Int] = [:]
     /// Sentences dispatched as turns since listening started: tells `process` whether a sentence became one.
@@ -109,6 +130,8 @@ struct OpenMicState {
     /// Sentences in a row the recogniser gave no answer for, and whether the owner was told since it last worked (`Session+Recogniser`).
     var unreadSentences = 0
     var saidItCannotRead = false
+    /// The owner was told that the microphone gives no sound (`Messages.microphoneSilent`).
+    var saidItIsSilent = false
     /// The microphone may be open: starting or on.
     var isActive: Bool {
         status == .starting || status == .on
@@ -126,6 +149,7 @@ struct OpenMicState {
         barText = nil
         peopleTalkingAt = nil
         remarkAt = nil
+        letGoAt = nil
         letGo = [:]
         startedAt = nil
         retries = 0
@@ -135,6 +159,7 @@ struct OpenMicState {
         isUnsteady = false
         unreadSentences = 0
         saidItCannotRead = false
+        saidItIsSilent = false
         current = nil
         voices.clear()
         voicePruner?.cancel()
@@ -199,12 +224,12 @@ struct OpenMicState {
 
     // MARK: - Rate guard
 
-    /// Takes one addressee-judge call if fewer than `limit` were made in the last minute; with `conversationLimit` (a
-    /// sentence that counts only for the conversation window), also only if fewer than that were for such sentences.
-    mutating func takeJudgeCall(now: Date, limit: Int, conversationLimit: Int? = nil) -> Bool {
+    /// Takes one addressee-judge call if fewer than `limit` were made in the last minute; with `doubtfulLimit` (a
+    /// sentence that is no likely order), also only if fewer than that were for such sentences.
+    mutating func takeJudgeCall(now: Date, limit: Int, doubtfulLimit: Int? = nil) -> Bool {
         judgeCalls.removeAll { now.timeIntervalSince($0.at) >= 60 }
-        guard judgeCalls.count < limit, judgeCalls.count(where: \.byConversation) < conversationLimit ?? .max else { return false }
-        judgeCalls.append((now, conversationLimit != nil))
+        guard judgeCalls.count < limit, judgeCalls.count(where: \.isDoubtful) < doubtfulLimit ?? .max else { return false }
+        judgeCalls.append((now, doubtfulLimit != nil))
         return true
     }
 

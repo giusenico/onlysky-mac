@@ -13,22 +13,37 @@ import Testing
 private let likely = "cerca voli per Roma"
 private let certain = "OnlySky, cerca un regalo su Amazon."
 
-/// The app in front, and what may forbid looking at it.
+/// The app in front, and what may forbid looking at it. Time stands still but when the test moves it.
 private struct Desk {
     let front: Locked<UISnapshot>
     let secure = Locked(false)
     let isOn = Locked(true)
-    let clock = Locked(Date(timeIntervalSince1970: 1_000_000))
+    let isLocked = Locked(false)
+    let window = Locked(CGRect(x: 0, y: 0, width: 520, height: 320))
+    let time = QuietTime()
+    let hints = ScreenHints()
 
     init(_ table: UISnapshot = PlannerSample.snapshot()) { front = Locked(table) }
 
-    func pass(ms: Int) { clock.withLock { $0 = $0.addingTimeInterval(Double(ms) / 1_000) } }
+    func pass(ms: Int) { time.pass(ms: ms) }
+
+    /// macOS says so.
+    func comesInFront(_ table: UISnapshot) {
+        front.withLock { $0 = table }
+        hints.send()
+    }
+
+    func set(_ switched: Locked<Bool>, _ isOn: Bool) {
+        switched.withLock { $0 = isOn }
+        hints.send()
+    }
 }
 
 private struct FrontOf: FrontWindowLocating {
     let front: Locked<UISnapshot>
+    let window: Locked<CGRect>
     func frontWindow() async -> FrontWindow? {
-        FrontWindow(bundleID: front.current.bundleID, appName: front.current.appName, frame: CGRect(x: 0, y: 0, width: 520, height: 320))
+        FrontWindow(bundleID: front.current.bundleID, appName: front.current.appName, frame: window.current)
     }
 }
 
@@ -46,12 +61,16 @@ private func rig(
     return try await ListeningRig.make(
         texts, judge: judge, mode: .act, reader: FakeReader { _ in desk.front.current }, executor: executor, actor: actor,
         escalation: testEscalation(planner, runner: testRunner(TestLauncher(), tasksRoot: makeTasksRoot())), costMeter: costMeter,
-        clock: desk.clock, monthlyLedger: capUSD == nil ? nil : ledger, monthlyCapUSD: capUSD, switchOn: switchOn, spokenReplies: false,
+        clock: desk.time.clock, monthlyLedger: capUSD == nil ? nil : ledger, monthlyCapUSD: capUSD, switchOn: switchOn, spokenReplies: false,
         capturer: capturer, responder: responder, secureInput: SecureInputProbe { desk.secure.current }, plannerObservations: observations,
-        frontWindow: FrontOf(front: desk.front), voices: voices, openApps: openApps, watchesScreen: watches, screenIsOn: { desk.isOn.current },
-        wiring: { if let preferences { $0.ownerPreferences = preferences } },
+        frontWindow: FrontOf(front: desk.front, window: desk.window), voices: voices, openApps: openApps, watchesScreen: watches, screenIsOn: { desk.isOn.current },
+        screenIsLocked: { desk.isLocked.current },
+        wiring: {
+            $0.screenMayHaveChanged = { desk.hints.stream() }
+            if let preferences { $0.ownerPreferences = preferences }
+        },
         tuning: { timing in
-            timing.screenWatchPollMs = 2
+            timing.rest = desk.time.rest
             tuning?(&timing)
         }
     )
@@ -101,7 +120,7 @@ struct ScreenWatchTests {
         let desk = Desk()
         let rig = try await rig(desk: desk)
         #expect(await eventually { rig.harness.capturer.captures == 1 })
-        desk.front.withLock { $0 = PlannerSample.snapshot(app: "Firefox", bundleID: "org.mozilla.firefox") }
+        desk.comesInFront(PlannerSample.snapshot(app: "Firefox", bundleID: "org.mozilla.firefox"))
         #expect(await eventually { seen(rig)?.table.appName == "Firefox" && rig.harness.capturer.captures == 2 })
         #expect(await rig.sayPartial("ieri sono", segment: 1))
         #expect(await eventually { rig.harness.capturer.captures == 3 })
@@ -112,18 +131,22 @@ struct ScreenWatchTests {
     }
 
     @Test("Never a password field, an excluded app, OnlySky, the lock screen or a display that is off: not even read, and forgotten",
-          arguments: ["secure", "excluded", "own", "locked", "off"])
+          arguments: ["secure", "excluded", "own", "lock screen", "locked", "off"])
     func never(what: String) async throws {
         let desk = Desk()
         let rig = try await rig(desk: desk)
         #expect(await eventually { seen(rig) != nil })
         let reads = rig.harness.reader.calls
         switch what {
-        case "secure": desk.secure.withLock { $0 = true }
-        case "excluded": desk.front.withLock { $0 = PlannerSample.snapshot(app: "Password", bundleID: "com.apple.Passwords") }
-        case "own": desk.front.withLock { $0 = PlannerSample.snapshot(app: "OnlySky", bundleID: CaptureGuard.ownBundleID) }
-        case "locked": desk.front.withLock { $0 = PlannerSample.snapshot(app: "loginwindow", bundleID: "com.apple.loginwindow") }
-        default: desk.isOn.withLock { $0 = false }
+        case "secure":
+            // The click in the field, or the Tab.
+            desk.secure.withLock { $0 = true }
+            rig.harness.input.send(.userActivity)
+        case "excluded": desk.comesInFront(PlannerSample.snapshot(app: "Password", bundleID: "com.apple.Passwords"))
+        case "own": desk.comesInFront(PlannerSample.snapshot(app: "OnlySky", bundleID: CaptureGuard.ownBundleID))
+        case "lock screen": desk.comesInFront(PlannerSample.snapshot(app: "loginwindow", bundleID: "com.apple.loginwindow"))
+        case "locked": desk.set(desk.isLocked, true)
+        default: desk.set(desk.isOn, false)
         }
         #expect(await eventually { seen(rig) == nil })
         desk.pass(ms: 60_000)
@@ -147,7 +170,29 @@ struct ScreenWatchTests {
         #expect(rig.harness.capturer.captures == captures)
         release.signal()
         #expect(await rig.events.waitForTurns(1))
-        #expect(await eventually { seen(rig) != nil })
+        #expect(await eventually {
+            desk.pass(ms: 250)
+            return seen(rig) != nil
+        })
+    }
+
+    @Test("What the owner opens in the same app is seen at once: it checks while their hands are at work, and sleeps again after")
+    func hands() async throws {
+        let desk = Desk()
+        let rig = try await rig(desk: desk)
+        #expect(await eventually { rig.harness.capturer.captures == 1 && desk.time.sleepers == 1 })
+        desk.pass(ms: 1_000)
+        rig.harness.input.send(.userActivity)
+        #expect(await eventually { rig.session.shared.withLock { $0.alerts.lastInput } != nil })
+        desk.window.withLock { $0 = $0.offsetBy(dx: 40, dy: 0) }
+        #expect(await eventually {
+            desk.pass(ms: 250)
+            return rig.harness.capturer.captures == 2
+        })
+        #expect(await desk.time.pass(minutes: 0.1))
+        let before = desk.time.wakeUps
+        #expect(await desk.time.pass(minutes: 1))
+        #expect(desk.time.wakeUps - before <= 8)
     }
 
     @Test("An order starts on what was already seen: no table read and no capture for it")
@@ -166,7 +211,7 @@ struct ScreenWatchTests {
     func stale(old: Bool) async throws {
         let (desk, planner) = (Desk(), FakePlanner([], outcome: .done(summary: "Ecco.")))
         // One look, then none until the order.
-        let rig = try await rig([certain], desk: desk, planner: planner) { $0.screenWatchPollMs = 60_000 }
+        let rig = try await rig([certain], desk: desk, planner: planner) { $0.rest = { _ in await Latch().wait() } }
         #expect(await eventually { seen(rig) != nil })
         if old { desk.pass(ms: 1_600) } else { desk.front.withLock { $0 = PlannerSample.snapshot(app: "Firefox", bundleID: "org.mozilla.firefox") } }
         #expect(await rig.session.readyLook() == nil)
@@ -183,7 +228,7 @@ struct ScreenWatchTests {
         let other = FrontWindow(bundleID: "b", appName: "B", frame: window.frame)
         var (pace, now) = (ScreenPace(), Date(timeIntervalSince1970: 0))
         func due(_ front: FrontWindow, _ segment: Int?, after ms: Int) -> Bool {
-            pace.isDue(front: front, segment: segment, now: now.addingTimeInterval(Double(ms) / 1_000), timing: timing)
+            pace.msLeft(front: front, segment: segment, now: now.addingTimeInterval(Double(ms) / 1_000), timing: timing) == 0
         }
         #expect(due(window, nil, after: 0))
         pace.looked(at: now, front: window, segment: nil, changed: true, timing: timing)
@@ -193,6 +238,8 @@ struct ScreenWatchTests {
             pace.looked(at: now, front: window, segment: nil, changed: false, timing: timing)
         }
         #expect(due(other, nil, after: 0) && due(window, 1, after: 0))
+        // With nobody there it waits longer still; the first sign of somebody, and it is late.
+        #expect(pace.msLeft(front: window, segment: nil, now: now, isAlone: true, timing: timing) > 8_000)
         #expect(!due(moved, nil, after: 699) && due(moved, nil, after: 700))
         pace.looked(at: now, front: window, segment: 1, changed: true, timing: timing)
         #expect(!due(window, 1, after: 699) && due(window, 1, after: 700) && due(window, 2, after: 0) && !due(window, nil, after: 1_999))
@@ -204,7 +251,7 @@ struct ScreenWatchTests {
         #expect(!dependencies.watchesScreen)
         LiveComposition.applySystemLookups(to: &dependencies)
         #expect(dependencies.watchesScreen && dependencies.screenIsOn != nil && dependencies.frontWindow != nil)
-        #expect(dependencies.microphoneMayBeBack != nil)
+        #expect(dependencies.microphoneMayBeBack != nil && dependencies.screenMayHaveChanged != nil && dependencies.lidIsClosed != nil)
     }
 }
 
@@ -368,7 +415,7 @@ struct AskedAheadTests {
         let executor = FakeExecutor(lines: ["done"])
         let desk = Desk(Self.manyButtons)
         let rig = try await rig(desk: desk, judge: HeldJudge(.notForAssistant, until: Latch()), capUSD: what == "cap" ? 0 : nil, executor: executor)
-        let now = desk.clock.current
+        let now = desk.time.clock.current
         if what == "people" { rig.session.shared.withLock { $0.openMic.peopleTalkingAt = now } }
         #expect(await rig.sayPartial(what == "unsure" ? "quella voce lì in alto mi piace poco" : Self.forExecutor, segment: 1, covers: true))
         await still()
@@ -427,7 +474,7 @@ struct AskedAheadTests {
             desk: desk, planner: planner(http), judge: judge, observations: what != "off", voices: what == "owner" ? FakeVoices([.owner]) : nil,
             capUSD: what == "cap" ? 0 : nil
         )
-        let now = desk.clock.current
+        let now = desk.time.clock.current
         if what == "owner" { #expect(rig.session.setOnlyOwner(true)) }
         if what == "secure" { desk.secure.withLock { $0 = true } }
         if what == "people" { rig.session.shared.withLock { $0.openMic.peopleTalkingAt = now } }

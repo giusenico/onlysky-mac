@@ -2,6 +2,7 @@
 // own UI never accepts input that OnlySky itself posted (marker or own pid). Refusals are logged publicly
 // (what was refused and why: no text, no secrets) so a live test can see them.
 import AppKit
+import OnlySkyPlatform
 import os
 import SwiftUI
 
@@ -15,9 +16,24 @@ public enum UserInput {
         NSApp.currentEvent?.cgEvent.map { InputOrigin(cgEvent: $0) }
     }
 
+    /// Which click in a row is being handled; 1 for anything else: a key, or VoiceOver, whose press has no event and leaves an old one to be read.
+    public static var clickCount: Int {
+        guard let event = NSApp.currentEvent, [.leftMouseDown, .leftMouseUp].contains(event.type),
+              ProcessInfo.processInfo.systemUptime - event.timestamp < 1 else { return 1 }
+        return event.clickCount
+    }
+
     /// Whether the event behind the action being handled may drive `what`.
     public static func allows(_ sensitivity: InputSensitivity, _ what: String) -> Bool {
         accept(SelfInputGuard.verdict(currentOrigin, sensitivity: sensitivity, ownPID: ownPID), what)
+    }
+
+    /// A press on the icon in the menu bar (`SelfInputGuard.iconVerdict`). `icon`: where it is, from the top left of the menu-bar screen.
+    public static func allowsIconPress(icon: CGRect?) -> Bool {
+        accept(
+            SelfInputGuard.iconVerdict(currentOrigin, icon: icon, lastOwnPress: OwnPresses.shared.last, now: ProcessInfo.processInfo.systemUptime),
+            "menu open"
+        )
     }
 
     /// Logs a refusal; returns whether `verdict` accepts.

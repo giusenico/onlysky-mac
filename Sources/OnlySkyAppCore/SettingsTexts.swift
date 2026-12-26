@@ -1,6 +1,7 @@
 // OnlySkyAppCore — the settings window's tabs and texts: one short caption under each section.
 import CoreGraphics
 import OnlySkyContract
+import OnlySkyCore
 
 public enum SettingsTab: String, CaseIterable, Identifiable, Sendable {
     case general, voice, safety, limits, apiKey
@@ -36,6 +37,8 @@ public enum SettingsTexts {
 
     // Generale
     public static var modeSection: String { tr("Modalità", "Mode") }
+    public static var pacePicker: String { tr("Movimenti del puntatore", "Pointer movements") }
+    public static var paceCaption: String { tr("Anche a voce: «vai più veloce», «vai più piano».", "Or just say “go faster” or “go slower”.") }
     public static var dryRunOption: String { ModeTexts.menuTitle(.dryRun) }
     public static var actOption: String {
         tr("Azione — muove il tuo puntatore, clicca, scrive e preme tasti", "Act — moves your pointer, clicks, types, and presses keys")
@@ -63,8 +66,27 @@ public enum SettingsTexts {
     public static var preferencesCaption: String {
         tr(
             "Una per riga, o a voce: «ricorda che…», «dimentica che…». Le conferme restano sempre.",
-            "One per line, or just say “remember that…” or “forget that…”. Confirmations always stay on."
+            "One per line, or just say “remember that…” or “forget that…”. Approvals always stay on."
         )
+    }
+
+    // The activity log
+    public static var logSection: String { tr("Diario", "Activity log") }
+    public static var logCaption: String {
+        tr("Le tue richieste, salvate su questo Mac. Con «rifai quello di ieri» quelle di quel giorno vanno a Claude.",
+           "Your requests, kept on this Mac. With “do yesterday’s again”, that day’s go to Claude.")
+    }
+    public static var logErase: String { tr("Cancella il diario…", "Erase the Log…") }
+    public static var logEraseQuestion: String { tr("Cancellare il diario?", "Erase the activity log?") }
+    public static var logEraseExplanation: String {
+        tr("Il diario va nel Cestino: finché non lo svuoti puoi recuperarlo. OnlySky non saprà più che cosa gli hai chiesto nei giorni passati.",
+           "The log goes to the Trash, and you can get it back until you empty it. OnlySky will no longer know what you asked on past days.")
+    }
+    public static var logEraseConfirm: String { tr("Cancella", "Erase") }
+    public static var logEraseFailed: String { tr("Il diario non è andato tutto nel Cestino", "Not all of the log went to the Trash") }
+    public static var logEraseFailedExplanation: String {
+        tr("Dal menu di OnlySky apri «\(StatusMenuLabels.moreMark)», poi «\(StatusMenuLabels.journal)», e cancella i file da lì.",
+           "In OnlySky’s menu open “\(StatusMenuLabels.moreMark)”, then “\(StatusMenuLabels.journal)”, and delete the files there.")
     }
 
     // Voce («La tua voce» is in `OwnerVoiceTexts`)
@@ -76,6 +98,12 @@ public enum SettingsTexts {
             "Recognizes commands while you talk and starts after a very short pause."
         )
     }
+    public static var typeShortcutPicker: String { tr("Tasti per scrivere", "Keys to type instead") }
+    public static var typeShortcutCaption: String {
+        tr("Aprono un campo di testo da qualsiasi app. Se non succede nulla, li usa già un'altra app: scegline altri.",
+           "They open a text field from any app. If nothing happens, another app is already using them: choose others.")
+    }
+
     public static var talkKeyPicker: String { tr("Tasto per parlare (tieni premuto)", "Talk key (hold it down)") }
     public static var talkKeyCaption: String {
         tr(
@@ -93,11 +121,15 @@ public enum SettingsTexts {
         )
     }
     public static var monthlySection: String { tr("Spesa mensile", "Monthly spending") }
-    public static var paceSection: String { tr("Velocità", "Speed") }
-    public static var pacePicker: String { tr("Movimenti del puntatore", "Pointer movements") }
-    public static var paceCaption: String { tr("Anche a voce: «vai più veloce», «vai più piano».", "Or just say “go faster” or “go slower”.") }
 
-    public static func seconds(_ seconds: Double) -> String { tr("Tempo: \(Int(seconds)) s", "Time: \(Int(seconds)) s") }
+    public static func seconds(_ seconds: Double) -> String {
+        let (minutes, rest) = Int(seconds).quotientAndRemainder(dividingBy: 60)
+        let parts = [
+            minutes == 0 ? nil : minutes == 1 ? tr("1 minuto", "1 minute") : tr("\(minutes) minuti", "\(minutes) minutes"),
+            rest == 0 ? nil : rest == 1 ? tr("1 secondo", "1 second") : tr("\(rest) secondi", "\(rest) seconds"),
+        ]
+        return tr("Tempo: ", "Time: ") + parts.compactMap { $0 }.joined(separator: tr(" e ", " and "))
+    }
 
     // Sicurezza
     public static var excludedSection: String { tr("App escluse", "Excluded apps") }
@@ -109,7 +141,8 @@ public enum SettingsTexts {
     }
     public static var sensitiveSection: String { tr("App sensibili", "Sensitive apps") }
     public static var sensitiveCaption: String {
-        tr("Ogni azione in queste app chiede conferma.", "Every action in these apps asks for your confirmation.")
+        tr("Ogni azione chiede conferma. Con «\(SafetyProfile.relaxed.title)», non i passi innocui in Impostazioni e Comandi Rapidi.",
+           "Every action asks first. With “\(SafetyProfile.relaxed.title)”, harmless steps in Settings and Shortcuts don’t.")
     }
     public static var chooseApp: String { tr("Scegli app…", "Choose App…") }
     public static var choosePanelMessage: String { tr("Scegli un'app da aggiungere all'elenco", "Choose an app to add to the list") }
@@ -144,8 +177,14 @@ public enum SettingsTexts {
     public static var apiKeyRemove: String { tr("Rimuovi chiave", "Remove Key") }
     public static var apiKeyCaption: String {
         tr(
-            "La crei su platform.claude.com e paghi Anthropic. Resta nel Portachiavi. Senza: solo comandi istantanei, niente chat.",
-            "The key is your own: you create it at platform.claude.com, and Anthropic bills you for what OnlySky uses. It stays in your Keychain and is never shown. Without one, you get only instant commands and clicks on things you name, no chat."
+            "La crei su platform.claude.com: Anthropic ti addebita quello che OnlySky usa. Resta nel Portachiavi, mai mostrata.",
+            "You create it at platform.claude.com, and Anthropic bills you for what OnlySky uses. It stays in your Keychain, never shown."
+        )
+    }
+    public static var apiKeyWithout: String {
+        tr(
+            "Senza chiave: solo comandi istantanei e clic su quello che nomini, niente chat.",
+            "Without a key: only instant commands and clicks on things you name, no chat."
         )
     }
 }

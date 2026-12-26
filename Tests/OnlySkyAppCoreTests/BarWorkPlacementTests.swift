@@ -137,11 +137,11 @@ struct WorkOnTheBarTests {
         #expect(model.heard == nil)
         let task = Task { @MainActor in await model.request(request) }
         _ = await eventually { model.prompt != nil }
-        let deadline = model.deadline
+        let shown = model.prompt
         model.ownerSaid("no, scrivi va bene domani")
-        #expect(model.isPending && model.deadline == deadline)
+        #expect(model.isPending && model.prompt == shown)
         #expect(model.heard.map(ApprovalModel.heardText) == "Vale solo il tuo clic. Ho sentito: «no, scrivi va bene domani»")
         model.denyPending()
-        #expect(await task.value == false && model.heard == nil)
+        #expect(await task.value == .denied && model.heard == nil)
     }
 }

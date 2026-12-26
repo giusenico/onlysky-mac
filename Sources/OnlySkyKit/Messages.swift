@@ -10,11 +10,10 @@ enum Messages {
     // MARK: - Model and key
 
     static var missingKey: String {
-        tr("Manca la chiave API di Anthropic: questa richiesta ha bisogno del modello. "
-               + "Aggiungila nel tuo terminale con `onlysky key set`. I comandi istantanei (come «scorri giù» o "
-               + "«apri Safari») e i clic per etichetta funzionano anche senza chiave.",
-           "The Anthropic API key is missing: this request needs the model. Add it in your terminal with `onlysky key set`. Instant commands "
-               + "(such as “scroll down” or “open Safari”) and clicks by label work without a key too.")
+        tr("Per questo mi serve la chiave API di Anthropic: aggiungila in Impostazioni › Chiave API, o con `onlysky key set` nel "
+               + "terminale. «Scorri giù», «apri Safari» e simili funzionano anche senza.",
+           "For this I need your Anthropic API key: add it in Settings › API Key, or with `onlysky key set` in the terminal. “Scroll down”, "
+               + "“open Safari” and the like work without it.")
     }
 
     static var plannerNeeded: String {
@@ -51,9 +50,8 @@ enum Messages {
         case .transport(let detail):
             return tr("Errore di rete: \(scrub(detail)).", "Network error: \(scrub(detail)).")
         case .malformedStream:
-            return tr("La risposta del modello si è interrotta o non è valida: il turno finisce qui "
-                    + "(le azioni già eseguite restano nel diario).",
-                "The model’s response broke off or isn’t valid: the turn ends here (what was already done stays in the journal).")
+            return tr("La risposta di Claude si è interrotta o non è valida: mi fermo qui. Guarda a che punto ero, poi ridimmelo.",
+                "Claude’s response broke off or isn’t valid: I’m stopping here. Check how far I got, then ask me again.")
         }
     }
 
@@ -81,23 +79,23 @@ enum Messages {
     }
 
     /// An executor line began with a DSL verb but did not parse: the plan ends.
-    static var planInterrupted: String { tr("piano interrotto: riga non valida", "plan interrupted: invalid line") }
+    static var planInterrupted: String { tr("Mi fermo: un passo non era valido. Prova a dirlo in un altro modo.", "I’m stopping: one of the steps wasn’t valid. Try saying it another way.") }
 
     /// Secure keyboard input is on: nothing is performed (spoken and shown).
     static var secureInputOn: String {
-        tr("Inserimento sicuro attivo (campo password o Terminale protetto): non agisco finché non lo disattivi",
-           "Secure input is on (a password field or a protected Terminal): I won’t act until you turn it off")
+        tr("C'è un campo password attivo, o il Terminale è protetto: finché è così non agisco.",
+           "A password field is active, or Terminal is protected: I won’t act while it is.")
     }
 
     /// Secure keyboard input is on when a guide («Guida») would start: it would capture the screen, so it does not
     /// start (the same family as `secureInputOn`; spoken and shown).
     static var secureInputNoLook: String {
-        tr("Inserimento sicuro attivo (campo password o Terminale protetto): non guardo lo schermo finché non lo disattivi",
-           "Secure input is on (a password field or a protected Terminal): I won’t look at the screen until you turn it off")
+        tr("C'è un campo password attivo, o il Terminale è protetto: finché è così non guardo lo schermo.",
+           "A password field is active, or Terminal is protected: I won’t look at the screen while it is.")
     }
 
     /// The API rejected the key (401); the key kept in memory is forgotten (`KeyRejectionWatcher`).
-    static var keyRejected: String { tr("chiave rifiutata (401): controllala nelle impostazioni", "key rejected (401): check it in Settings") }
+    static var keyRejected: String { tr("Anthropic non accetta la tua chiave API: controllala in Impostazioni › Chiave API.", "Anthropic doesn’t accept your API key: check it in Settings › API Key.") }
 
     // MARK: - Screen
 
@@ -125,32 +123,32 @@ enum Messages {
     // MARK: - Plan
 
     static func missingElement(_ id: Int) -> String {
-        tr("elemento #\(id) non presente nella tabella: riga saltata", "element #\(id) isn’t in the table: line skipped")
+        tr("Non trovo più l'elemento \(id) sullo schermo: salto questo passo.", "I can’t find element \(id) on the screen any more: skipping this step.")
     }
 
     static func changedElement(_ id: Int) -> String {
-        tr("l'elemento #\(id) è cambiato dopo l'ultima azione: riga non eseguita", "element #\(id) changed after the last action: line not run")
+        tr("L'elemento \(id) è cambiato dopo l'ultima azione: salto questo passo.", "Element \(id) changed after the last action: skipping this step.")
     }
 
     static func invalidLine(_ error: ActionParseError) -> String {
         switch error {
-        case .empty: return tr("riga vuota scartata", "empty line dropped")
-        case .unknownVerb(let verb): return tr("riga non valida scartata (verbo sconosciuto «\(clip(verb, 40))»)",
-            "invalid line dropped (unknown verb “\(clip(verb, 40))”)")
-        case .malformed(let line): return tr("riga non valida scartata: «\(clip(line, 80))»", "invalid line dropped: “\(clip(line, 80))”")
+        case .empty: return tr("Salto un passo vuoto.", "Skipping an empty step.")
+        case .unknownVerb(let verb): return tr("Salto un passo che non conosco («\(clip(verb, 40))»).",
+            "Skipping a step I don’t know (“\(clip(verb, 40))”).")
+        case .malformed(let line): return tr("Salto un passo non valido: «\(clip(line, 80))»", "Skipping a step that isn’t valid: “\(clip(line, 80))”")
         }
     }
 
     static func dryRunConfirmation(_ reason: String) -> String {
-        tr("Guida: richiederebbe conferma — \(reason)", "Guide: this would need your approval — \(reason)")
+        tr("Guida: ti chiederei conferma (\(reason)).", "Guide: I would ask for your approval (\(reason)).")
     }
 
     static func notConfirmed(_ reason: String) -> String {
-        tr("non confermata — \(reason)", "not approved — \(reason)")
+        tr("non confermata (\(reason))", "not approved (\(reason))")
     }
 
-    /// A confirmation left unanswered for `SessionTiming.confirmationTimeoutMs` (120 s): counts as denied.
-    static var confirmationTimedOut: String { tr("nessuna risposta entro 120 s", "no answer within 120 s") }
+    /// A confirmation nobody answered: not done, like a no.
+    static var confirmationTimedOut: String { tr("nessuna risposta", "no answer") }
     /// Withdrawn by what the owner said while the panel was up.
     static var confirmationCorrected: String { tr("la correggo come hai detto", "I’ll change it the way you said") }
     static var plannerConfirmationCorrected: String {
@@ -161,6 +159,9 @@ enum Messages {
     static func denied(_ reason: String) -> String {
         tr("Azione negata dal controllo di sicurezza: \(reason).", "Action refused by the safety check: \(reason).")
     }
+
+    /// In Guide, in the words the bar has for an action it does not do.
+    static func wouldDo(_ action: String) -> String { tr("Farei: \(action)", "I would \(action)") }
 
     static func notFrontmost(_ appName: String) -> String {
         let name = appName.isEmpty ? tr("L'app di destinazione", "The target app") : tr("«\(appName)»", "“\(appName)”")
@@ -177,6 +178,9 @@ enum Messages {
     }
 
     static var changedAfterApproval: String { tr("elemento cambiato dopo la conferma", "the element changed after you approved") }
+    /// Why a send is asked about that the safety checks would let go.
+    static var sendsOtherText: String { tr("invio di un testo diverso da quello che hai confermato", "sending a text other than the one you approved") }
+    static var textKeepsChanging: String { tr("il testo cambia ancora: non l'ho inviato", "the text keeps changing: I didn’t send it") }
 
     /// The focused element (or its window) changed while the gate decided: the key or text was not sent.
     static var focusChangedBeforeAction: String {
@@ -193,8 +197,8 @@ enum Messages {
     /// The executor wrote a gesture on screen coordinates (a click, a drag, a hover): only the planner, which
     /// sees the screen, may use them.
     static var clickPointReserved: String {
-        tr("clic, trascinamenti e puntatore su coordinate sono riservati al planner, che vede lo schermo: riga saltata",
-           "clicks, drags and pointer moves by coordinates are for the planner, which sees the screen: line skipped")
+        tr("Senza guardare lo schermo non posso puntare un punto preciso: salto questo passo.",
+           "Without looking at the screen I can’t aim at an exact point: skipping this step.")
     }
 
     // MARK: - Pointer gestures
@@ -211,6 +215,18 @@ enum Messages {
         case .invalidClickCount: return invalidClickCount
         default: return nil
         }
+    }
+
+    /// Where nothing may be dropped, whatever it is.
+    static var dropRefused: String {
+        tr("Lì non posso rilasciare niente: è un'app esclusa, oppure una finestra di OnlySky o del sistema",
+           "I can’t drop anything there: it’s an excluded app, or a window of OnlySky or of the system")
+    }
+
+    /// «Trascina qui» in Google Chrome; `app` only when it is not the one in front.
+    static func dropName(element: UIElement?, app: String?) -> String? {
+        guard let name = ActionWords.quotedLabel(element?.label) else { return app }
+        return app.map { "\(name) in \($0)" } ?? name
     }
 
     static func dropOnTrash(on drop: String?) -> String {
@@ -242,6 +258,7 @@ enum Messages {
             "The action failed (\(scrub(detail))): I’m stopping without repeating it.")
     }
 
+    static var nothingToRepeatHere: String { tr("Qui non c'è niente da ripetere.", "There’s nothing to repeat here.") }
     static var staleNoReplan: String {
         tr("L'app in primo piano o l'elemento sono cambiati prima dell'azione: mi fermo.",
            "The app in front or the element changed before the action: I’m stopping.")
@@ -264,15 +281,21 @@ enum Messages {
     /// `performed`: the actions the turn really performed on the Mac, so the owner
     /// knows how far the task got. Every limit leaves the task resumable, so the line always says «continua»
     /// picks it up again, also with no action performed (the next turn gets the session's note on this one).
-    static func limit(_ breach: LimitBreach, _ limits: RunLimits, performed: Int) -> String {
+    /// `modelAway`: Claude was not answering when it fell.
+    static func limit(_ breach: LimitBreach, _ limits: RunLimits, performed: Int, modelAway: Bool = false) -> String {
         let head: String
         switch breach {
-        case .time: head = tr("Limite di \(Int(limits.maxSeconds)) s per esecuzione raggiunto",
-            "Limit of \(Int(limits.maxSeconds)) s per run reached")
-        case .spend: head = tr("Limite di spesa di $\(String(format: "%.2f", limits.maxUSD ?? 0)) per esecuzione raggiunto",
-            "Spending limit of $\(String(format: "%.2f", limits.maxUSD ?? 0)) per run reached")
+        case .time: head = tr("Il tempo per un compito è finito (\(limitTime(limits)))", "The time for one task is up (\(limitTime(limits)))")
+        case .spend: head = tr("Raggiunta la spesa massima per un compito (\(dollars(limits.maxUSD ?? 0)))",
+            "Spending limit for one task reached (\(dollars(limits.maxUSD ?? 0)))")
         }
-        return "\(head): \(limitProgress(performed))"
+        return "\(head)\(modelAway ? tr(", mentre Claude non rispondeva", " while Claude wasn’t answering") : ""): \(limitProgress(performed))"
+    }
+
+    private static func limitTime(_ limits: RunLimits) -> String {
+        let seconds = Int(limits.maxSeconds)
+        guard seconds >= 60, seconds.isMultiple(of: 60) else { return "\(seconds) s" }
+        return seconds == 60 ? tr("1 minuto", "1 minute") : tr("\(seconds / 60) minuti", "\(seconds / 60) minutes")
     }
 
     static func limitProgress(_ performed: Int) -> String {
@@ -292,8 +315,9 @@ enum Messages {
 
     // MARK: - Monthly spend
 
+    /// «$85,00» / “$85.00”, as in the menu.
     private static func dollars(_ usd: Double) -> String {
-        "$" + String(format: "%.2f", usd)
+        "$" + String(format: "%.2f", usd).replacingOccurrences(of: ".", with: tr(",", "."))
     }
 
     /// Once per month, when this month's API spend crosses 80% of the monthly cap. Shown and spoken.
@@ -322,8 +346,8 @@ enum Messages {
 
     /// The month's spend could not be written: retried at the end of the next turn, model routes refused meanwhile.
     static var journalNotWritten: String {
-        tr("Non riesco a scrivere il diario dei compiti: controlla lo spazio sul disco. Continuo a lavorare.",
-           "I can’t write the task journal: check the space on your disk. I’ll keep working.")
+        tr("Non riesco a scrivere il diario: controlla lo spazio sul disco. Continuo a lavorare.",
+           "I can’t write the activity log: check the space on your disk. I’ll keep working.")
     }
 
     static func monthlyLedgerUnwritable(_ path: String, _ error: Error) -> String {
@@ -340,10 +364,28 @@ enum Messages {
     static func searching(_ query: String, in browser: String) -> String {
         tr("Cerco «\(scrub(query))» su \(scrub(browser)).", "Searching for “\(scrub(query))” in \(scrub(browser)).")
     }
+    static func openingSite(_ name: String, in browser: String) -> String {
+        tr("Apro \(scrub(name)) in \(scrub(browser)).", "Opening \(scrub(name)) in \(scrub(browser)).")
+    }
+    static func siteLeftToPlanner(_ name: String, address: String, in browser: String) -> String {
+        tr("\(scrub(browser)) è aperto su una nuova scheda, se ⌘T ha funzionato (non si vede dov'è il cursore): "
+                + "niente è stato scritto, resta da aprire \(scrub(name)), all'indirizzo \(address)",
+            "\(scrub(browser)) is open on a new tab, if ⌘T worked (the cursor can’t be seen): nothing has been typed, \(scrub(name)) is still "
+                + "to be opened, at \(address)")
+    }
     /// The table does not show where the new tab's cursor is, or whether there is one, and no planner can look.
     static func searchFieldUnknown(in browser: String) -> String {
-        tr("\(scrub(browser)) è aperto, ma non vedo dove scrivere la ricerca: mi fermo.",
-            "\(scrub(browser)) is open, but I can’t see where to type the search: I’m stopping.")
+        tr("\(scrub(browser)) è aperto, ma non vedo dove scrivere: mi fermo.",
+            "\(scrub(browser)) is open, but I can’t see where to type: I’m stopping.")
+    }
+    /// ⌘F was pressed, and no field to search in is seen.
+    static var findFieldUnknown: String {
+        tr("Non vedo dove scrivere le parole da cercare: mi fermo.", "I can’t see where to type the words to find: I’m stopping.")
+    }
+    /// The same, for the planner that goes on.
+    static func findLeftToPlanner(_ words: String) -> String {
+        tr("ho premuto ⌘F, ma non si vede dov'è il cursore: niente è stato scritto, resta da trovare «\(scrub(words))» in quello che è aperto",
+            "I pressed ⌘F, but the cursor can’t be seen: nothing has been typed, “\(scrub(words))” is still to be found in what is open")
     }
     /// The same, for the planner that goes on.
     static func searchLeftToPlanner(_ query: String, in browser: String) -> String {
@@ -391,6 +433,14 @@ enum Messages {
     /// Written while the owner is still speaking.
     static func openedAhead(_ app: String) -> String {
         tr("Intanto apro \(scrub(app)).", "Meanwhile I’m opening \(scrub(app)).")
+    }
+    static func doneAhead(_ action: Action) -> String {
+        switch action {
+        case .open(let app): openedAhead(app)
+        case .key(InstantGrammar.newTabKey): tr("Intanto apro una nuova scheda.", "Meanwhile I’m opening a new tab.")
+        case .key: tr("Intanto apro la ricerca nella pagina.", "Meanwhile I’m opening the search in the page.")
+        default: tr("Intanto scorro.", "Meanwhile I’m scrolling.")
+        }
     }
     static func leftOpenedApp(_ app: String) -> String {
         tr("«\(scrub(app))» non è più in primo piano: mi fermo.", "“\(scrub(app))” is no longer in front: I’m stopping.")
@@ -473,8 +523,8 @@ enum Messages {
     }
     /// A voice known not to be the owner's.
     static var preferencesOfOwner: String {
-        tr("Le preferenze le cambia solo chi mi usa: questa non è la sua voce.",
-           "Only my owner can change preferences: that wasn’t their voice.")
+        tr("Le preferenze le cambia solo la voce che ho imparato, e non è questa.",
+           "Only the voice I’ve learned can change preferences, and that wasn’t it.")
     }
 
     // MARK: - Talk
@@ -573,6 +623,9 @@ enum Messages {
         tr("Non ti sento: il microfono non è disponibile. Riprovo da solo finché torna.",
            "I can’t hear you: the microphone isn’t available. I’ll keep trying until it’s back.")
     }
+    static var microphoneSilent: String {
+        tr("Dal microfono non arriva nessun suono: controlla che non sia silenziato.", "No sound is coming from the microphone: check that it isn’t muted.")
+    }
     static var listeningBack: String { tr("Il microfono è tornato: ti ascolto.", "The microphone is back: I’m listening.") }
     static var recogniserFailing: String {
         tr("Ti sento ma non riesco a capire le parole. Riavvio il riconoscimento della voce.",
@@ -605,6 +658,11 @@ enum Messages {
         }
     }
 
+    /// «Spegni il microfono», with a call that goes on behind the app in front: which microphone was meant is not known, and no one is off.
+    static var callIsBehind: String {
+        tr("Sembra ci sia una chiamata: il suo microfono non l'ho spento. Portala davanti e ridillo; per il mio di' «smetti di ascoltare».",
+           "There seems to be a call: I haven’t turned its microphone off. Bring it to the front and say it again; for mine, say “stop listening”.")
+    }
     static var listeningOffBySpeech: String { tr("Va bene, smetto di ascoltare.", "All right, I’ll stop listening.") }
     static var listeningOffByEscape: String { tr("Ascolto continuo spento (doppio Esc).", "Continuous listening off (double Esc).") }
 
@@ -626,6 +684,7 @@ enum Messages {
         case ignoredQueueFull: "queueFull"
         case ignoredDuringConfirmation: "confirmation"
         case ignoredLocked: "locked"
+        case ignoredAfterDictation: "dictation"
         default: nil
         }
     }
@@ -638,7 +697,7 @@ enum Messages {
         tr("«\(TurnMemory.clip(transcript, 80))» — \(reason)", "“\(TurnMemory.clip(transcript, 80))” — \(reason)")
     }
 
-    static var ignoredWhileRunning: String { tr("c'è già un comando in corso", "a command is already running") }
+    static var ignoredWhileRunning: String { tr("c'è già un compito in corso", "a task is already running") }
     /// An instruction judged after the turn it was for was stopped, taken over, replaced or cut short.
     static var ignoredTurnOver: String { tr("il compito a cui si riferiva è già finito", "the task it was about is already over") }
     /// Heard with nothing running, but the owner stopped everything or asked for something else before it could start.
@@ -646,18 +705,19 @@ enum Messages {
         tr("nel frattempo hai fermato tutto o chiesto altro",
            "meanwhile you stopped everything or asked for something else")
     }
+    static var ignoredAfterDictation: String { tr("la dettatura si è appena interrotta", "the dictation has just been cut short") }
     static var ignoredLocked: String { tr("il Mac è bloccato", "your Mac is locked") }
     static var ignoredNotSure: String { tr("non ero sicuro che parlassi con me", "I wasn’t sure you were talking to me") }
     static var ignoredRateLimited: String {
-        tr("troppe frasi dubbie nell'ultimo minuto, non chiedo al modello",
-           "too many unclear sentences in the last minute, I’m not asking the model")
+        tr("troppe frasi dubbie nell'ultimo minuto, lascio stare questa",
+           "too many unclear sentences in the last minute, I’m letting this one go")
     }
     /// Typed while a task runs, and not taken.
     static func typedNotTaken(_ reason: String) -> String { tr("Non l'ho preso: \(reason).", "I didn’t take it: \(reason).") }
     /// Already `InstructionQueue.maxPending` instructions wait for the running task: the newest is dropped.
     static var ignoredQueueFull: String {
-        tr("troppe istruzioni in attesa per il comando in corso",
-           "too many instructions waiting for the running command")
+        tr("troppe istruzioni in attesa per il compito in corso",
+           "too many instructions waiting for the running task")
     }
     /// «aspetta» while the approval panel is up: the turn is already waiting, and nothing spoken touches a
     /// confirmation.

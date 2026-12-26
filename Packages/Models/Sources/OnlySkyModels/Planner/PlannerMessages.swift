@@ -18,8 +18,8 @@ enum PlannerMessages {
     }
     static var unexpectedStop: String { tr("Claude si è fermato in modo inatteso.", "Claude stopped unexpectedly.") }
     static var paused: String { tr("Claude ha messo in pausa la risposta prima di finire.", "Claude paused its response before finishing.") }
-    static var confirmationStopped: String { tr("Mi sono fermato mentre aspettavo la tua conferma.", "I stopped while waiting for you to confirm.") }
-    static var unexpected: String { tr("Errore imprevisto durante la pianificazione.", "Unexpected error while planning.") }
+    static var confirmationStopped: String { tr("Mi sono fermato mentre aspettavo la tua conferma.", "I stopped while waiting for your approval.") }
+    static var unexpected: String { tr("Qualcosa è andato storto mentre decidevo cosa fare: riprova.", "Something went wrong while I was working out what to do: try again.") }
     static var screenshotLoop: String {
         tr("Mi sono fermato: Claude ha chiesto tre screenshot di fila senza fare altro.",
            "I stopped: Claude asked for three screenshots in a row without doing anything else.")
@@ -35,8 +35,8 @@ enum PlannerMessages {
     }
     static var guidanceStopped: String { tr("Guida interrotta mentre aspettavo il tuo passo.", "Guide stopped while waiting for your step.") }
     static var guidanceNoResponse: String {
-        tr("Mi sono fermato: per due volte di fila non hai fatto il passo indicato.",
-           "I stopped: twice in a row you didn’t do the step I showed you.")
+        tr("Mi sono fermato: ho aspettato due volte, e il passo che ti mostravo non è ancora fatto.",
+           "I stopped: I waited twice, and the step I showed you isn’t done yet.")
     }
     /// Longest `ask_user` question shown to the user.
     static let maxSpokenLength = 300
@@ -50,10 +50,10 @@ enum PlannerMessages {
         guard let error = error as? ClaudeError else { return .failed(unexpected) }
         switch error {
         case .missingKey:
-            return .failed(tr("Manca la chiave API di Claude: aggiungila nelle impostazioni.", "The Claude API key is missing: add it in Settings."))
+            return .failed(tr("Manca la chiave API di Anthropic: aggiungila in Impostazioni › Chiave API.", "Your Anthropic API key is missing: add it in Settings › API Key."))
         case .unauthorized:
-            return .failed(tr("La chiave API di Claude è stata rifiutata (401): controllala nelle impostazioni.",
-                "The Claude API key was rejected (401): check it in Settings."))
+            return .failed(tr("Anthropic non accetta la tua chiave API: controllala in Impostazioni › Chiave API.",
+                "Anthropic doesn’t accept your API key: check it in Settings › API Key."))
         case .rateLimited:
             return .failed(tr("Troppe richieste a Claude (429): riprova tra poco.", "Too many requests to Claude (429): try again in a moment."))
         case .overloaded:
@@ -220,6 +220,11 @@ enum PlannerMessages {
         tr("Ingrandimento non riuscito: nessuna immagine di quella zona. Usa lo screenshot più recente "
                + "o chiedine uno nuovo.",
            "Zoom failed: no image of that area. Use the latest screenshot or ask for a new one.")
+    }
+    /// Result of `look_at_display` when no display has that name, or has it no more.
+    static var noSuchDisplay: String {
+        tr("Nessuno schermo si chiama così adesso. Chiedi uno screenshot: accanto ci sono i nomi di quelli collegati.",
+           "No display has that name now. Ask for a screenshot: the names of those connected are beside it.")
     }
     /// Result of `read_text` when the window gives no text.
     static var noWindowText: String {

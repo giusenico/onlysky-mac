@@ -28,6 +28,8 @@ public final class ClaudeCodeRunner: Sendable {
 
     private let locator: @Sendable () -> URL?
     private let tasksRoot: URL
+    /// Beside the tasks, for what `ps` must not show (`TaskSettings`).
+    private let settingsFolder: URL
     private let launcher: any ProcessLaunching
     private let environment: [String: String]
     private let timeLimit: TimeInterval
@@ -55,17 +57,29 @@ public final class ClaudeCodeRunner: Sendable {
     ) {
         self.locator = locator
         self.tasksRoot = tasksRoot
+        settingsFolder = tasksRoot.deletingLastPathComponent().appendingPathComponent("running", isDirectory: true)
         self.launcher = launcher
         self.environment = environment
         self.timeLimit = timeLimit
         self.maxBudgetUSD = maxBudgetUSD
         self.sleep = sleep
+        TaskSettings.sweep(settingsFolder)
     }
 
     /// Starts `task` in a new folder `tasksRoot/<uuid>/` (mode 0700). The stream yields `started`, then
     /// `progress`, then exactly one `finished` or `failed`, and ends. Ending the stream early (the
     /// consumer is cancelled) terminates the child.
     public func run(task: String) -> AsyncStream<BackgroundTaskUpdate> {
+        start(task, in: nil)
+    }
+
+    /// The same in `folder`, one of the owner's that they approved: Claude Code only looks, and `finished` carries the plan for `FolderWork`.
+    /// `exceptions`: what they want left alone there, which it cannot open.
+    public func run(task: String, in folder: URL, leaving exceptions: FolderExceptions = .none) -> AsyncStream<BackgroundTaskUpdate> {
+        start(task, in: folder, leaving: exceptions)
+    }
+
+    private func start(_ task: String, in folder: URL?, leaving exceptions: FolderExceptions = .none) -> AsyncStream<BackgroundTaskUpdate> {
         let (stream, continuation) = AsyncStream.makeStream(of: BackgroundTaskUpdate.self)
         let run = BackgroundRun(continuation: continuation)
         continuation.onTermination = { reason in
@@ -75,24 +89,27 @@ public final class ClaudeCodeRunner: Sendable {
             run.finish(.init(kind: .failed, text: RunnerMessages.notInstalled))
             return stream
         }
-        let directory = tasksRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let directory = folder ?? tasksRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let settings: TaskSettings?
         do {
-            try Self.createPrivateDirectory(directory, root: tasksRoot)
+            if folder == nil { try Self.createPrivateDirectory(directory, root: tasksRoot) }
+            settings = exceptions.isEmpty ? nil : try TaskSettings(ReaderReach.settings(leaving: exceptions), in: settingsFolder)
         } catch {
             run.finish(.init(kind: .failed, text: RunnerMessages.folderFailed))
             return stream
         }
         let request = ProcessLaunchRequest(
             executable: executable,
-            arguments: ClaudeCodeInvocation.arguments(maxBudgetUSD: maxBudgetUSD),
+            arguments: folder == nil ? ClaudeCodeInvocation.arguments(maxBudgetUSD: maxBudgetUSD) : ClaudeCodeInvocation.folderArguments(settings: settings?.file.path ?? ReaderReach.settings(), maxBudgetUSD: maxBudgetUSD),
             environment: ClaudeCodeInvocation.childEnvironment(from: environment),
             workingDirectory: directory,
-            standardInput: ClaudeCodeInvocation.standardInput(task: task)
+            standardInput: ClaudeCodeInvocation.standardInput(task: task, leaving: exceptions)
         )
         let process: any LaunchedProcess
         do {
             process = try launcher.launch(request)
         } catch {
+            settings?.remove()
             run.finish(.init(kind: .failed, text: RunnerMessages.launchFailed))
             return stream
         }
@@ -120,7 +137,7 @@ public final class ClaudeCodeRunner: Sendable {
                 process.terminateAfterExit()
             }
             for await line in process.lines {
-                for update in ClaudeStreamParser.updates(for: line) {
+                for update in ClaudeStreamParser.updates(for: line, wantsPlan: folder != nil) {
                     guard update.isTerminal else {
                         run.yield(update)
                         continue
@@ -137,6 +154,7 @@ public final class ClaudeCodeRunner: Sendable {
             }
             outputWatch.cancel()
             let status = await process.waitForExit()
+            settings?.remove()
             grace?.cancel()
             watchdog.cancel()
             run.finish(.init(kind: .failed, text: RunnerMessages.exitedWithoutResult(status)))
@@ -168,13 +186,27 @@ enum RunnerMessages {
         tr("Claude Code non è installato o non lo trovo: installalo ed esegui il login, poi riprova.",
            "Claude Code isn’t installed, or I can’t find it: install it and log in, then try again.")
     }
-    static var folderFailed: String { tr("Non riesco a creare la cartella dell'attività.", "I can’t create the task’s folder.") }
+    static var folderFailed: String { tr("Non riesco a creare la cartella del compito.", "I can’t create the task’s folder.") }
     static var launchFailed: String { tr("Non riesco ad avviare Claude Code.", "I can’t start Claude Code.") }
-    static var cancelled: String { tr("Attività annullata.", "Task canceled.") }
+    static var cancelled: String { tr("Compito annullato.", "Task canceled.") }
     static var timeLimit: String {
-        tr("Tempo massimo di 30 minuti superato: ho fermato l'attività.",
+        tr("Tempo massimo di 30 minuti superato: ho fermato il compito.",
            "The 30-minute limit has passed: I stopped the task.")
     }
+
+    static var noPlan: String {
+        tr("Non ho capito la risposta di Claude Code: non ho toccato nulla. Riprova.", "I couldn’t make sense of Claude Code’s answer: I touched nothing. Try again.")
+    }
+    static var planTooLong: String {
+        tr("Sono troppi file per una volta sola: non ho toccato nulla. Chiedimi una parte della cartella.", "That’s too many files for one go: I touched nothing. Ask me for part of the folder.")
+    }
+    static var planLeaves: String {
+        tr("Claude Code voleva toccare qualcosa che non deve (fuori dalla cartella, nascosto o dentro un'app)", "Claude Code wanted to touch something it mustn’t (outside the folder, hidden or inside an app)")
+    }
+    static func planTouches(_ name: String) -> String {
+        tr("Claude Code voleva toccare «\(name)», che vuoi lasciare com'è", "Claude Code wanted to touch “\(name)”, which you want left as it is")
+    }
+    static var planChangesKind: String { tr("Claude Code voleva cambiare il tipo di un file", "Claude Code wanted to change what kind of file something is") }
 
     static func exitedWithoutResult(_ status: Int32) -> String {
         tr("Claude Code è terminato senza un risultato (codice \(status)).", "Claude Code ended without a result (code \(status)).")

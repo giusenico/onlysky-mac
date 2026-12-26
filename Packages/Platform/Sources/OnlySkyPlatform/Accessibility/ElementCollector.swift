@@ -39,6 +39,8 @@ struct ElementCollector {
     static let openPanel = "open-panel"
 
     var rowTolerance: Double = ReadingOrder.defaultTolerance
+    /// Actionable elements with no label are listed too, with an empty one (`EveryControlReading`).
+    var keepsUnnamed = false
 
     private struct QueueItem<Node> {
         let node: Node
@@ -145,7 +147,7 @@ struct ElementCollector {
                 if !secure, ElementRoles.valueBearing.contains(info.role) {
                     value = item.node.readValue().map { ElementText.clip($0, max: ElementText.maxValueLength) }
                 }
-                if visible, let frame, !label.isEmpty || secure || ElementRoles.textInputs.contains(info.role) {
+                if visible, let frame, !label.isEmpty || secure || keepsUnnamed || ElementRoles.textInputs.contains(info.role) {
                     rows.append(Row(
                         node: item.node, role: info.role, label: label, value: value, frame: frame,
                         enabled: info.enabled, focused: info.focused, secure: secure, clip: item.clip, subrole: info.subrole

@@ -9,7 +9,7 @@ extension TurnRun {
         case .request: session.boardOrder(utterance)
         // «Fammi uno schema del ciclo dell'acqua» may sound like a wish for words.
         case .talk, .talkOrLook: standing == .unsure ? nil : session.boardOrder(utterance)
-        case .look, .declined: nil
+        case .look, .declined, .numbered: nil
         }
     }
 

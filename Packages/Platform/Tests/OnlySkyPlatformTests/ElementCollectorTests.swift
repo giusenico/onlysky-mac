@@ -48,6 +48,21 @@ struct ElementCollectorTests {
         #expect(result.elements[2].node === cancel)
     }
 
+    @Test("for the numbers a control with no name is listed too, with an empty label; what is hidden, off screen or no control still is not")
+    func unnamedControls() {
+        let icon = FakeAXNode("AXButton", frame: rect(500, 500, 20, 20))
+        let drawn = FakeAXNode("AXButton", frame: rect(540, 500, 20, 20), children: [FakeAXNode("AXImage", frame: rect(542, 502, 16, 16))])
+        let named = FakeAXNode("AXButton", title: "Invia", frame: rect(580, 500, 80, 20))
+        let hidden = FakeAXNode("AXButton", frame: rect(700, 500, 20, 20), hidden: true)
+        let offscreen = FakeAXNode("AXButton", frame: rect(10, 2000, 20, 20))
+        let root = window([icon, drawn, named, hidden, offscreen, FakeAXNode("AXImage", frame: rect(10, 10, 40, 40)), FakeAXNode("AXGroup", frame: rect(10, 60, 40, 40))])
+        let all = ElementCollector(keepsUnnamed: true).collect(root: root, maxElements: 150, deadline: nil, clock: { 0 })
+        #expect(all.elements.map(\.element.label) == ["", "", "Invia"])
+        #expect(all.elements.map(\.element.id) == [1, 2, 3])
+        #expect(all.elements.first?.node === icon)
+        #expect(collect(root).elements.map(\.element.label) == ["Invia"])
+    }
+
     @Test("secure fields: secure = true, value nil, and the value is never read",
           arguments: [("AXTextField", "AXSecureTextField"), ("AXSecureTextField", nil as String?)])
     func secureField(role: String, subrole: String?) throws {

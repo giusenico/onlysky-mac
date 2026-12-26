@@ -8,7 +8,8 @@
 // nothing clear it is off screen while the mark is up. The window goes at once and fades in at its new place
 // (Reduce Motion: it just appears), so it never sweeps across the control; it comes back the same way when
 // the mark goes. (The bar is click-through anyway.) With several displays the bar goes where the owner is
-// asked to look: on the mark's screen while a mark is up, by the same rule, then back on its usual one.
+// asked to look: on the mark's screen while a mark is up, by the same rule, then back on its usual one. With no mark, on the
+// screen where OnlySky last acted in this turn.
 import CoreGraphics
 import Foundation
 
@@ -35,17 +36,36 @@ extension BarGeometry {
     /// The side places' distance from the visible frame's sides.
     public static let sideMargin: CGFloat = 24
 
-    /// The screen the bar is on (index into `screens`, AppKit frames): while Guida's mark is up, the mark's own
-    /// (the one holding its point, else the nearest: `GuidanceGeometry`), whatever screen the bar was on; else
-    /// `usual`. `avoid` as in `placement`: the point's square first. nil when there is none.
-    public static func screenIndex(usual: Int?, avoid: [CGRect], screens: [CGRect], mainScreenHeight: CGFloat) -> Int? {
-        guard let square = avoid.first(where: OverlayGeometry.isUsable) else {
-            return usual.flatMap { screens.indices.contains($0) ? $0 : nil }
+    /// The room there is for the bar on a screen, between the rows' and the sides' margins.
+    public static func room(in visibleFrame: CGRect) -> CGSize {
+        CGSize(width: max(minWidth, visibleFrame.width - 2 * sideMargin), height: max(0, visibleFrame.height - bottomMargin - topMargin))
+    }
+
+    /// The size the owner chose or, when what there is to say is higher than the screen at that size, the largest one at which it is not.
+    /// `measure`: the bar's size at a size of its text.
+    public static func fitting(_ chosen: BarTextSize, in room: CGSize, measure: (BarTextSize) -> CGSize) -> (size: BarTextSize, bar: CGSize) {
+        var (size, bar) = (chosen, measure(chosen))
+        for smaller in BarTextSize.allCases.reversed() where smaller.scale < chosen.scale {
+            if bar.height <= room.height { break }
+            (size, bar) = (smaller, measure(smaller))
         }
-        return GuidanceGeometry.screenIndex(
-            for: CGPoint(x: square.midX, y: square.midY),
-            in: screens.map { ScreenGeometry.topLeftRect(fromAppKit: $0, mainScreenHeight: mainScreenHeight) }
-        )
+        return (size, bar)
+    }
+
+    /// The screen the bar is on (index into `screens`, AppKit frames): while Guida's mark is up, the mark's own
+    /// (the one holding its point, else the nearest: `GuidanceGeometry`), whatever screen the bar was on; else the one
+    /// holding `recent`, what OnlySky last acted on (top-left points); else `usual`. `avoid` as in `placement`: the
+    /// point's square first. nil when there is none.
+    public static func screenIndex(
+        usual: Int?, avoid: [CGRect], recent: CGRect? = nil, screens: [CGRect], mainScreenHeight: CGFloat
+    ) -> Int? {
+        let topLeft = screens.map { ScreenGeometry.topLeftRect(fromAppKit: $0, mainScreenHeight: mainScreenHeight) }
+        if let square = avoid.first(where: OverlayGeometry.isUsable) {
+            return GuidanceGeometry.screenIndex(for: CGPoint(x: square.midX, y: square.midY), in: topLeft)
+        }
+        if let recent, OverlayGeometry.isUsable(recent),
+           let index = topLeft.firstIndex(where: { $0.contains(CGPoint(x: recent.midX, y: recent.midY)) }) { return index }
+        return usual.flatMap { screens.indices.contains($0) ? $0 : nil }
     }
 
     /// Where the bar of `size` goes on the screen with `visibleFrame` (AppKit), keeping `keepOutMargin`

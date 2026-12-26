@@ -35,7 +35,9 @@ public enum TerminalText {
         if let lines = MemoryQuestion.summary(in: request) {
             return "\(request.reason) \(clean(lines, maxLength: actionMaxLength))\n\(question)"
         }
-        let sent = request.sentText.map { "\n" + tr("testo che verrà inviato: ", "text that will be sent: ") + clean($0, maxLength: actionMaxLength) } ?? ""
+        if FolderQuestion.parts(in: request) != nil { return "\(clean(request.reason, maxLength: 400))\n\(question)" }
+        var sent = request.sentText.map { "\n" + tr("testo che verrà inviato", "text that will be sent") + "\(length(of: $0)): " + clean($0, maxLength: actionMaxLength) } ?? ""
+        if let note = PlannerConfirmationText.sendNote(in: request) { sent += "\n" + note }
         let gate = request.gateReason.map { "\n" + tr("attenzione: ", "note: ") + clean($0, maxLength: 300) } ?? ""
         if let summary = PlannerConfirmationText.summary(in: request) {
             let app = request.appName.isEmpty ? "" : " (\(clean(request.appName, maxLength: 80)))"
@@ -52,12 +54,16 @@ public enum TerminalText {
         }
         var action = clean(ActionParser.render(request.action), maxLength: actionMaxLength)
         if case .type(_, let text) = request.action {
-            action += tr(" (\(text.count) caratteri)", text.count == 1 ? " (1 character)" : " (\(text.count) characters)")
+            action += length(of: text)
         }
         let target = request.targetLabel.map { tr(" su «\(clean($0))»", " on “\(clean($0))”") } ?? ""
         let app = request.appName.isEmpty ? "" : " in \(clean(request.appName, maxLength: 80))"
         let reason = clean(request.reason, maxLength: 300)
-        return tr("conferma richiesta: \(action)\(target)\(app) — \(reason)", "approval needed: \(action)\(target)\(app) — \(reason)") + "\n\(question)"
+        return tr("conferma richiesta: \(action)\(target)\(app) — \(reason)", "approval needed: \(action)\(target)\(app) — \(reason)") + "\(sent)\n\(question)"
+    }
+
+    private static func length(of text: String) -> String {
+        tr(" (\(text.count) caratteri)", text.count == 1 ? " (1 character)" : " (\(text.count) characters)")
     }
 
     /// Either language's yes is taken as an answer (`TerminalConfirmer`); anything else is a no.

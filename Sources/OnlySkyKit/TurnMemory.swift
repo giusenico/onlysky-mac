@@ -45,11 +45,14 @@ struct TurnNote: Equatable, Sendable {
     let look: String?
     /// What its reply left open for the owner (`ReplyClosing`).
     let closing: ReplyClosing?
+    /// An alert had started it (`Session+Alerts`).
+    let isFromAlert: Bool
 
     init(
         utterance: String, route: String, actions: [String], ending: TurnEnding, stoppedByLimit: Bool, endedAt: Date,
-        reply: String? = nil, instructions: [String] = [], isRequest: Bool = true, look: String? = nil, closing: ReplyClosing? = nil
+        reply: String? = nil, instructions: [String] = [], isRequest: Bool = true, look: String? = nil, closing: ReplyClosing? = nil, isFromAlert: Bool = false
     ) {
+        self.isFromAlert = isFromAlert
         self.isRequest = isRequest
         self.look = look
         self.closing = closing
@@ -104,9 +107,22 @@ struct TurnMemory: Sendable {
         notes.filter { now.timeIntervalSince($0.endedAt) <= Self.maxAge }
     }
 
-    /// The latest recent turn that was not talk: what was chatted since, or beside it, changes nothing of how it ended.
+    /// The latest recent turn, talk too. An alert that was told or set meanwhile answers nothing that it left open.
+    func last(now: Date) -> TurnNote? { recent(now: now).last { $0.route != Session.alertRouteName } }
+
+    /// The latest recent turn that was not talk: what was chatted since, or beside it, changes nothing of how it ended, nor does an alert that was told.
     func latestTask(now: Date) -> TurnNote? {
-        recent(now: now).last { $0.route != Session.talkRouteName }
+        recent(now: now).last { $0.route != Session.talkRouteName && $0.route != Session.alertRouteName }
+    }
+
+    /// The recent turns that one starting now with `utterance` goes on with, oldest first: those whose question it answers, or the task that
+    /// «continua» picks up.
+    func goingOn(_ utterance: String, now: Date) -> [TurnNote] {
+        let turns = recent(now: now).filter { $0.route != Session.talkRouteName && $0.route != Session.alertRouteName }
+        let asking = turns.reversed().prefix { if case .asked = $0.ending { true } else { false } }
+        if !asking.isEmpty { return asking.reversed() }
+        guard Self.isContinuation(utterance), let task = Self.taskGoingOn(turns) else { return [] }
+        return Array(turns[task...])
     }
 
     /// What «continua» goes on with: the latest recent task's request.
@@ -133,10 +149,16 @@ struct TurnMemory: Sendable {
         return last.stoppedByLimit && last.isRequest
     }
 
+    /// How long «continua» still takes that task up; nil when it does not.
+    func pausedTaskLeft(now: Date) -> TimeInterval? {
+        guard lastStoppedByLimit(now: now), let last = latestTask(now: now) else { return nil }
+        return Self.maxAge - now.timeIntervalSince(last.endedAt)
+    }
+
     /// What `utterance` answers to the offer to look at the screen that ended the latest turn, at most `window`
     /// seconds ago: a plain yes or no, nothing else. After a look that was cut short, «continua» looks again.
     func offerAnswer(_ utterance: String, window: TimeInterval, now: Date) -> OfferAnswer? {
-        guard let last = recent(now: now).last, let sentence = last.look else { return nil }
+        guard let last = last(now: now), let sentence = last.look else { return nil }
         if last.stoppedByLimit { return Self.isContinuation(utterance) ? .look(sentence) : nil }
         guard now.timeIntervalSince(last.endedAt) <= window else { return nil }
         if Conversation.isPlainYes(utterance) { return .look(sentence) }
@@ -275,7 +297,7 @@ struct TurnMemory: Sendable {
     }
 
     /// Line breaks kept: at most `maxLength` characters ("…" included).
-    private static func clipLines(_ text: String, _ maxLength: Int) -> String {
+    static func clipLines(_ text: String, _ maxLength: Int) -> String {
         text.count > maxLength ? String(text.prefix(max(0, maxLength - 1))) + "…" : text
     }
 }
@@ -308,12 +330,14 @@ enum ActionSummary {
     }
 
     /// nil for what does nothing on the screen (`wait`, `say`, `ask`, `escalate`, `done`). `dropTarget`: what
-    /// lay under a drag's drop point.
-    static func entry(for action: Action, target: UIElement?, dropTarget: UIElement? = nil) -> Entry? {
+    /// lay under a drag's drop point; `dropApp`: whose it was, when not the app in front's.
+    static func entry(for action: Action, target: UIElement?, dropTarget: UIElement? = nil, dropApp: String? = nil) -> Entry? {
         switch action {
         case .open(let app):
             return .other("\(openedApp)\(TurnMemory.clip(app, maxLabelLength))")
         case .key(let chord):
+            if let sound = SoundKey(action) { return .other(tr("fatto: \(sound.toDo)", "done: \(sound.toDo)")) }
+            if let button = WindowButton(action) { return .other(tr("fatto: \(button.toDo)", "done: \(button.toDo)")) }
             // A printable key types one character: counted, never shown (a password typed key by key).
             if TurnRun.typedCharacter(chord) != nil { return .typed(count: 1, into: label(of: target)) }
             return .other(tr("premuto \(chordText(chord))", "pressed \(chordText(chord))"))
@@ -322,24 +346,33 @@ enum ActionSummary {
         case .press, .clickElement, .clickPoint:
             return .other(click(tr("clic", "click"), on: target))
         case .pointerClick(_, _, let button, let count, let modifiers):
-            let held = modifiers.isEmpty ? "" : tr(" tenendo premuto \(ActionWords.modifierSymbols(modifiers))",
-                " while holding \(ActionWords.modifierSymbols(modifiers))")
-            return .other(click(ActionWords.clickName(button: button, count: count), on: target) + held)
+            return .other(click(ActionWords.clickName(button: button, count: count), on: target) + held(modifiers))
         case .drag:
+            let name = dropApp.map { TurnMemory.clip($0, maxLabelLength) }
+            let (app, into) = (name.map { " in \($0)" } ?? "", name.map { tr(" in \($0)", " into \($0)") } ?? "")
             switch (label(of: target), label(of: dropTarget)) {
-            case let (item?, drop?): return .other(tr("trascinato «\(item)» su «\(drop)»", "dragged “\(item)” onto “\(drop)”"))
-            case let (item?, nil): return .other(tr("trascinato «\(item)»", "dragged “\(item)”"))
-            case let (nil, drop?): return .other(tr("trascinamento su «\(drop)»", "dragged onto “\(drop)”"))
-            case (nil, nil): return .other(tr("trascinamento", "dragged"))
+            case let (item?, drop?): return .other(tr("trascinato «\(item)» su «\(drop)»", "dragged “\(item)” onto “\(drop)”") + app)
+            case let (item?, nil): return .other(tr("trascinato «\(item)»", "dragged “\(item)”") + into)
+            case let (nil, drop?): return .other(tr("trascinamento su «\(drop)»", "dragged onto “\(drop)”") + app)
+            case (nil, nil): return .other(tr("trascinamento", "dragged") + into)
             }
+        case .stroke(let points, _, _, let modifiers):
+            return .other((points.count > 1 ? tr("tracciato un tratto", "drew a stroke") : click(tr("pressione prolungata", "press and hold"), on: target)) + held(modifiers))
         case .movePointer:
             if let name = label(of: target) { return .other(tr("puntatore portato su «\(name)»", "pointer moved to “\(name)”")) }
             return .other(tr("puntatore spostato", "pointer moved"))
-        case .scroll(let direction, _):
-            return .other(tr("scorso \(directionText(direction))", "scrolled \(directionText(direction))"))
+        case .holdKey(let chord, _):
+            let key = TurnRun.typedCharacter(chord) == nil ? chordText(chord) : tr("un tasto", "a key")
+            return .other(tr("tenuto premuto \(key)", "held down \(key)"))
+        case .scroll(let direction, _, let modifiers):
+            return .other(tr("scorso \(directionText(direction))", "scrolled \(directionText(direction))") + held(modifiers))
         case .wait, .say, .ask, .escalate, .done:
             return nil
         }
+    }
+
+    private static func held(_ modifiers: Set<Modifier>) -> String {
+        modifiers.isEmpty ? "" : tr(" tenendo premuto \(ActionWords.modifierSymbols(modifiers))", " while holding \(ActionWords.modifierSymbols(modifiers))")
     }
 
     /// «clic su «Salva»», «doppio clic su un elemento senza nome (pulsante)», «clic destro in un punto dello

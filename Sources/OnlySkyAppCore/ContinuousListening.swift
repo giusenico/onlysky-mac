@@ -13,8 +13,9 @@
 //   («Ho capito», or «Spegni l'ascolto continuo»; closed without an answer, it shows again next time).
 // • A rebuilt session gets the current on/off state again (`sessionBuilt`).
 // • Those two automatic switch-ons wait for the session's voice (`voiceChanged`): Kit refuses while the
-//   speech model is still loading, which at launch it nearly always is. The wait is bounded: the voice
-//   unavailable, or nothing within `voiceWaitLimit`, stops it (unchecked, reason shown, no retry). A
+//   speech model is still loading, which at launch it nearly always is. The voice unavailable stops the wait
+//   (unchecked, reason shown, no retry). Nothing within `voiceWaitLimit` is said (unchecked too), and listening
+//   still goes on as soon as the voice is ready, unless it was switched off meanwhile. A
 //   switch-on by the owner asks at once (Kit explains if the voice is not ready).
 // • A microphone that is not there (yet), or that goes, is no failure: Kit takes it back when it can, and meanwhile the switch stays
 //   checked, on its way.
@@ -109,8 +110,10 @@ public final class ContinuousListeningModel: ObservableObject {
     public static var noSessionText: String { tr("Sessione non pronta: riprova tra un attimo", "OnlySky isn’t ready yet: try again in a moment") }
     /// An automatic switch-on that could not wait for the voice any longer.
     public static var notStartedPrefix: String { tr("Ascolto continuo non avviato: ", "Continuous listening didn’t start: ") }
-    public static var voiceNotReadyText: String { notStartedPrefix + tr("la voce non è pronta", "voice isn’t ready") }
-    /// The longest an automatic switch-on waits for the session's voice.
+    public static var voiceNotReadyText: String {
+        tr("Ascolto continuo: la voce non è ancora pronta, parte appena lo è", "Continuous listening: voice isn’t ready yet, it starts as soon as it is")
+    }
+    /// An automatic switch-on that waits longer than this for the session's voice says so.
     public static let voiceWaitLimit: TimeInterval = 60
     public static var relaunchTitle: String { tr("Riattiva l'ascolto continuo all'avvio", "Turn continuous listening back on at launch") }
     public static var settingsSectionTitle: String { tr("Ascolto continuo", "Continuous listening") }
@@ -184,6 +187,10 @@ public final class ContinuousListeningModel: ObservableObject {
     private var wantsOn = false
     /// The session was asked to switch on and has not said that it began: an «off» of its is from before that.
     private var isAsking = false
+    /// Kit opened the microphone by itself (a dictation, the live board, a voice to learn) and gives it back: shown on, and no choice of the owner's.
+    private var isBorrowed = false
+    /// The session is being told to switch off: what it says meanwhile is from before.
+    private var isTurningOff = false
     /// Bumped by every switch on/off: a late answer to an older call is ignored.
     private var generation = 0
     private var downloadToken = 0
@@ -218,6 +225,8 @@ public final class ContinuousListeningModel: ObservableObject {
     /// On, through the sheet when it was never accepted or the model is missing.
     public func requestOn() {
         guard !isChecked, sheet == nil else { return }
+        // Still coming (`voiceNotReadyText`): asked now, the session would only refuse.
+        guard !awaitingVoice else { return waitForVoice() }
         let onDisk = preparer.isModelOnDisk
         if explained && onDisk {
             activate()
@@ -275,12 +284,18 @@ public final class ContinuousListeningModel: ObservableObject {
     public func turnOff() {
         wantsOn = false
         isAsking = false
+        isBorrowed = false
         stopWaitingForVoice()
         dropUpdateSheet()
         generation += 1
         status = .off
         guard let session = session() else { return }
-        Task { @MainActor in try? await session.setContinuousListening(false) }
+        isTurningOff = true
+        let current = generation
+        Task { @MainActor [weak self] in
+            try? await session.setContinuousListening(false)
+            if let self, current == generation { isTurningOff = false }
+        }
     }
 
     public func setRelaunchAtLaunch(_ on: Bool) {
@@ -306,6 +321,11 @@ public final class ContinuousListeningModel: ObservableObject {
     /// A new session replaced the old one: it starts off, so give it the owner's choice again once its
     /// voice is ready.
     public func sessionBuilt() {
+        isTurningOff = false
+        if isBorrowed {
+            isBorrowed = false
+            status = .off
+        }
         guard wantsOn else { return }
         waitForVoice()
     }
@@ -341,14 +361,18 @@ public final class ContinuousListeningModel: ObservableObject {
             // microphone is coming back.
             guard !isAsking, !awaitingVoice else { return }
             wantsOn = false
+            isBorrowed = false
             dropUpdateSheet()
             status = .off
         case .starting:
-            guard wantsOn else { return }
+            if !wantsOn {
+                guard !isTurningOff else { return }
+                isBorrowed = true
+            }
             isAsking = false
             status = .starting
         case .on:
-            guard wantsOn else { return }
+            guard wantsOn || isBorrowed else { return }
             isAsking = false
             status = .on
         case .failed(let reason):
@@ -361,11 +385,12 @@ public final class ContinuousListeningModel: ObservableObject {
     private func waitForVoice() {
         wantsOn = true
         isAsking = false
+        (isBorrowed, isTurningOff) = (false, false)
         stopWaitingForVoice()
         awaitingVoice = true
         voiceWait = scheduler.schedule(after: Self.voiceWaitLimit) { [weak self] in
             guard let self, awaitingVoice else { return }
-            fail(Self.voiceNotReadyText)
+            status = .failed(Self.voiceNotReadyText)
         }
         generation += 1
         status = .starting
@@ -385,6 +410,7 @@ public final class ContinuousListeningModel: ObservableObject {
         }
         wantsOn = true
         isAsking = true
+        (isBorrowed, isTurningOff) = (false, false)
         generation += 1
         let current = generation
         status = .starting
@@ -409,6 +435,7 @@ public final class ContinuousListeningModel: ObservableObject {
     private func fail(_ reason: String) {
         wantsOn = false
         isAsking = false
+        isBorrowed = false
         stopWaitingForVoice()
         dropUpdateSheet()
         generation += 1
